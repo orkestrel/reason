@@ -56,7 +56,10 @@ The claims are the truth rules and the ownership proofs. The bar: no claim broke
 - **reason's names** landed (`760b72f`), with every gate's count unchanged.
 - **The writer's probes met the design** before its turn two: ten points, each ruled, and the design amended in place. The prover's proof became its steps, matching became one way, and a subject's `?` string can no longer satisfy a constant premise.
 - **relation's rename** landed (`1765359`), with every gate's count unchanged. On the user's word of 2026-11-25 the wave goes no further downstream than its own packages, so toolbox waits.
-- **Next action:** `reason-contract` and `reason-prover` build step 2 on `760b72f`, as one unit.
+- **reason's refusals and prover** landed (`6660c2e`): fifteen causes, B1 to B5 and the ownership proof each with a mutation.
+- **qualifier** (`1582429`) and **rater** (`da4f9d4`) hold no sentence; **program's** names moved (`a0dade7`); **interpret's** continuation and T32 landed (`d2074e8`, `99384a1`).
+- **relation 0.0.28** is on the registry (`34bafdd`), and its one application was told what it renames.
+- **Next action:** `fam-program`'s wording and `fam-shapes`' reason half, beside the reviews of reason and of qualifier and rater on frozen copies.
 
 ## Deferred
 

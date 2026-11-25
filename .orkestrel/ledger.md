@@ -12,3 +12,9 @@
 | 2026-11-25 | `fam-qualifier`, `fam-rater`, `fam-program`, turn one: each package's fit to the design | `opus`, Claude Opus 5.5; `builder`, Claude Sonnet 5.5; `opus`, Claude Opus 5.5 | `designs/wave.md` § qualifier, rater, program |
 | 2026-11-25 | `rel-names`: relation's `Repository` | `builder`, Claude Sonnet 5.5 | relation `1765359` |
 | 2026-11-25 | User: toolbox is not part of this | `user` | `plan.md` § Deferred |
+| 2026-11-25 | `fam-continue`, `fam-carry`: interpret continues earlier work, and a supplied value carries | `opus`, Claude Opus 5.5 | interpret `d2074e8`, `99384a1` |
+| 2026-11-25 | `fam-carry-ruling`: a supplied value carries as `carried` with detail `proposed` | `planner`, Claude Fable 5.2 (read-only consultation) | interpret `99384a1` |
+| 2026-11-25 | `fam-program`'s rename: `Disposition` | `opus`, Claude Opus 5.5 | program `a0dade7` |
+| 2026-11-25 | `fam-reason`: the refusals and the prover | `opus`, Claude Opus 5.5 | `6660c2e` |
+| 2026-11-25 | `fam-qualifier`, `fam-rater`: no sentence of their own | `opus`, Claude Opus 5.5; `builder`, Claude Sonnet 5.5 | qualifier `1582429`, rater `da4f9d4` |
+| 2026-11-25 | relation 0.0.28 released | Orchestrator | relation `34bafdd` |
