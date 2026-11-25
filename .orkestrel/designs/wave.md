@@ -57,7 +57,8 @@ export type ReasonRefusalCause =
 	| 'unsolved' // an equation could not be solved for its target
 	| 'thrown' // a part threw; `message` is the thrown error's own
 	| 'malformed' // an injected or borrowed part's result contradicts its contract
-	| 'silent' // a part failed and named no cause
+	| 'silent' // a part failed and named no cause; the packages above reason emit it
+	| 'unread' // a part could not read a value the run itself supplies; the packages above reason emit it
 
 export interface ReasonRefusal {
 	readonly cause: ReasonRefusalCause
@@ -131,15 +132,16 @@ export interface Finding {
 	readonly effect: QualificationEffect
 	readonly scope?: string
 	readonly state: CheckState
-	readonly message?: readonly (string | MessageSlot)[] // the authored text split at its tokens
-	readonly checks: readonly CheckResult[] // the rule result's own; replaces `premises`
+	readonly message?: ReadonlyArray<string | MessageSlot> // the authored text split at its tokens, no part empty
+	readonly checks: readonly CheckResult[] // the rule result's own, empty for a rule that never ran; replaces `premises`
 }
 export interface Derivation {
 	readonly id: string
 	readonly value: number
 	readonly success: boolean
 	readonly trace: readonly string[]
-	readonly refusals: readonly ReasonRefusal[]
+	readonly refusals: readonly ReasonRefusal[] // the engine's own, with no path of this package's
+	readonly faults: readonly AuditFault[] // the pass's own, before expansion
 }
 // QualificationResult: `refusals` replaces `errors`; a pass's refusals carry `path: [pass.id]`.
 
@@ -153,9 +155,10 @@ export interface WorksheetFactor {
 	readonly raw?: number
 	readonly actual?: unknown
 	readonly fallback: boolean
-	readonly checks: readonly CheckResult[] // replaces `evidence`
+	readonly checks: readonly CheckResult[] // empty for a factor that never ran; replaces `evidence`
 }
-// Step loses `expression`. Worksheet and RatingResult: `refusals` replaces `errors`; a line's carry `path: [line.id]`.
+// Step loses `expression`. Worksheet and RatingResult: `refusals` replaces `errors`. A worksheet's are the
+// engine's own; the result's carry `path: [line.id, ...path]`.
 
 // program
 export interface Determination {
@@ -163,12 +166,15 @@ export interface Determination {
 	readonly effect: ProgramEffect
 	readonly state: CheckState
 	readonly scope?: string
-	readonly message?: readonly (string | MessageSlot)[]
+	readonly message?: ReadonlyArray<string | MessageSlot>
 	readonly checks: readonly CheckResult[]
 }
-// ProgramResult and AggregateResult: `refusals` replaces `errors`. A refusal's path opens with the part:
-// 'qualification', 'rating', 'authority', or 'aggregate'.
+// ProgramResult and AggregateResult: `refusals` replaces `errors`. A refusal's path opens with the part, a member
+// of PROGRAM_PARTS: 'qualification', 'rating', 'authority', or 'aggregate'. An authority, a gate, or a factor
+// that reads the run's own projection (`outcome.*`, `aggregate.*`) and finds nothing is `unread`.
 ```
+
+Each package checks what the part below it answers, and fails closed. A wrong `reasoning`, a success beside a refusal, a fault, an unread or omitted enabled rule, or a value that isn't finite, and an authority's `met` rule its definition doesn't hold, are each `malformed`; a part that fails and names nothing is `silent`, checked for each part. reason exports `projectRefusal` beside `projectCheck`, and one leaf that copies refusals with a part's id opening each path; qualifier exports its slot's guard, shape, and projection.
 
 | Package | Leaves | Migration line |
 | --- | --- | --- |

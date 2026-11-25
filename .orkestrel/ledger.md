@@ -9,3 +9,4 @@
 | 2026-11-25 | `fam-names`: `Deduction`, `deductive`, and `Calculator` | `builder`, Claude Sonnet 5.5 | `760b72f` |
 | 2026-11-25 | `fam-reason`, turn one: the prover probed before it was built | `opus`, Claude Opus 5.5 | `designs/wave.md` § The backward prover |
 | 2026-11-25 | `fam-rulings`: the probes' ten points | `planner`, Claude Fable 5.2 (read-only consultation) | `designs/wave.md` |
+| 2026-11-25 | `fam-qualifier`, `fam-rater`, `fam-program`, turn one: each package's fit to the design | `opus`, Claude Opus 5.5; `builder`, Claude Sonnet 5.5; `opus`, Claude Opus 5.5 | `designs/wave.md` § qualifier, rater, program |
