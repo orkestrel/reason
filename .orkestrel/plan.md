@@ -6,7 +6,7 @@
 
 ## Exit criterion
 
-1. A backward run of reason's deductive engine gives only what its forward run derives, with a proof whose every node follows from its children (`designs/wave.md` B1, B2).
+1. A backward run of reason's deductive engine gives only what its forward run derives, with a proof whose every step follows from its premises (`designs/wave.md` B1, B2), and no subject can satisfy a constant premise by naming a variable (B5).
 2. No result of the four packages holds a sentence of theirs: each package's ownership proof passes.
 3. interpret writes every result of the wave, names every refusal's cause, and fills every message's slots in its fields' units (T25 to T27), and its continuation surface holds its rules (T28 to T31).
 4. The names of `designs/wave.md` § Names have moved, each with its migration section.
@@ -53,7 +53,9 @@ The claims are the truth rules and the ownership proofs. The bar: no claim broke
 ## State
 
 - **2026-11-25.** Opened. The design is a read-only consultation's, accepted with the names above; the census of every sentence (62 sites) found no cause missing. `brief` is parked locally, re-pinned to interpret 0.0.27, three commits ahead, unpushed and unbumped.
-- **Next action:** the names land, then step 2.
+- **reason's names** landed (`760b72f`), with every gate's count unchanged.
+- **The writer's probes met the design** before its turn two: ten points, each ruled, and the design amended in place. The prover's proof became its steps, matching became one way, and a subject's `?` string can no longer satisfy a constant premise.
+- **Next action:** `reason-contract` and `reason-prover` build step 2 on `760b72f`, as one unit.
 
 ## Deferred
 
