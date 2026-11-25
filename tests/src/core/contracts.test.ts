@@ -57,9 +57,6 @@ import {
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import {
-	buildCycle,
-	HOSTILE_PROXY,
-	HOSTILE_VALUE,
 	buildCompoundNest,
 	buildOperationNest,
 	buildSharedNest,
@@ -376,13 +373,14 @@ describe('result contracts read the JSON projection', () => {
 	})
 
 	it.each<[string, unknown]>([
-		['a cycle', buildCycle()],
 		['shared sub-objects', buildSharedNest(14)],
-		['a throwing member', HOSTILE_VALUE],
-		['a throwing proxy', HOSTILE_PROXY],
 		['an array with holes', sparse<number>(3, [[0, 1]])],
 		['a bigint', 1n],
 		['a symbol', Symbol('s')],
+		...createHostileValues().map((value, index): [string, unknown] => [
+			`hostile value ${index}`,
+			value,
+		]),
 	])('%s as an actual still projects to what the contract admits', (_name, actual) => {
 		const projected = projectResult(createLogicalReasoner().reason({ a: actual }, logical))
 		expect(resultContract.audit(projected)).toEqual([])

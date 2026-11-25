@@ -119,7 +119,7 @@ import {
 import type { FactorSource } from '@src/core'
 import { parseJSON } from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
-import { captureError } from '@orkestrel/test'
+import { captureError, createHostileValues } from '@orkestrel/test'
 
 // The reasons validators are deep TOTAL guards. Input records are
 // exact and use finite-only numeric checks because definitions must survive
@@ -1440,8 +1440,6 @@ describe('isReasonResult', () => {
 	})
 
 	it('keeps every result guard total for hostile and repository adversarial values', () => {
-		const revocable = Proxy.revocable({}, {})
-		revocable.revoke()
 		for (const guard of [
 			isResultFact,
 			isCheckResult,
@@ -1476,14 +1474,15 @@ describe('isReasonResult', () => {
 					},
 				},
 			)
-			for (const value of [
+			const values = [
 				hostile,
-				revocable.proxy,
+				...createHostileValues(),
 				ADVERSARIAL_VALUE_SUBJECT,
 				...EXTREME_NUMBERS,
 				...TRICKY_KEYS.map((key) => ({ [key]: key })),
-			]) {
-				expect(guard(value)).toBe(false)
+			]
+			for (const [index, value] of values.entries()) {
+				expect(guard(value), `${guard.name} on value ${index}`).toBe(false)
 				expect(captureError(() => guard(value))).toBeUndefined()
 			}
 			// The trap must have run for THIS guard, or its totality was never exercised.

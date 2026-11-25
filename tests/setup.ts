@@ -893,13 +893,6 @@ export const THROWING_EVALUATOR = {
 	},
 }
 
-// An object holding itself.
-export function buildCycle(): Record<string, unknown> {
-	const cycle: Record<string, unknown> = { keep: 1 }
-	cycle.self = cycle
-	return cycle
-}
-
 // An object of `depth` levels where each level holds the next twice, so its tree is 2^depth wide.
 export function buildSharedNest(depth: number): Record<string, unknown> {
 	if (depth <= 0) return { leaf: 1 }

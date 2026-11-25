@@ -268,7 +268,7 @@ export class LogicalReasoner implements ReasonerInterface {
 			return []
 		}
 		const { id } = rule
-		if (!isRunnableRule(rule)) {
+		if (!isRunnableRule(rule) || !rule.premises.every((premise) => this.#joins(premise))) {
 			refusals.push({ cause: 'definition', rule: id })
 			return []
 		}
@@ -284,8 +284,18 @@ export class LogicalReasoner implements ReasonerInterface {
 		return []
 	}
 
-	// True if a conclusion only asserts: `equals` atoms under `and`. A run reads no other operator
-	// there, so one it would ignore refuses instead of asserting what it denies.
+	// True if every connective of a premise joins something. A settled branch is never read, so an
+	// empty one refuses here or nowhere.
+	#joins(premise: Expression): boolean {
+		return isRunnableTree(premise, (node) => {
+			if (Reflect.get(node, 'form') === 'atom') return []
+			const operands = Reflect.get(node, 'operands')
+			return isArray<unknown>(operands) && operands.length > 0 ? operands : undefined
+		})
+	}
+
+	// True if a conclusion only asserts: `equals` atoms under `and`, at least one. A run reads no
+	// other operator there, so one it would ignore refuses instead of asserting what it denies.
 	#asserts(conclusion: Expression): boolean {
 		return isRunnableTree(conclusion, (node) => {
 			const check = Reflect.get(node, 'check')
@@ -293,8 +303,8 @@ export class LogicalReasoner implements ReasonerInterface {
 			if (Reflect.get(node, 'form') === 'atom') {
 				return isObject(check) && Reflect.get(check, 'operator') === 'equals' ? [] : undefined
 			}
-			const joined = Reflect.get(node, 'operator') === 'and' && isArray<unknown>(operands)
-			return joined ? operands : undefined
+			if (Reflect.get(node, 'operator') !== 'and' || !isArray<unknown>(operands)) return undefined
+			return operands.length > 0 ? operands : undefined
 		})
 	}
 

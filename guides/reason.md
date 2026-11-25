@@ -894,18 +894,11 @@ if (forward.reasoning === 'logical') forward.conclusion // 'met' — 'eligible' 
 const goal = createLogicalDefinition('e', 'Eligibility', rules, { strategy: 'backward', depth: 5 })
 ```
 
-Connectives combine in strong Kleene logic (§ Reading what is there), and one of the wrong arity reads `unread`. A conclusion may only assert: `equals` atoms, joined by `and`, none asserting `false`.
+Connectives combine in strong Kleene logic (§ Reading what is there), and one of the wrong arity reads `unread`. A connective that joins nothing refuses its rule before any rule runs, in a premise or in a conclusion. A conclusion may only assert: `equals` atoms, joined by `and`, none asserting `false`.
 
 Quirks to design around. **Derived-overlay keys are `formatField` strings**: a conclusion written with an array path derives the dot-joined flat key, and the overlay answers a premise reading that path in either form. **A `premises: []` rule refuses in both strategies** with `Rule "<id>" has no premises`. **The fixpoint snapshots per iteration**: a derivation made mid-pass is invisible until the next pass (unlike the deductive reasoner's live fact list), so a `depth` cap truncates chains one hop per iteration regardless of declaration order.
 
-Both strategies pass over every rule once per pass, so a chain grows about quadratically. At the default `depth` a long chain refuses after 10 passes, so these costs only show with `depth` raised to fit it. A chain with `depth` raised, median of three on one desktop, with a chain this long not a path anything takes today:
-
-| Rules | Forward  | Backward |
-| ----- | -------- | -------- |
-| 100   | 24 ms    | 18 ms    |
-| 300   | 133 ms   | 134 ms   |
-| 600   | 541 ms   | 565 ms   |
-| 1,200 | 2,307 ms | 2,150 ms |
+Both strategies pass over every rule once per pass, so a chain grows about quadratically. At the default `depth` a long chain refuses after 10 passes, so that cost only shows with `depth` raised to fit it.
 
 ### Reading what is there
 
@@ -1484,6 +1477,7 @@ A result says why it refused in typed state, a backward proof is its steps, and 
 - Run a stored result's definition again where code read the stored result. A result written before this version holds `errors` and no `refusals`, so the result guards and contracts refuse it, and a stored text cannot be turned into a cause.
 - Expect a malformed part that was skipped, thrown, or coerced to refuse: a hole in a `rules`, `groups`, `factors`, or `ranges` list, a null factor, a lookup with no table, an equation with no side, a fact without a `terms` array, and any other member its type does not allow, such as a `weight` that is an array or a constant that is text. A fact whose `terms` is empty still runs.
 - Expect a conclusion that does not only assert to refuse, as `definition`, or as `operator` when its comparison is one the engine does not know. A run read any of them as `equals` under `and`.
+- Expect a connective that joins nothing to refuse its rule as `definition`. A run concluded nothing from an empty `and`, and never read an empty connective in a branch another operand settled.
 - Write `strategy` as `'forward'` or `'backward'` and `depth` as a finite number. Any other value refuses as `definition`, where a strategy ran forward.
 
 ## Tests

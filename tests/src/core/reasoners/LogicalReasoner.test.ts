@@ -1203,6 +1203,40 @@ describe('LogicalReasoner — a rule that cannot run refuses before any rule run
 		},
 	)
 
+	it.each<readonly [string, Expression]>([
+		['at the top', createCompound('and', [])],
+		['inside an "and"', createCompound('and', [ok, createCompound('and', [])])],
+		[
+			'two levels down',
+			createCompound('and', [ok, createCompound('and', [ok, createCompound('and', [])])]),
+		],
+	])('a conclusion that concludes nothing %s', (_label, conclusion) => {
+		for (const strategy of ['forward', 'backward'] as const) {
+			const rule = createRule('r', [createAtom('age', 'from', 18)], conclusion)
+			const definition = createLogicalDefinition('d', 'd', [rule], { strategy })
+			const result = expectLogical(reasoner.reason({ age: 30 }, definition))
+			expect(reasoner.validate(definition).valid).toBe(false)
+			expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r' }])
+			expect(result.rules).toEqual([])
+		}
+	})
+
+	it.each(['and', 'or', 'not', 'implies', 'xor'] as const)(
+		'a premise whose "%s" joins nothing, read by the answer or settled without it',
+		(operator) => {
+			const met = createAtom('age', 'from', 18)
+			const empty = createCompound(operator, [])
+			const settled = createCompound('or', [met, createCompound('and', [met, empty])])
+			for (const premise of [empty, createCompound('or', [met, empty]), settled]) {
+				const definition = createLogicalDefinition('d', 'd', [createRule('r', [premise], ok)])
+				const result = expectLogical(reasoner.reason({ age: 30 }, definition))
+				expect(reasoner.validate(definition).valid).toBe(false)
+				expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r' }])
+				expect(result.rules).toEqual([])
+			}
+		},
+	)
+
 	it('a conclusion joining thousands of atoms with "and" still runs', () => {
 		const conclusion = deepCompound(10_000, createAtom('ok', 'equals', true))
 		const definition = createLogicalDefinition('d', 'd', [
