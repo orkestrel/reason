@@ -59,7 +59,10 @@ The claims are the truth rules and the ownership proofs. The bar: no claim broke
 - **reason's refusals and prover** landed (`6660c2e`): fifteen causes, B1 to B5 and the ownership proof each with a mutation.
 - **qualifier** (`1582429`) and **rater** (`da4f9d4`) hold no sentence; **program's** names moved (`a0dade7`); **interpret's** continuation and T32 landed (`d2074e8`, `99384a1`).
 - **relation 0.0.28** is on the registry (`34bafdd`), and its one application was told what it renames.
-- **Next action:** `fam-program`'s wording and `fam-shapes`' reason half, beside the reviews of reason and of qualifier and rater on frozen copies.
+- **program** (`2323fdb`, `f955806`), **interpret** (`8bb0f0e`), and **brief** (`b30ef43`) are built on the local builds.
+- **The reviews.** reason: seven of ten claims held, and the three that broke were repaired as a class (`806cdad`); the closure check closed each and found one, repaired (`83d423a`). qualifier and rater: every real-engine run held, and five findings on an answer that contradicts itself were repaired (`4e1f7c8`, `1f3d267`); the closure check closed each and found one, repaired in both and in program (`24530bd`, `1f69d37`, `f955806`). program's and interpret's are running.
+- **Stop C passed:** 70 real programs through interpret on the wave's builds, 7,120 lines, no throw, no false amount, no unfilled slot, and every account passing its guard.
+- **Next action:** reason 0.0.22's chain is green in a fresh clone; the uploads wait on the one-time code, in order, and the rest continues on local builds.
 
 ## Deferred
 
