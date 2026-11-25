@@ -23,3 +23,5 @@
 | 2026-11-25 | `fam-brief`: brief follows | `builder`, Claude Sonnet 5.5 | brief `b30ef43` |
 | 2026-11-25 | `rev-reason`, `rev-parts`: the reviews and their closure checks | `verifier`, Claude Sonnet 5.5 | `plan.md` § State |
 | 2026-11-25 | The repairs: malformed members, one read, repeated ids | `opus`, Claude Opus 5.5; `builder`, Claude Sonnet 5.5 | reason `806cdad`, `83d423a`; qualifier `4e1f7c8`, `24530bd`; rater `1f3d267`, `1f69d37` |
+| 2026-11-25 | `rev-program`, `rev-shapes`: the last two reviews | `verifier`, Claude Sonnet 5.5 | `plan.md` § State |
+| 2026-11-25 | The wave released: reason 0.0.22, qualifier 0.0.26, rater 0.0.26, program 0.0.25, interpret 0.0.28, brief 0.0.22 | Orchestrator | reason `f420ef4`, qualifier `9b1fd94`, rater `66e760c`, program `a26d2db`, interpret `4e1a211`, brief `0c67918` |

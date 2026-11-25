@@ -62,7 +62,10 @@ The claims are the truth rules and the ownership proofs. The bar: no claim broke
 - **program** (`2323fdb`, `f955806`), **interpret** (`8bb0f0e`), and **brief** (`b30ef43`) are built on the local builds.
 - **The reviews.** reason: seven of ten claims held, and the three that broke were repaired as a class (`806cdad`); the closure check closed each and found one, repaired (`83d423a`). qualifier and rater: every real-engine run held, and five findings on an answer that contradicts itself were repaired (`4e1f7c8`, `1f3d267`); the closure check closed each and found one, repaired in both and in program (`24530bd`, `1f69d37`, `f955806`). program's and interpret's are running.
 - **Stop C passed:** 70 real programs through interpret on the wave's builds, 7,120 lines, no throw, no false amount, no unfilled slot, and every account passing its guard.
-- **Next action:** reason 0.0.22's chain is green in a fresh clone; the uploads wait on the one-time code, in order, and the rest continues on local builds.
+- **program's review** broke no claim (`f7ad98b` holds its one guide line, and roadmap item 3 what a borrowed part could misstate); **interpret's** broke three small ones, each repaired (`149333c`).
+- **The wave is on the registry** (2026-11-25): relation 0.0.28, reason 0.0.22, qualifier 0.0.26, rater 0.0.26, program 0.0.25, interpret 0.0.28, and brief 0.0.22, each from a chain that ran green in a fresh clone, confirmed, and pushed.
+- **Exit criteria 1 to 5 are met.** What's left for later sits in § Deferred, and in the roadmaps: reason items 5 and 6, program item 3.
+- **Next action:** the campaign's debrief.
 
 ## Deferred
 
