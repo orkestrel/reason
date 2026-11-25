@@ -1,5 +1,15 @@
 import type { ContractShape, FieldPath } from '@orkestrel/contract'
-import { describeFaults, isArray, isRecord } from '@orkestrel/contract'
+import {
+	attempt,
+	booleanShape,
+	describeFaults,
+	isArray,
+	isRecord,
+	isSuccess,
+	numberShape,
+	objectShape,
+	stringShape,
+} from '@orkestrel/contract'
 import type {
 	Atom,
 	ChainStrategy,
@@ -32,6 +42,7 @@ import type {
 	DeductiveDefinition,
 	DeductiveResult,
 	Fact,
+	LogicalDefinition,
 	LogicalResult,
 	QuantitativeDefinition,
 	QuantitativeResult,
@@ -46,6 +57,7 @@ import type {
 	Subject,
 	SubjectBuilderEventMap,
 	SubjectBuilderInterface,
+	SymbolicDefinition,
 	SymbolicExpression,
 	SymbolicResult,
 	VariableManagerEventMap,
@@ -92,6 +104,7 @@ import {
 	createVariable,
 	factToKey,
 	instantiateFact,
+	isReasonError,
 	matchFacts,
 	roundTo,
 	subjectToFacts,
@@ -1522,12 +1535,12 @@ export function createHostileFactor(): ReturnType<typeof createStaticFactor> {
 /** Runs one untrusted factor under the aggregations its group and its definition name. */
 export function runUncheckedFactor(
 	factor: unknown,
-	aggregation = 'sum',
-	outer = 'sum',
+	aggregation: unknown = 'sum',
+	outer: unknown = 'sum',
 ): QuantitativeResult {
 	return expectQuantitative(
 		invokeUnchecked<ReasonResult>(quantitativeReasoner, quantitativeReasoner.reason, [
-			{ a: 'x' },
+			{ a: 'x', age: 70 },
 			{
 				reasoning: 'quantitative',
 				id: 'd',
@@ -1557,6 +1570,365 @@ export function createGrantDefinition(
 		{ strategy },
 	)
 }
+
+/** Represents one definition the member sweep mutates, beside the run that accepts it. */
+export interface SweptRun {
+	readonly name: string
+	readonly reasoner: ReasonerInterface
+	readonly subject: Subject
+	readonly definition: Definition
+}
+
+/** Represents what one mutated member came to. */
+export interface SweptMember {
+	readonly path: string
+	readonly replacement: string
+	/**
+	 * Holds `named` when a refusal names the part, and `unnamed` when none does, or when one gives an
+	 * operator nobody wrote.
+	 */
+	readonly outcome: 'accepted' | 'named' | 'unnamed' | 'ran'
+	/** Holds whether `validate` accepts what the run refuses as a `definition`. */
+	readonly disputed: boolean
+}
+
+/** Holds the values the sweep writes in each member's place; an empty list deletes it. */
+export const REPLACEMENTS: ReadonlyArray<readonly [string, readonly unknown[]]> = Object.freeze([
+	['null', [null]],
+	['deleted', []],
+	['a number', [7]],
+	['a string', ['zz']],
+	['an array', [[]]],
+	['an object', [{}]],
+	['true', [true]],
+	['false', [false]],
+])
+
+/** Holds the members whose own members no definition type declares. */
+export const OPAQUE_MEMBERS: ReadonlySet<string> = Object.freeze(
+	new Set(['shape', 'terms', 'value']),
+)
+
+/** Holds the refusal members that locate a part of a definition. */
+export const PART_LOCATORS = [
+	'group',
+	'factor',
+	'rule',
+	'equation',
+	'deduction',
+	'index',
+	'key',
+] as const
+
+/** Lists the path of every member a definition's types declare. */
+export function listMemberPaths(
+	value: unknown,
+	path: readonly string[] = [],
+): ReadonlyArray<readonly string[]> {
+	if (!isArray<unknown>(value) && !isRecord(value)) return []
+	return Object.entries(value).flatMap(([key, member]) => [
+		[...path, key],
+		...(OPAQUE_MEMBERS.has(key) ? [] : listMemberPaths(member, [...path, key])),
+	])
+}
+
+/** Copies a value with one member replaced, or deleted when the replacement is empty. */
+export function replaceMember(
+	value: unknown,
+	path: readonly string[],
+	replacement: readonly unknown[],
+): unknown {
+	const [key, ...rest] = path
+	if (key === undefined) return replacement[0]
+	const copy: object = isArray<unknown>(value) ? [...value] : { ...Object(value) }
+	if (rest.length === 0 && replacement.length === 0) Reflect.deleteProperty(copy, key)
+	else Reflect.set(copy, key, replaceMember(Reflect.get(copy, key), rest, replacement))
+	return copy
+}
+
+/** Reads the members that locate the part a path runs through, in the definition as it was. */
+export function locateMember(
+	definition: Definition,
+	path: readonly string[],
+): Readonly<Record<string, unknown>> {
+	const [list = '', place, member, nested, inner] = path
+	if (place === undefined || list === 'bounds') return {}
+	if (list === 'variables') return { key: place }
+	const parts: readonly unknown[] = Object(Reflect.get(definition, list))
+	const index = Number(place)
+	const part: object = Object(parts[index])
+	const id: unknown = Reflect.get(part, 'id')
+	if (list === 'groups' && member === 'factors' && nested !== undefined) {
+		const factors: readonly unknown[] = Object(Reflect.get(part, 'factors'))
+		const factor: object = Object(factors[Number(nested)])
+		return inner === undefined || inner === 'id'
+			? { group: id, index: Number(nested) }
+			: { group: id, factor: Reflect.get(factor, 'id') }
+	}
+	if (list === 'facts' || member === undefined || member === 'id') return { index }
+	return { [list.slice(0, -1)]: id }
+}
+
+/** Runs a definition with one member replaced and reads what it came to. */
+export function runMember(
+	run: SweptRun,
+	path: readonly string[],
+	[replacement, values]: readonly [string, readonly unknown[]],
+): SweptMember {
+	const { reasoner, subject, definition } = run
+	const mutated = replaceMember(definition, path, values)
+	const place = { path: path.join('.'), replacement, disputed: false }
+	if (isDefinition(mutated) && mutated.reasoning === definition.reasoning) {
+		const { refusals } = requireVerdict(reasoner.reason(subject, mutated))
+		const refused = refusals.some((refusal) => refusal.cause === 'definition')
+		return {
+			...place,
+			outcome: 'accepted',
+			disputed: refused && reasoner.validate(mutated).valid,
+		}
+	}
+	const ran = attempt(() =>
+		invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [subject, mutated]),
+	)
+	if (!isSuccess(ran)) {
+		const mismatched = isReasonError(ran.error) && ran.error.code === 'MISMATCH'
+		return { ...place, outcome: mismatched && path[0] === 'reasoning' ? 'named' : 'ran' }
+	}
+	const { success, refusals } = requireVerdict(ran.value)
+	if (success || refusals.length === 0) return { ...place, outcome: 'ran' }
+	const expected = locateMember(definition, path)
+	// A rule's check on a derived key is located by the rule and the key.
+	const named = refusals.some((refusal) =>
+		PART_LOCATORS.every(
+			(locator) =>
+				refusal[locator] === expected[locator] || (locator === 'key' && refusal.rule !== undefined),
+		),
+	)
+	// The one operator a swept definition does not know is the text a replacement wrote.
+	const authored = refusals.every(
+		(refusal) =>
+			refusal.cause !== 'operator' ||
+			(typeof refusal.operator === 'string' && refusal.operator === values[0]),
+	)
+	return { ...place, outcome: named && authored ? 'named' : 'unnamed' }
+}
+
+/** Runs every replacement of every member of one definition. */
+export function sweepMembers(run: SweptRun): readonly SweptMember[] {
+	return listMemberPaths(run.definition).flatMap((path) =>
+		REPLACEMENTS.map((replacement) => runMember(run, path, replacement)),
+	)
+}
+
+/** Creates a sweep run whose reasoner gives one result whatever it reads. */
+export function createSweptAnswer(run: SweptRun, result: ReasonResult): SweptRun {
+	return {
+		...run,
+		reasoner: {
+			id: run.reasoner.id,
+			reasoning: run.reasoner.reasoning,
+			supports: () => true,
+			validate: () => ({ valid: true, errors: [], warnings: [] }),
+			reason: () => result,
+		},
+	}
+}
+
+/** Creates a quantitative definition that holds every member its types declare. */
+export function createSweptScore(): QuantitativeDefinition {
+	return {
+		reasoning: 'quantitative',
+		id: 'score',
+		name: 'Score',
+		description: 'Every member.',
+		groups: [
+			{
+				id: 'drivers',
+				name: 'Drivers',
+				description: 'Every origin.',
+				factors: [
+					{
+						id: 'base',
+						name: 'Base',
+						description: 'Every member but a fallback.',
+						source: { origin: 'static', value: 2 },
+						checks: [
+							{ field: 'age', operator: 'from', value: 18 },
+							{ field: ['home', 'rooms'], operator: 'above', value: 1 },
+						],
+						transforms: [{ operation: 'multiply', operand: 2 }, { operation: 'round' }],
+						bounds: { minimum: 0, maximum: 100 },
+						weight: 2,
+						priority: 1,
+						enabled: true,
+						required: true,
+					},
+					{ id: 'age', name: 'Age', source: { origin: 'field', field: 'age' } },
+					{
+						id: 'zone',
+						name: 'Zone',
+						source: { origin: 'lookup', field: 'state', table: { CA: 5, NY: 6 } },
+						fallback: 1,
+					},
+					{
+						id: 'band',
+						name: 'Band',
+						source: {
+							origin: 'range',
+							field: 'age',
+							ranges: [
+								{ bounds: { maximum: 17 }, value: 1 },
+								{ bounds: { minimum: 18, maximum: 50 }, value: 3 },
+								{ value: 9 },
+							],
+						},
+					},
+				],
+				aggregation: 'average',
+				base: 1,
+				bounds: { minimum: 0, maximum: 1000 },
+				enabled: true,
+				strict: true,
+			},
+		],
+		aggregation: 'sum',
+		base: 1,
+		bounds: { minimum: 0, maximum: 1000 },
+		precision: 2,
+		shape: objectShape({
+			age: numberShape(),
+			state: stringShape(),
+			home: objectShape({ rooms: numberShape() }),
+		}),
+	}
+}
+
+/** Creates a logical definition that holds every member its types declare. */
+export function createSweptTier(strategy: ChainStrategy): LogicalDefinition {
+	return {
+		reasoning: 'logical',
+		id: 'tier',
+		name: 'Tier',
+		description: 'Every member.',
+		rules: [
+			{
+				id: 'adult',
+				name: 'Adult',
+				description: 'Both forms.',
+				premises: [
+					createCompound('and', [
+						createAtom('age', 'from', 18),
+						createCompound('not', [createAtom('banned', 'equals', true)]),
+					]),
+				],
+				conclusion: createCompound('and', [
+					createAtom('adult', 'equals', true),
+					createAtom('tier', 'equals', 'gold'),
+				]),
+				priority: 1,
+				enabled: true,
+			},
+			{
+				id: 'ok',
+				name: 'Ok',
+				premises: [createAtom('adult', 'equals', true)],
+				conclusion: createAtom('ok', 'equals', true),
+			},
+		],
+		strategy,
+		depth: 10,
+		shape: objectShape({ age: numberShape(), banned: booleanShape() }),
+	}
+}
+
+/** Creates a symbolic definition that holds every member its types declare. */
+export function createSweptRate(): SymbolicDefinition {
+	return {
+		reasoning: 'symbolic',
+		id: 'rate',
+		name: 'Rate',
+		description: 'Every member.',
+		equations: [
+			{
+				id: 'first',
+				name: 'First',
+				description: 'Every form.',
+				left: createOperation('multiply', createVariable('x'), createConstant(2)),
+				right: createOperation('add', createVariable('y'), createVariable('seed')),
+				target: 'x',
+			},
+			{
+				id: 'second',
+				name: 'Second',
+				left: createVariable('z'),
+				right: createOperation('abs', createVariable('x')),
+				target: 'z',
+			},
+		],
+		variables: { seed: 3 },
+		precision: 2,
+		shape: objectShape({ y: numberShape() }),
+	}
+}
+
+/** Creates a deductive definition that holds every member its types declare. */
+export function createSweptFamily(strategy: ChainStrategy): DeductiveDefinition {
+	return {
+		reasoning: 'deductive',
+		id: 'family',
+		name: 'Family',
+		description: 'Every member.',
+		deductions: [
+			{
+				id: 'grand',
+				name: 'Grand',
+				description: 'Every member.',
+				premises: [
+					createFact('p1', 'parent', ['?x', '?y'], 1),
+					createFact('p2', 'parent', ['?y', '?z']),
+				],
+				conclusion: createFact('c1', 'grand', ['?x', '?z'], 1),
+				confidence: 0.9,
+				enabled: true,
+			},
+		],
+		facts: [
+			createFact('f1', 'parent', ['alice', 'bob'], 0.9),
+			createFact('f2', 'parent', ['bob', 'carol']),
+		],
+		strategy,
+		depth: 10,
+		shape: objectShape({ rank: stringShape() }),
+	}
+}
+
+/** Holds the definitions the member sweep mutates, one of each kind and strategy. */
+export const SWEPT_RUNS: readonly SweptRun[] = Object.freeze([
+	{
+		name: 'quantitative',
+		reasoner: quantitativeReasoner,
+		subject: { age: 30, state: 'CA', home: { rooms: 3 } },
+		definition: createSweptScore(),
+	},
+	...(['forward', 'backward'] as const).map((strategy) => ({
+		name: `logical, ${strategy}`,
+		reasoner: logicalReasoner,
+		subject: { age: 30, banned: false },
+		definition: createSweptTier(strategy),
+	})),
+	{
+		name: 'symbolic',
+		reasoner: symbolicReasoner,
+		subject: { y: 5 },
+		definition: createSweptRate(),
+	},
+	...(['forward', 'backward'] as const).map((strategy) => ({
+		name: `deductive, ${strategy}`,
+		reasoner: deductiveReasoner,
+		subject: { rank: 'first' },
+		definition: createSweptFamily(strategy),
+	})),
+])
 
 /** Reads an array node's entries as its children. */
 export function readArrayNode(node: object): readonly unknown[] | undefined {

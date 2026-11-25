@@ -1583,32 +1583,7 @@ describe('QuantitativeReasoner — an injected evaluator that contradicts its co
 describe('QuantitativeReasoner — a part that cannot run refuses, and is never dropped', () => {
 	it.each<readonly [string, unknown, object]>([
 		['a null factor', null, { index: 0 }],
-		['a factor with no id', { source: { origin: 'static', value: 1 } }, { index: 0 }],
-		[
-			'a lookup with no table',
-			{ id: 'f', source: { origin: 'lookup', field: 'a' } },
-			{ factor: 'f' },
-		],
-		[
-			'a range with no ranges',
-			{ id: 'f', source: { origin: 'range', field: 'a' } },
-			{ factor: 'f' },
-		],
-		['an unknown origin', { id: 'f', source: { origin: 'odd', field: 'a' } }, { factor: 'f' }],
-		[
-			'a check with no field',
-			{
-				id: 'f',
-				source: { origin: 'static', value: 1 },
-				checks: [{ operator: 'above', value: 1 }],
-			},
-			{ factor: 'f' },
-		],
-		[
-			'a transform with no operation',
-			{ id: 'f', source: { origin: 'static', value: 1 }, transforms: [null] },
-			{ factor: 'f' },
-		],
+		['a factor with no id', { name: 'f', source: { origin: 'static', value: 1 } }, { index: 0 }],
 	])('%s', (_label, factor, located) => {
 		const result = runUncheckedFactor(factor)
 		expect(result.success).toBe(false)
@@ -1616,11 +1591,125 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g', ...located }])
 	})
 
+	it.each<readonly [string, object]>([
+		['a lookup with no table', { source: { origin: 'lookup', field: 'a' } }],
+		['a table entry of text', { source: { origin: 'lookup', field: 'a', table: { x: '1' } } }],
+		['a range with no ranges', { source: { origin: 'range', field: 'a' } }],
+		['an unknown origin', { source: { origin: 'odd', field: 'a' } }],
+		['a source value of text', { source: { origin: 'static', value: '1' } }],
+		['a check with no field', { checks: [{ operator: 'above', value: 1 }] }],
+		['a check with no value', { checks: [{ field: 'age', operator: 'above' }] }],
+		['a transform with no operation', { transforms: [null] }],
+		['a boolean operand', { transforms: [{ operation: 'add', operand: true }] }],
+		['a null operand', { transforms: [{ operation: 'add', operand: null }] }],
+		['an operand of text', { transforms: [{ operation: 'add', operand: '1' }] }],
+		['a boolean minimum', { bounds: { minimum: true } }],
+		['an array minimum', { bounds: { minimum: [] } }],
+		['a record minimum', { bounds: { minimum: {} } }],
+		['a null minimum', { bounds: { minimum: null } }],
+		['a maximum of text', { bounds: { maximum: '9' } }],
+		['an array weight', { weight: [] }],
+		['a fallback of text', { fallback: '1' }],
+		['a priority of text', { priority: '1' }],
+		['an enabled that is no boolean', { enabled: 'no' }],
+		['a required that is no boolean', { required: 'no' }],
+	])('%s', (_label, part) => {
+		const result = runUncheckedFactor({ ...createStaticFactor('f', 1), ...part }, 'average')
+		expect(result.success).toBe(false)
+		expect(result.faults).toEqual([])
+		expect(result.refusals[0]).toEqual({ cause: 'definition', group: 'g', factor: 'f' })
+		expect(result.refusals).toHaveLength(1)
+	})
+
+	it.each<readonly [string, unknown]>([
+		['text', 'zz'],
+		['a number', 42],
+		['null', null],
+		['an array', []],
+		['a boolean', true],
+	])('a band whose bounds is %s is no catch-all', (_label, bounds) => {
+		const ranges = [
+			{ bounds, value: 3 },
+			{ bounds: { minimum: 51 }, value: 1 },
+		]
+		const source = { origin: 'range', field: 'age', ranges }
+		const result = runUncheckedFactor({ id: 'f', name: 'f', source })
+		expect(result.value).toBe(0)
+		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g', factor: 'f' }])
+	})
+
+	it('an aggregation that is no text is a definition, and one that is text is an operator', () => {
+		const plain = createStaticFactor('f', 1)
+		for (const aggregation of [null, [], {}, 7, true]) {
+			expect(runUncheckedFactor(plain, aggregation).refusals).toEqual([
+				{ cause: 'definition', group: 'g' },
+			])
+			expect(runUncheckedFactor(plain, 'sum', aggregation).refusals).toEqual([
+				{ cause: 'definition' },
+			])
+		}
+		expect(runUncheckedFactor(plain, 'sum', '').refusals).toEqual([
+			{ cause: 'operator', operator: '', actual: Number.NaN },
+		])
+	})
+
+	it.each<readonly [string, unknown]>([
+		['base', '1'],
+		['base', null],
+		['bounds', []],
+		['bounds', { minimum: null }],
+		['precision', '2'],
+		['precision', null],
+		['name', undefined],
+	])('a definition whose %s is %o', (member, value) => {
+		const definition = {
+			...createQuantitativeDefinition('d', 'd', [
+				createFactorGroup('g', 'sum', [createStaticFactor('f', 1)]),
+			]),
+			[member]: value,
+		}
+		const result = expectQuantitative(reasoner.reason({}, definition))
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
+	})
+
+	it.each<readonly [string, unknown]>([
+		['base', '1'],
+		['base', null],
+		['bounds', null],
+		['bounds', { maximum: true }],
+		['strict', 'no'],
+		['enabled', 'no'],
+		['name', 7],
+	])('a group whose %s is %o', (member, value) => {
+		const group = {
+			...createFactorGroup('g', 'sum', [createStaticFactor('f', 1)]),
+			[member]: value,
+		}
+		const result = expectQuantitative(
+			reasoner.reason({}, createQuantitativeDefinition('d', 'd', [group])),
+		)
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g' }])
+	})
+
+	it('a number that is not finite still reaches the cause that names it', () => {
+		const nan = runUncheckedFactor(createStaticFactor('f', Number.NaN))
+		expect(nan.refusals.map((refusal) => refusal.cause)).toEqual(['value'])
+		const open = { ...createStaticFactor('f', 1), bounds: { maximum: Number.POSITIVE_INFINITY } }
+		expect(runUncheckedFactor(open).refusals).toEqual([])
+	})
+
 	it.each<readonly [string, unknown, object]>([
 		['factors that are no list', { id: 'g', factors: 'ab' }, { group: 'g' }],
 		['a group with no id', { factors: [] }, { index: 0 }],
 	])('%s', (_label, group, located) => {
-		const definition = { reasoning: 'quantitative', id: 'd', aggregation: 'sum', groups: [group] }
+		const definition = {
+			reasoning: 'quantitative',
+			id: 'd',
+			name: 'd',
+			aggregation: 'sum',
+			groups: [group],
+		}
 		const result = expectQuantitative(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{}, definition]),
 		)

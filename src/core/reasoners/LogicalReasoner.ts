@@ -22,7 +22,6 @@ import {
 	attempt,
 	errorToMessage,
 	isArray,
-	isFiniteNumber,
 	isObject,
 	isString,
 	isSuccess,
@@ -62,7 +61,9 @@ import {
 	isComparison,
 	isLogicalDefinition,
 	isRule,
-	isRunnableExpression,
+	isRunnableDefinition,
+	isRunnableRule,
+	isRunnableTree,
 } from '../validators.js'
 
 /**
@@ -199,9 +200,9 @@ export class LogicalReasoner implements ReasonerInterface {
 			)
 		}
 
-		// Runtime never assumes validate() ran — a malformed shape is a failure
+		// Runtime never assumes validate() ran — a malformed definition is a failure
 		// result, not a throw.
-		if (!isArray(definition.rules)) {
+		if (!isRunnableDefinition(definition)) {
 			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
 		}
 
@@ -266,14 +267,35 @@ export class LogicalReasoner implements ReasonerInterface {
 			refusals.push({ cause: 'definition', index })
 			return []
 		}
-		const runnable =
-			isArray(rule.premises) &&
-			rule.premises.length > 0 &&
-			Iterator.from(rule.premises).every((premise) => isRunnableExpression(premise)) &&
-			isRunnableExpression(rule.conclusion)
-		if (runnable) return [rule]
-		refusals.push({ cause: 'definition', rule: rule.id })
+		const { id } = rule
+		if (!isRunnableRule(rule)) {
+			refusals.push({ cause: 'definition', rule: id })
+			return []
+		}
+		const { conclusion } = rule
+		if (this.#asserts(conclusion)) return [rule]
+		const operators = extractAtoms(conclusion).map((atom): string => atom.check.operator)
+		const unknown = [...new Set(operators)].filter((operator) => !isComparison(operator))
+		refusals.push(
+			...(unknown.length === 0
+				? [{ cause: 'definition', rule: id } as const]
+				: unknown.map((operator): ReasonRefusal => ({ cause: 'operator', rule: id, operator }))),
+		)
 		return []
+	}
+
+	// True if a conclusion only asserts: `equals` atoms under `and`. A run reads no other operator
+	// there, so one it would ignore refuses instead of asserting what it denies.
+	#asserts(conclusion: Expression): boolean {
+		return isRunnableTree(conclusion, (node) => {
+			const check = Reflect.get(node, 'check')
+			const operands = Reflect.get(node, 'operands')
+			if (Reflect.get(node, 'form') === 'atom') {
+				return isObject(check) && Reflect.get(check, 'operator') === 'equals' ? [] : undefined
+			}
+			const joined = Reflect.get(node, 'operator') === 'and' && isArray<unknown>(operands)
+			return joined ? operands : undefined
+		})
 	}
 
 	#buildResult(
@@ -313,10 +335,8 @@ export class LogicalReasoner implements ReasonerInterface {
 		const depth = definition.depth ?? DEFAULT_DEPTH
 		const name = definition.strategy === 'backward' ? 'Backward' : 'Forward'
 		const pass = this.#settle(sortByPriority(rules), subject, state, trace, refusals, 1, depth)
-		if (pass === undefined) {
-			// A depth that is no finite number bounds nothing, so it is the definition that is malformed.
-			refusals.push(isFiniteNumber(depth) ? { cause: 'depth', depth } : { cause: 'definition' })
-		} else if (refusals.length === 0) trace.push(`${name} chaining converged at iteration ${pass}`)
+		if (pass === undefined) refusals.push({ cause: 'depth', depth })
+		else if (refusals.length === 0) trace.push(`${name} chaining converged at iteration ${pass}`)
 	}
 
 	// One pass fires from one snapshot, and `depth` counts the passes that derive something.

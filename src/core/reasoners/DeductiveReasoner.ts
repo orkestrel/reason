@@ -17,8 +17,6 @@ import {
 	attempt,
 	errorToMessage,
 	isArray,
-	isFiniteNumber,
-	isNumber,
 	isObject,
 	isString,
 	isSuccess,
@@ -50,7 +48,14 @@ import {
 import { ReasonError } from '../errors.js'
 import { SubjectDoor } from '../SubjectDoor.js'
 import { DeductionJoin } from '../DeductionJoin.js'
-import { isFact, isDeduction, isDeductiveDefinition, isResultFact } from '../validators.js'
+import {
+	isFact,
+	isDeduction,
+	isDeductiveDefinition,
+	isResultFact,
+	isRunnableDeduction,
+	isRunnableDefinition,
+} from '../validators.js'
 
 /**
  * Derives facts with pattern variables and proofs.
@@ -198,9 +203,9 @@ export class DeductiveReasoner implements ReasonerInterface {
 			)
 		}
 
-		// Runtime never assumes validate() ran — a malformed shape is a failure
+		// Runtime never assumes validate() ran — a malformed definition is a failure
 		// result, not a throw.
-		if (!isArray(definition.facts) || !isArray(definition.deductions)) {
+		if (!isRunnableDefinition(definition)) {
 			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
 		}
 
@@ -283,13 +288,7 @@ export class DeductiveReasoner implements ReasonerInterface {
 			refusals.push({ cause: 'definition', index })
 			return []
 		}
-		const runnable =
-			isArray(deduction.premises) &&
-			deduction.premises.length > 0 &&
-			Iterator.from(deduction.premises).every((premise) => isResultFact(premise)) &&
-			isResultFact(deduction.conclusion) &&
-			(deduction.confidence === undefined || isNumber(deduction.confidence))
-		if (runnable) return [deduction]
+		if (isRunnableDeduction(deduction)) return [deduction]
 		refusals.push({ cause: 'definition', deduction: deduction.id })
 		return []
 	}
@@ -346,8 +345,7 @@ export class DeductiveReasoner implements ReasonerInterface {
 			}
 		}
 
-		// A depth that is no finite number bounds nothing, so it is the definition that is malformed.
-		refusals.push(isFiniteNumber(depth) ? { cause: 'depth', depth } : { cause: 'definition' })
+		refusals.push({ cause: 'depth', depth })
 		return log
 	}
 

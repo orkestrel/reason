@@ -48,7 +48,8 @@ import { SymbolicState } from '../SymbolicState.js'
 import {
 	isEquation,
 	isMathOperation,
-	isRunnableSymbolicExpression,
+	isRunnableDefinition,
+	isRunnableEquation,
 	isSymbolicDefinition,
 } from '../validators.js'
 
@@ -172,9 +173,9 @@ export class SymbolicReasoner implements ReasonerInterface {
 			)
 		}
 
-		// Runtime never assumes validate() ran — a malformed shape is a failure
+		// Runtime never assumes validate() ran — a malformed definition is a failure
 		// result, not a throw.
-		if (!isArray(definition.equations)) {
+		if (!isRunnableDefinition(definition)) {
 			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
 		}
 
@@ -186,9 +187,7 @@ export class SymbolicReasoner implements ReasonerInterface {
 		const refusals: ReasonRefusal[] = []
 		const precision = definition.precision ?? DEFAULT_PRECISION
 
-		const seeds: ReadonlyArray<readonly [string, unknown]> = isObject(definition.variables)
-			? Object.entries(definition.variables)
-			: []
+		const seeds: ReadonlyArray<readonly [string, unknown]> = Object.entries(definition.variables)
 		refusals.push(
 			...seeds.flatMap(([key, value]): readonly ReasonRefusal[] =>
 				isNumber(value) ? [] : [{ cause: 'definition', key }],
@@ -288,11 +287,10 @@ export class SymbolicReasoner implements ReasonerInterface {
 	// when it has none.
 	#selectEquation(equation: Equation): Result<Equation, string | undefined> {
 		if (!isObject(equation)) return failure(undefined)
-		const { id, name, left, right, target } = equation
+		const { id, name, description, left, right, target } = equation
 		if (!isString(id)) return failure(undefined)
-		const runnable =
-			isString(target) && isRunnableSymbolicExpression(left) && isRunnableSymbolicExpression(right)
-		return runnable ? success({ id, name, left, right, target }) : failure(id)
+		const read = { id, name, left, right, target }
+		return isRunnableEquation({ ...read, description }) ? success(read) : failure(id)
 	}
 
 	// Isolate around whichever side holds the unbound target; a pre-bound target

@@ -10,6 +10,7 @@ import {
 	deepCompound,
 	findDepthBoundary,
 	createValidatorsUnbrandedBuilder as createUnbrandedBuilder,
+	SWEPT_RUNS,
 	ADVERSARIAL_VALUE_SUBJECT,
 	EXTREME_NUMBERS,
 	TRICKY_KEYS,
@@ -85,9 +86,15 @@ import {
 	isDeductiveStep,
 	isReasonRefusal,
 	isReasonRefusalCause,
+	isRunnableBounds,
 	isRunnableCheck,
+	isRunnableDeduction,
+	isRunnableDefinition,
+	isRunnableEquation,
 	isRunnableExpression,
 	isRunnableFactor,
+	isRunnableFactorGroup,
+	isRunnableRule,
 	isRunnableSymbolicExpression,
 	isRunnableTree,
 	REASON_REFUSAL_CAUSES,
@@ -828,11 +835,57 @@ describe('isReasonRefusal', () => {
 })
 
 describe('the runtime guards', () => {
-	it('isRunnableCheck reads a field path and any operator', () => {
-		expect(isRunnableCheck({ field: ['a', 'b'], operator: 'odd' })).toBe(true)
-		expect(isRunnableCheck({ field: 1, operator: 'above' })).toBe(false)
-		expect(isRunnableCheck({ field: 'a' })).toBe(false)
+	it('isRunnableCheck reads a field path, any operator, and any value', () => {
+		expect(isRunnableCheck({ field: ['a', 'b'], operator: 'odd', value: undefined })).toBe(true)
+		expect(isRunnableCheck({ field: 1, operator: 'above', value: 1 })).toBe(false)
+		expect(isRunnableCheck({ field: 'a', value: 1 })).toBe(false)
+		expect(isRunnableCheck({ field: 'a', operator: 'above' })).toBe(false)
 		expect(isRunnableCheck(null)).toBe(false)
+	})
+
+	it('isRunnableBounds reads each side as any number', () => {
+		expect(isRunnableBounds({})).toBe(true)
+		expect(isRunnableBounds({ minimum: Number.NaN, maximum: Number.POSITIVE_INFINITY })).toBe(true)
+		for (const side of [null, true, '1', [], {}]) {
+			expect(isRunnableBounds({ minimum: side })).toBe(false)
+			expect(isRunnableBounds({ maximum: side })).toBe(false)
+		}
+		expect(isRunnableBounds([])).toBe(false)
+	})
+
+	it('isRunnableFactorGroup reads its own members and leaves its factors to their guard', () => {
+		const group = createFactorGroup('g', 'sum', [])
+		expect(isRunnableFactorGroup({ ...group, factors: [null], aggregation: 'odd' })).toBe(true)
+		for (const part of [{ factors: 'ab' }, { aggregation: null }, { base: '1' }, { strict: 1 }]) {
+			expect([part, isRunnableFactorGroup({ ...group, ...part })]).toEqual([part, false])
+		}
+	})
+
+	it('isRunnableRule, isRunnableEquation, and isRunnableDeduction read every member', () => {
+		const rule = createRule('r', [createAtom('a', 'from', 1)], createAtom('b', 'equals', true))
+		const equation = createEquation('e', createVariable('x'), createConstant(1), 'x')
+		const premise = createFact('p', 'a', ['?x'])
+		const deduction = createDeduction('d', [premise], createFact('c', 'b', ['?x']))
+		expect(isRunnableRule(rule)).toBe(true)
+		expect(isRunnableEquation(equation)).toBe(true)
+		expect(isRunnableDeduction(deduction)).toBe(true)
+		for (const part of [{ name: 1 }, { premises: [] }, { conclusion: 1 }, { enabled: 'no' }]) {
+			expect([part, isRunnableRule({ ...rule, ...part })]).toEqual([part, false])
+			expect([part, isRunnableDeduction({ ...deduction, ...part })]).toEqual([part, false])
+		}
+		expect(isRunnableRule({ ...rule, priority: '1' })).toBe(false)
+		expect(isRunnableDeduction({ ...deduction, confidence: '1' })).toBe(false)
+		for (const part of [{ name: 1 }, { target: 1 }, { left: 1 }, { right: undefined }]) {
+			expect([part, isRunnableEquation({ ...equation, ...part })]).toEqual([part, false])
+		}
+	})
+
+	it('isRunnableDefinition reads the members of each reasoning and leaves its parts', () => {
+		for (const { definition } of SWEPT_RUNS) expect(isRunnableDefinition(definition)).toBe(true)
+		const tier = createLogicalDefinition('t', 't', [])
+		expect(isRunnableDefinition({ ...tier, rules: [null] })).toBe(true)
+		expect(isRunnableDefinition({ ...tier, reasoning: 'odd' })).toBe(false)
+		expect(isRunnableDefinition({ ...tier, depth: Number.NaN })).toBe(false)
 	})
 
 	it('isRunnableTree admits a shared node, and refuses a cycle and what it cannot read', () => {
@@ -878,7 +931,10 @@ describe('the runtime guards', () => {
 		const one = createConstant(1)
 		const halved = { form: 'operation', operator: 'add', left: variable, right: null }
 		expect(isRunnableSymbolicExpression(deepAddition(10_000, one, one))).toBe(true)
-		expect(isRunnableSymbolicExpression({ form: 'constant', value: 'x' })).toBe(true)
+		expect(isRunnableSymbolicExpression({ form: 'constant', value: Number.NaN })).toBe(true)
+		for (const value of [true, '2', [2], null, undefined]) {
+			expect(isRunnableSymbolicExpression({ form: 'constant', value })).toBe(false)
+		}
 		expect(isRunnableSymbolicExpression({ form: 'variable' })).toBe(false)
 		expect(
 			isRunnableSymbolicExpression({ form: 'operation', operator: 'modulo', left: variable }),
@@ -887,15 +943,24 @@ describe('the runtime guards', () => {
 		expect(isRunnableSymbolicExpression({ form: 'operation', left: variable })).toBe(false)
 	})
 
-	it('isRunnableFactor reads an id, a source, checks, transforms, and bounds', () => {
-		const sound = { id: 'f', source: { origin: 'static', value: 1 } }
+	it('isRunnableFactor reads each member as its type declares it', () => {
+		const sound = { id: 'f', name: 'f', source: { origin: 'static', value: 1 } }
 		expect(isRunnableFactor(sound)).toBe(true)
+		expect(isRunnableFactor({ ...sound, weight: Number.NaN, priority: -0 })).toBe(true)
 		expect(isRunnableFactor(createFieldFactor('f', ['a', 'b']))).toBe(true)
 		expect(isRunnableFactor(createLookupFactor('f', 'a', { x: 1 }))).toBe(true)
 		expect(isRunnableFactor(createRangeFactor('f', 'a', [{ value: 1 }]))).toBe(true)
-		expect(isRunnableFactor({ ...sound, checks: [{ field: 'a', operator: 'odd' }] })).toBe(true)
+		const odd = { field: 'a', operator: 'odd', value: 1 }
+		expect(isRunnableFactor({ ...sound, checks: [odd] })).toBe(true)
 		for (const part of [
 			{ id: 1 },
+			{ name: undefined },
+			{ source: { origin: 'lookup', field: 'a', table: { x: '1' } } },
+			{ source: { origin: 'lookup', field: 'a', table: [] } },
+			{ source: { origin: 'range', field: 'a', ranges: [{ bounds: null, value: 1 }] } },
+			{ transforms: [{ operation: 'add', operand: true }] },
+			{ bounds: { minimum: [] } },
+			{ weight: [] },
 			{ source: undefined },
 			{ source: { origin: 'static' } },
 			{ source: { origin: 'odd', field: 'a' } },
@@ -1389,6 +1454,11 @@ describe('isReasonResult', () => {
 			isRunnableExpression,
 			isRunnableSymbolicExpression,
 			isRunnableFactor,
+			isRunnableFactorGroup,
+			isRunnableRule,
+			isRunnableEquation,
+			isRunnableDeduction,
+			isRunnableDefinition,
 			isQuantitativeResult,
 			isLogicalResult,
 			isSymbolicResult,

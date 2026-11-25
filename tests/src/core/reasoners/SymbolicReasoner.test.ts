@@ -1249,19 +1249,49 @@ describe('SymbolicReasoner — an equation that cannot run refuses, and is never
 	cycle.left = cycle
 
 	it.each<readonly [string, unknown, object]>([
-		['no left side', { id: 'e', target: 'x', right: side }, { equation: 'e' }],
-		['a null right side', { id: 'e', target: 'x', left: side, right: null }, { equation: 'e' }],
+		['no left side', { id: 'e', name: 'e', target: 'x', right: side }, { equation: 'e' }],
+		[
+			'a null right side',
+			{ id: 'e', name: 'e', target: 'x', left: side, right: null },
+			{ equation: 'e' },
+		],
 		[
 			'an unknown form',
-			{ id: 'e', target: 'x', left: side, right: { form: 'odd' } },
+			{ id: 'e', name: 'e', target: 'x', left: side, right: { form: 'odd' } },
 			{ equation: 'e' },
 		],
 		[
 			'a side that reaches itself',
-			{ id: 'e', target: 'x', left: side, right: cycle },
+			{ id: 'e', name: 'e', target: 'x', left: side, right: cycle },
 			{ equation: 'e' },
 		],
-		['no target', { id: 'e', left: side, right: side }, { equation: 'e' }],
+		['no target', { id: 'e', name: 'e', left: side, right: side }, { equation: 'e' }],
+		[
+			'a boolean constant',
+			{ id: 'e', name: 'e', target: 'x', left: side, right: { form: 'constant', value: true } },
+			{ equation: 'e' },
+		],
+		[
+			'a constant of text',
+			{ id: 'e', name: 'e', target: 'x', left: side, right: { form: 'constant', value: '2' } },
+			{ equation: 'e' },
+		],
+		[
+			'an array constant under an operation',
+			{
+				id: 'e',
+				name: 'e',
+				target: 'x',
+				left: side,
+				right: createOperation(
+					'add',
+					createConstant(1),
+					invokeUnchecked<SymbolicExpression>(undefined, createConstant, [[2]]),
+				),
+			},
+			{ equation: 'e' },
+		],
+		['no name', { id: 'e', target: 'x', left: side, right: side }, { equation: 'e' }],
 		['no id', { target: 'x', left: side, right: side }, { index: 0 }],
 		['no record', null, { index: 0 }],
 	])('%s', (_label, equation, located) => {
@@ -1278,6 +1308,22 @@ describe('SymbolicReasoner — an equation that cannot run refuses, and is never
 		expect(result.success).toBe(false)
 		expect(result.refusals).toEqual([{ cause: 'definition', ...located }])
 		expect(result.faults).toEqual([])
+	})
+
+	it.each<readonly [string, unknown]>([
+		['precision', '2'],
+		['precision', null],
+		['variables', undefined],
+		['variables', []],
+		['variables', 'x'],
+		['name', 7],
+	])('a definition whose %s is %o', (member, value) => {
+		const definition = {
+			...createSymbolicDefinition('d', 'd', [createEquation('e', side, createConstant(1), 'x')]),
+			[member]: value,
+		}
+		const result = expectSymbolic(reasoner.reason({}, definition))
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 
 	it('a tree too deep to evaluate passed its guard, and refuses as thrown', () => {

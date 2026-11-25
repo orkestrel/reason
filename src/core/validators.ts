@@ -63,6 +63,7 @@ import {
 	isSuccess,
 	lazyOf,
 	literalOf,
+	objectOf,
 	orOf,
 	recordOf,
 	tupleOf,
@@ -976,11 +977,13 @@ export const isDeductiveClearKey: Guard<DeductiveClearKey> = literalOf(
 	'shape',
 )
 
-// The runtime's own guards: what a reasoner dereferences and no more, so a part that only
-// `validate` refuses still runs, and an unknown operator reaches the cause that names it.
+// The runtime's own guards: each reads every member its type declares, so a part no type allows
+// never runs. They are open and looser than the exact guards in two places. An operator is any
+// string and a number is any number, because an operator the engine does not know and a value
+// that is not finite each have a cause that names them.
 
 /**
- * Determines whether a value can run as a {@link Check} — a field path and an operator.
+ * Determines whether a value can run as a {@link Check} — a field path, an operator, and a value.
  *
  * @param value - The value to test
  * @returns True if the engine can read the check; false otherwise
@@ -989,8 +992,8 @@ export const isDeductiveClearKey: Guard<DeductiveClearKey> = literalOf(
  * ```ts
  * import { isRunnableCheck } from '@src/core'
  *
- * isRunnableCheck({ field: 'age', operator: 'odd' }) // true — an unknown operator has its own cause
- * isRunnableCheck({ operator: 'above', value: 1 })   // false — no field
+ * isRunnableCheck({ field: 'age', operator: 'odd', value: 1 }) // true — an unknown operator has its own cause
+ * isRunnableCheck({ operator: 'above', value: 1 })             // false — no field
  * ```
  */
 export function isRunnableCheck(value: unknown): boolean {
@@ -998,7 +1001,8 @@ export function isRunnableCheck(value: unknown): boolean {
 		() =>
 			isObject(value) &&
 			isFieldPath(Reflect.get(value, 'field')) &&
-			isString(Reflect.get(value, 'operator')),
+			isString(Reflect.get(value, 'operator')) &&
+			Reflect.has(value, 'value'),
 	)
 }
 
@@ -1084,8 +1088,8 @@ export function isRunnableExpression(value: unknown): boolean {
  * Determines whether a value can run as a {@link SymbolicExpression} tree.
  *
  * @remarks
- * A cyclic tree cannot run. A constant runs whatever it holds, because a value that is no
- * finite number has a cause of its own, and so does an unknown operator.
+ * A cyclic tree cannot run. A constant holds any number, because one that is not finite has a
+ * cause of its own, and so does an unknown operator.
  *
  * @param value - The value to test
  * @returns True if every node is a named variable, a constant, or an operation over runnable sides; false otherwise
@@ -1101,7 +1105,7 @@ export function isRunnableExpression(value: unknown): boolean {
 export function isRunnableSymbolicExpression(value: unknown): boolean {
 	return isRunnableTree(value, (node) => {
 		const form = Reflect.get(node, 'form')
-		if (form === 'constant') return []
+		if (form === 'constant') return isNumber(Reflect.get(node, 'value')) ? [] : undefined
 		if (form === 'variable') return isString(Reflect.get(node, 'name')) ? [] : undefined
 		if (form !== 'operation' || !isString(Reflect.get(node, 'operator'))) return undefined
 		const right = Reflect.get(node, 'right')
@@ -1110,8 +1114,27 @@ export function isRunnableSymbolicExpression(value: unknown): boolean {
 }
 
 /**
- * Determines whether a value can run as a {@link Factor} — an id and a source, checks, and
- * transforms the engine can read.
+ * Determines whether a value can run as {@link Bounds} — each side absent or a number.
+ *
+ * @param value - The value to test
+ * @returns True if the engine can read both sides; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isRunnableBounds } from '@src/core'
+ *
+ * isRunnableBounds({ minimum: 0 })    // true
+ * isRunnableBounds({ minimum: true }) // false
+ * ```
+ */
+export const isRunnableBounds: Guard<Bounds> = objectOf(
+	{ minimum: isNumber, maximum: isNumber },
+	true,
+)
+
+/**
+ * Determines whether a value can run as a {@link Factor} — each member of the type the engine
+ * reads it as.
  *
  * @param value - The value to test
  * @returns True if the engine can run the factor; false otherwise
@@ -1120,42 +1143,238 @@ export function isRunnableSymbolicExpression(value: unknown): boolean {
  * ```ts
  * import { createStaticFactor, isRunnableFactor } from '@src/core'
  *
- * isRunnableFactor(createStaticFactor('base', 1))                              // true
- * isRunnableFactor({ id: 'rate', source: { origin: 'lookup', field: 'code' } }) // false — no table
+ * isRunnableFactor(createStaticFactor('base', 1))                        // true
+ * isRunnableFactor({ ...createStaticFactor('base', 1), weight: 'twice' }) // false
  * ```
  */
-export function isRunnableFactor(value: unknown): boolean {
-	return holds(() => {
-		if (!isObject(value) || !isString(Reflect.get(value, 'id'))) return false
-		const source = Reflect.get(value, 'source')
-		if (!isObject(source)) return false
-		const origin = Reflect.get(source, 'origin')
-		const ranges = Reflect.get(source, 'ranges')
-		const checks = Reflect.get(value, 'checks')
-		const transforms = Reflect.get(value, 'transforms')
-		const bounds = Reflect.get(value, 'bounds')
-		return (
-			(origin === 'static'
-				? Reflect.get(source, 'value') !== undefined
-				: isFieldPath(Reflect.get(source, 'field')) &&
-					(origin === 'field' ||
-						(origin === 'lookup' && isObject(Reflect.get(source, 'table'))) ||
-						(origin === 'range' &&
-							isArray(ranges) &&
-							Iterator.from(ranges).every(
-								(range) => isObject(range) && Reflect.get(range, 'value') !== undefined,
-							)))) &&
-			(checks === undefined ||
-				(isArray(checks) && Iterator.from(checks).every((check) => isRunnableCheck(check)))) &&
-			(transforms === undefined ||
-				(isArray(transforms) &&
-					Iterator.from(transforms).every(
-						(step) => isObject(step) && isString(Reflect.get(step, 'operation')),
-					))) &&
-			(bounds === undefined || isObject(bounds))
-		)
-	})
-}
+export const isRunnableFactor: (value: unknown) => boolean = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		source: unionOf(
+			objectOf({ origin: literalOf('static'), value: isNumber }),
+			objectOf({ origin: literalOf('field'), field: isFieldPath }),
+			objectOf({
+				origin: literalOf('lookup'),
+				field: isFieldPath,
+				table: whereOf(isRecord, (table) => Object.values(table).every(isNumber)),
+			}),
+			objectOf({
+				origin: literalOf('range'),
+				field: isFieldPath,
+				ranges: arrayOf(objectOf({ bounds: isRunnableBounds, value: isNumber }, ['bounds'])),
+			}),
+		),
+		fallback: isNumber,
+		checks: arrayOf(isRunnableCheck),
+		transforms: arrayOf(objectOf({ operation: isString, operand: isNumber }, ['operand'])),
+		bounds: isRunnableBounds,
+		weight: isNumber,
+		priority: isNumber,
+		enabled: isBoolean,
+		required: isBoolean,
+	},
+	[
+		'description',
+		'fallback',
+		'checks',
+		'transforms',
+		'bounds',
+		'weight',
+		'priority',
+		'enabled',
+		'required',
+	],
+)
+
+/**
+ * Determines whether a value can run as a {@link FactorGroup}, its factors left to their own guard.
+ *
+ * @param value - The value to test
+ * @returns True if the engine can run the group; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createFactorGroup, isRunnableFactorGroup } from '@src/core'
+ *
+ * const group = createFactorGroup('drivers', 'sum', [])
+ * isRunnableFactorGroup(group)                  // true
+ * isRunnableFactorGroup({ ...group, base: '1' }) // false
+ * ```
+ */
+export const isRunnableFactorGroup: (value: unknown) => boolean = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		factors: isArray,
+		aggregation: isString,
+		base: isNumber,
+		bounds: isRunnableBounds,
+		enabled: isBoolean,
+		strict: isBoolean,
+	},
+	['description', 'base', 'bounds', 'enabled', 'strict'],
+)
+
+/**
+ * Determines whether a value can run as a {@link Rule} — at least one premise, and every tree one
+ * the engine can read.
+ *
+ * @param value - The value to test
+ * @returns True if the engine can run the rule; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createAtom, createRule, isRunnableRule } from '@src/core'
+ *
+ * const rule = createRule('r', [createAtom('a', 'from', 1)], createAtom('b', 'equals', true))
+ * isRunnableRule(rule)                      // true
+ * isRunnableRule({ ...rule, priority: '1' }) // false
+ * ```
+ */
+export const isRunnableRule: (value: unknown) => boolean = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		premises: whereOf(arrayOf(isRunnableExpression), (premises) => premises.length > 0),
+		conclusion: whereOf(isObject, isRunnableExpression),
+		priority: isNumber,
+		enabled: isBoolean,
+	},
+	['description', 'priority', 'enabled'],
+)
+
+/**
+ * Determines whether a value can run as an {@link Equation} — both sides trees the engine can read.
+ *
+ * @param value - The value to test
+ * @returns True if the engine can run the equation; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createConstant, createEquation, createVariable, isRunnableEquation } from '@src/core'
+ *
+ * const equation = createEquation('e', createVariable('x'), createConstant(1), 'x')
+ * isRunnableEquation(equation)                  // true
+ * isRunnableEquation({ ...equation, target: 1 }) // false
+ * ```
+ */
+export const isRunnableEquation: (value: unknown) => boolean = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		left: whereOf(isObject, isRunnableSymbolicExpression),
+		right: whereOf(isObject, isRunnableSymbolicExpression),
+		target: isString,
+	},
+	['description'],
+)
+
+/**
+ * Determines whether a value can run as a {@link Deduction} — at least one premise, and every
+ * pattern one the engine can read.
+ *
+ * @param value - The value to test
+ * @returns True if the engine can run the deduction; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createDeduction, createFact, isRunnableDeduction } from '@src/core'
+ *
+ * const deduction = createDeduction('d', [createFact('p', 'a', ['?x'])], createFact('c', 'b', ['?x']))
+ * isRunnableDeduction(deduction)                      // true
+ * isRunnableDeduction({ ...deduction, confidence: '1' }) // false
+ * ```
+ */
+export const isRunnableDeduction: (value: unknown) => boolean = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		premises: whereOf(arrayOf(isResultFact), (premises) => premises.length > 0),
+		conclusion: isResultFact,
+		confidence: isNumber,
+		enabled: isBoolean,
+	},
+	['description', 'confidence', 'enabled'],
+)
+
+/**
+ * Determines whether a value's own members can run as a {@link Definition}, its parts and its
+ * `shape` left to their own guards.
+ *
+ * @remarks
+ * `depth` is finite, because a depth that is no finite number bounds nothing.
+ *
+ * @param value - The value to test
+ * @returns True if a reasoner can run the definition; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createLogicalDefinition, isRunnableDefinition } from '@src/core'
+ *
+ * const definition = createLogicalDefinition('tier', 'Tier', [])
+ * isRunnableDefinition(definition)                           // true
+ * isRunnableDefinition({ ...definition, strategy: 'sideways' }) // false
+ * ```
+ */
+export const isRunnableDefinition: (value: unknown) => boolean = unionOf(
+	objectOf(
+		{
+			reasoning: literalOf('quantitative'),
+			id: isString,
+			name: isString,
+			description: isString,
+			groups: isArray,
+			aggregation: isString,
+			base: isNumber,
+			bounds: isRunnableBounds,
+			precision: isNumber,
+		},
+		['description', 'base', 'bounds', 'precision'],
+	),
+	objectOf(
+		{
+			reasoning: literalOf('logical'),
+			id: isString,
+			name: isString,
+			description: isString,
+			rules: isArray,
+			strategy: isChainStrategy,
+			depth: isFiniteNumber,
+		},
+		['description', 'depth'],
+	),
+	objectOf(
+		{
+			reasoning: literalOf('symbolic'),
+			id: isString,
+			name: isString,
+			description: isString,
+			equations: isArray,
+			variables: isRecord,
+			precision: isNumber,
+		},
+		['description', 'precision'],
+	),
+	objectOf(
+		{
+			reasoning: literalOf('deductive'),
+			id: isString,
+			name: isString,
+			description: isString,
+			deductions: isArray,
+			facts: isArray,
+			strategy: isChainStrategy,
+			depth: isFiniteNumber,
+		},
+		['description', 'depth'],
+	),
+)
 
 /**
  * Determines whether a value is a {@link ReasonRefusalCause} literal.

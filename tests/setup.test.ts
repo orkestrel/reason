@@ -14,6 +14,7 @@ import {
 	buildSubjects,
 	collectTexts,
 	createFamilyDefinition,
+	createSweptAnswer,
 	createThrowingReasoner,
 	deductiveReasoner,
 	deriveReference,
@@ -32,10 +33,17 @@ import {
 	INTEGER_KEY_SUBJECT,
 	NESTED_SUBJECT,
 	readAnswerLines,
+	listMemberPaths,
+	locateMember,
 	repeatValue,
+	replaceMember,
+	REPLACEMENTS,
+	runMember,
 	runTwice,
 	sequence,
 	sparse,
+	sweepMembers,
+	SWEPT_RUNS,
 	TRICKY_KEYS,
 } from './setup.js'
 import { describe, expect, it } from 'vitest'
@@ -182,6 +190,80 @@ describe('scanOwnedTexts', () => {
 	it('collectTexts reads the keys of records only when asked', () => {
 		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, true)).toEqual(['a', 'b', 'c', 'd', 'e'])
 		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, false)).toEqual(['b', 'e'])
+	})
+})
+
+describe('the member sweep', () => {
+	const run = requireValue(SWEPT_RUNS[0])
+	const { definition } = run
+
+	it('lists every declared member and stops at the opaque ones', () => {
+		const value = { id: 'a', list: [{ value: { deep: 1 } }], shape: { deep: 1 } }
+		expect(listMemberPaths(value)).toEqual([
+			['id'],
+			['list'],
+			['list', '0'],
+			['list', '0', 'value'],
+			['shape'],
+		])
+		expect(listMemberPaths('text')).toEqual([])
+	})
+
+	it('replaces or deletes one member of a copy', () => {
+		const value = { list: [{ id: 'a', note: 'b' }], kept: 1 }
+		expect(replaceMember(value, ['list', '0', 'id'], [null])).toEqual({
+			list: [{ id: null, note: 'b' }],
+			kept: 1,
+		})
+		expect(replaceMember(value, ['list', '0', 'id'], [])).toEqual({
+			list: [{ note: 'b' }],
+			kept: 1,
+		})
+		expect(replaceMember(value, ['list', '0'], [])).toEqual({ list: sparse(1, []), kept: 1 })
+		expect(value).toEqual({ list: [{ id: 'a', note: 'b' }], kept: 1 })
+	})
+
+	it('locates the part a path runs through', () => {
+		expect(locateMember(definition, ['base'])).toEqual({})
+		expect(locateMember(definition, ['groups', '0', 'base'])).toEqual({ group: 'drivers' })
+		expect(locateMember(definition, ['groups', '0', 'id'])).toEqual({ index: 0 })
+		expect(locateMember(definition, ['groups', '0', 'factors', '1', 'source'])).toEqual({
+			group: 'drivers',
+			factor: 'age',
+		})
+		expect(locateMember(definition, ['groups', '0', 'factors', '1'])).toEqual({
+			group: 'drivers',
+			index: 1,
+		})
+		expect(locateMember(definition, ['variables', 'seed'])).toEqual({ key: 'seed' })
+	})
+
+	it('tells a run that answered from one that refused, and a refusal that names its part', () => {
+		const ran = createSweptAnswer(run, QUANTITATIVE_RESULT)
+		const unnamed = createSweptAnswer(run, {
+			...QUANTITATIVE_RESULT,
+			success: false,
+			refusals: [{ cause: 'definition', group: 'drivers' }],
+		})
+		const path = ['groups', '0', 'factors', '0', 'weight']
+		const text = requireValue(REPLACEMENTS.find(([name]) => name === 'a string'))
+		expect(runMember(ran, path, text).outcome).toBe('ran')
+		expect(runMember(unnamed, path, text).outcome).toBe('unnamed')
+		expect(runMember(unnamed, ['groups', '0', 'base'], text).outcome).toBe('named')
+		const invented = createSweptAnswer(run, {
+			...QUANTITATIVE_RESULT,
+			success: false,
+			refusals: [{ cause: 'operator', group: 'drivers', operator: 'undefined' }],
+		})
+		const deleted = requireValue(REPLACEMENTS.find(([name]) => name === 'deleted'))
+		expect(runMember(invented, ['groups', '0', 'aggregation'], deleted).outcome).toBe('unnamed')
+		expect(runMember(run, ['groups', '0', 'aggregation'], text).outcome).toBe('named')
+		expect(runMember(run, ['name'], text).outcome).toBe('accepted')
+		expect(runMember(run, ['reasoning'], text).outcome).toBe('named')
+	})
+
+	it('sweeps every replacement of every member', () => {
+		expect(sweepMembers(run)).toHaveLength(listMemberPaths(definition).length * REPLACEMENTS.length)
 	})
 })
 

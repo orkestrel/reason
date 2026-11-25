@@ -6,6 +6,7 @@ import {
 	createMixedArity,
 	createDeductionChain,
 	createAncestry as ancestry,
+	createFamilyDefinition,
 	createGrantDefinition,
 	ADVERSARIAL_VALUE_SUBJECT,
 	deriveReference,
@@ -1354,17 +1355,21 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 		['a null fact', { facts: [null] }, { index: 0 }],
 		[
 			'a premise with no terms',
-			{ deductions: [{ id: 'i', premises: [{ id: 'p', predicate: 'p' }], conclusion }] },
+			{ deductions: [{ id: 'i', name: 'i', premises: [{ id: 'p', predicate: 'p' }], conclusion }] },
 			{ deduction: 'i' },
 		],
 		[
 			'a conclusion with no terms',
-			{ deductions: [{ id: 'i', premises: [premise], conclusion: { id: 'c', predicate: 'q' } }] },
+			{
+				deductions: [
+					{ id: 'i', name: 'i', premises: [premise], conclusion: { id: 'c', predicate: 'q' } },
+				],
+			},
 			{ deduction: 'i' },
 		],
 		[
 			'premises that are no list',
-			{ deductions: [{ id: 'i', premises: 'ab', conclusion }] },
+			{ deductions: [{ id: 'i', name: 'i', premises: 'ab', conclusion }] },
 			{ deduction: 'i' },
 		],
 		['a deduction with no id', { deductions: [{ premises: [premise], conclusion }] }, { index: 0 }],
@@ -1385,6 +1390,32 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 			expect(result.success).toBe(false)
 			expect(result.refusals).toEqual([{ cause: 'definition', ...located }])
 		}
+	})
+
+	it.each<readonly [string, unknown]>([
+		['strategy', 'sideways'],
+		['strategy', undefined],
+		['depth', Number.NaN],
+		['depth', Number.POSITIVE_INFINITY],
+		['depth', '5'],
+		['depth', null],
+		['name', 7],
+	])('a definition whose %s is %o', (member, value) => {
+		const definition = { ...createFamilyDefinition('forward'), [member]: value }
+		const result = expectDeductive(reasoner.reason({ rank: 'first' }, definition))
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
+	})
+
+	it.each<readonly [string, unknown]>([
+		['name', undefined],
+		['enabled', 'no'],
+		['confidence', '1'],
+	])('a deduction whose %s is %o', (member, value) => {
+		const deduction = { ...createDeduction('i', [premise], conclusion), [member]: value }
+		const result = expectDeductive(
+			reasoner.reason({}, createDeductiveDefinition('d', 'd', [fact], [deduction])),
+		)
+		expect(result.refusals).toEqual([{ cause: 'definition', deduction: 'i' }])
 	})
 
 	it('a deduction that passed its guard and throws refuses once, beside the rest', () => {
@@ -1994,6 +2025,7 @@ describe('DeductiveReasoner — a sparse array refuses, naming the hole', () => 
 			id: 'd',
 			name: 'd',
 			facts,
+			strategy: 'forward',
 			deductions: [
 				createDeduction('i1', [createFact('p1', 'p', ['?x'])], createFact('c1', 'q', ['?x'])),
 			],
@@ -2018,6 +2050,7 @@ describe('DeductiveReasoner — a sparse array refuses, naming the hole', () => 
 			id: 'd',
 			name: 'd',
 			facts: [createFact('f1', 'p', ['a'])],
+			strategy: 'forward',
 			deductions,
 		}
 		const result = expectDeductive(

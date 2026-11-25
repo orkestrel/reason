@@ -1,7 +1,9 @@
 import {
 	logicalReasoner as reasoner,
 	createDerivationRule as derivationRule,
+	createAdultDefinition,
 	createCompoundDefinition,
+	deepCompound,
 	runAtDepth,
 	computeBackwardConclusion,
 	buildBackwardChain,
@@ -1125,24 +1127,33 @@ describe('LogicalReasoner — a rule that cannot run refuses before any rule run
 	cycle.operands = [cycle]
 
 	it.each<readonly [string, unknown, object]>([
-		['a null premise', { id: 'r', premises: [null], conclusion: ok }, { rule: 'r' }],
-		['premises that are no list', { id: 'r', premises: 'ab', conclusion: ok }, { rule: 'r' }],
+		['a null premise', { id: 'r', name: 'r', premises: [null], conclusion: ok }, { rule: 'r' }],
 		[
-			'an atom with no check',
-			{ id: 'r', premises: [{ form: 'atom' }], conclusion: ok },
+			'premises that are no list',
+			{ id: 'r', name: 'r', premises: 'ab', conclusion: ok },
 			{ rule: 'r' },
 		],
-		['an unknown form', { id: 'r', premises: [{ form: 'odd' }], conclusion: ok }, { rule: 'r' }],
+		[
+			'an atom with no check',
+			{ id: 'r', name: 'r', premises: [{ form: 'atom' }], conclusion: ok },
+			{ rule: 'r' },
+		],
+		[
+			'an unknown form',
+			{ id: 'r', name: 'r', premises: [{ form: 'odd' }], conclusion: ok },
+			{ rule: 'r' },
+		],
 		[
 			'a premise that reaches itself',
-			{ id: 'r', premises: [cycle], conclusion: ok },
+			{ id: 'r', name: 'r', premises: [cycle], conclusion: ok },
 			{ rule: 'r' },
 		],
 		[
 			'a conclusion that reaches itself',
-			{ id: 'r', premises: [ok], conclusion: cycle },
+			{ id: 'r', name: 'r', premises: [ok], conclusion: cycle },
 			{ rule: 'r' },
 		],
+		['no name', { id: 'r', premises: [ok], conclusion: ok }, { rule: 'r' }],
 		['no id', { premises: [ok], conclusion: ok }, { index: 0 }],
 	])('%s', (_label, rule, located) => {
 		const definition = {
@@ -1157,6 +1168,61 @@ describe('LogicalReasoner — a rule that cannot run refuses before any rule run
 		)
 		expect(result.refusals).toEqual([{ cause: 'definition', ...located }])
 		expect(result.rules).toEqual([])
+	})
+
+	it.each<readonly [string, unknown, object]>([
+		['an unknown comparison', 'zz', { cause: 'operator', operator: 'zz' }],
+		['an ordering', 'above', { cause: 'definition' }],
+		['a negation', 'not', { cause: 'definition' }],
+		['no operator', undefined, { cause: 'definition' }],
+	])('a conclusion with %s asserts nothing', (_label, operator, refusal) => {
+		const odd = invokeUnchecked<Expression>(undefined, createAtom, ['ok', operator, true])
+		const premise = createAtom('age', 'from', 18)
+		for (const conclusion of [odd, createCompound('and', [odd, createAtom('b', 'equals', 1)])]) {
+			const definition = createLogicalDefinition('d', 'd', [createRule('r', [premise], conclusion)])
+			const result = expectLogical(reasoner.reason({ age: 30 }, definition))
+			expect(reasoner.validate(definition).valid).toBe(false)
+			expect(result.refusals).toEqual([{ ...refusal, rule: 'r' }])
+			expect(result.rules).toEqual([])
+		}
+	})
+
+	it.each(['or', 'not', 'implies', 'xor'] as const)(
+		'a conclusion under "%s" asserts nothing',
+		(operator) => {
+			const conclusion = createCompound(operator, [createAtom('ok', 'equals', true)])
+			const result = expectLogical(
+				reasoner.reason(
+					{ age: 30 },
+					createLogicalDefinition('d', 'd', [
+						createRule('r', [createAtom('age', 'from', 18)], conclusion),
+					]),
+				),
+			)
+			expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r' }])
+		},
+	)
+
+	it('a conclusion joining thousands of atoms with "and" still runs', () => {
+		const conclusion = deepCompound(10_000, createAtom('ok', 'equals', true))
+		const definition = createLogicalDefinition('d', 'd', [
+			createRule('r', [createAtom('age', 'from', 18)], conclusion),
+		])
+		expect(reasoner.reason({ age: 30 }, definition).success).toBe(true)
+	})
+
+	it.each<readonly [string, unknown]>([
+		['strategy', 'sideways'],
+		['strategy', undefined],
+		['depth', Number.NaN],
+		['depth', Number.POSITIVE_INFINITY],
+		['depth', '5'],
+		['depth', null],
+		['name', 7],
+	])('a definition whose %s is %o', (member, value) => {
+		const definition = { ...createAdultDefinition('equals', true), [member]: value }
+		const result = expectLogical(reasoner.reason({ age: 30 }, definition))
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 })
 

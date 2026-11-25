@@ -23,6 +23,8 @@ import {
 	scanOwnedTexts,
 	scanProof,
 	sequence,
+	SWEPT_RUNS,
+	sweepMembers,
 } from '../../setup.js'
 import * as barrel from '@src/core'
 import {
@@ -317,6 +319,42 @@ describe('reasons — every refused run names a cause (B3, B4)', () => {
 				expect(result.refusals.map((refusal) => refusal.field)).not.toContain(fault.path)
 			}
 		}
+	})
+})
+
+describe('reasons — a member its type does not allow never runs', () => {
+	// The accepted and the refused of each definition, so a member the sweep stops reaching is seen.
+	const counts = [
+		['quantitative', 115, 597],
+		['logical, forward', 78, 458],
+		['logical, backward', 78, 458],
+		['symbolic', 27, 333],
+		['deductive, forward', 44, 284],
+		['deductive, backward', 44, 284],
+	]
+
+	it.each(SWEPT_RUNS)('$name: the definition holds, and every member replaced', (run) => {
+		expect(run.reasoner.validate(run.definition)).toEqual({
+			valid: true,
+			errors: [],
+			warnings: [],
+		})
+		expect(run.reasoner.reason(run.subject, run.definition).success).toBe(true)
+		const swept = sweepMembers(run)
+		expect(swept.filter((member) => member.outcome === 'ran')).toEqual([])
+		expect(swept.filter((member) => member.outcome === 'unnamed')).toEqual([])
+		const accepted = swept.filter((member) => member.outcome === 'accepted').length
+		expect(counts).toContainEqual([run.name, accepted, swept.length - accepted])
+	})
+
+	it('what validate accepts refuses as a definition in one place, a deduction with no premises', () => {
+		const disputed = SWEPT_RUNS.flatMap((run) =>
+			sweepMembers(run).filter((member) => member.disputed),
+		)
+		expect(disputed.map(({ path, replacement }) => [path, replacement])).toEqual([
+			['deductions.0.premises', 'an array'],
+			['deductions.0.premises', 'an array'],
+		])
 	})
 })
 

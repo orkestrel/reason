@@ -57,7 +57,9 @@ import {
 	isLookupKey,
 	isMathOperation,
 	isQuantitativeDefinition,
+	isRunnableDefinition,
 	isRunnableFactor,
+	isRunnableFactorGroup,
 } from '../validators.js'
 
 /**
@@ -185,9 +187,9 @@ export class QuantitativeReasoner implements ReasonerInterface {
 			)
 		}
 
-		// Runtime never assumes validate() ran — a malformed shape is a failure
+		// Runtime never assumes validate() ran — a malformed definition is a failure
 		// result, not a throw.
-		if (!isArray(definition.groups)) {
+		if (!isRunnableDefinition(definition)) {
 			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
 		}
 
@@ -237,7 +239,7 @@ export class QuantitativeReasoner implements ReasonerInterface {
 			refusals.push(
 				isAggregation(definition.aggregation)
 					? { cause: 'value', actual: value }
-					: { cause: 'operator', operator: String(definition.aggregation), actual: value },
+					: { cause: 'operator', operator: definition.aggregation, actual: value },
 			)
 		}
 
@@ -282,7 +284,11 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		refusals: ReasonRefusal[],
 		leaves: AuditFault[],
 	): GroupResult {
-		if (!isArray(group.factors) || group.factors.length === 0) {
+		if (!isRunnableFactorGroup(group)) {
+			refusals.push({ cause: 'definition', group: group.id })
+			return { id: group.id, applied: false, value: 0, factors: [] }
+		}
+		if (group.factors.length === 0) {
 			trace.push(`Group "${group.id}": no factors defined`)
 			refusals.push({ cause: 'definition', group: group.id })
 			return { id: group.id, applied: false, value: group.base ?? DEFAULT_BASE, factors: [] }
@@ -342,7 +348,7 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		const value = isNumber(clamped) ? clamped : Number.NaN
 		const applied = appliedFactors.length > 0
 		if (applied && !isFiniteNumber(value) && !isAggregation(group.aggregation)) {
-			const operator = String(group.aggregation)
+			const operator: string = group.aggregation
 			refusals.push({ cause: 'operator', group: group.id, operator, actual: value })
 		}
 
