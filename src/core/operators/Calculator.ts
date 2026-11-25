@@ -1,7 +1,7 @@
-import type { Transform, TransformerInterface, TransformerOptions } from '../types.js'
+import type { Transform, CalculatorInterface, CalculatorOptions } from '../types.js'
 import { applyOperation, resolveOperand } from '../helpers.js'
 import { isMathOperation } from '../validators.js'
-import { TRANSFORMER_ID } from '../constants.js'
+import { CALCULATOR_ID } from '../constants.js'
 
 /**
  * Applies math {@link Transform}s to numbers — the quantitative reasoner's
@@ -18,18 +18,18 @@ import { TRANSFORMER_ID } from '../constants.js'
  *
  * @example
  * ```ts
- * import { createTransform, createTransformer } from '@orkestrel/reason'
+ * import { createTransform, createCalculator } from '@orkestrel/reason'
  *
- * const transformer = createTransformer()
- * transformer.apply(10, createTransform('multiply', 2)) // 20 — one math step
- * transformer.chain(10, [createTransform('add', 5), createTransform('multiply', 2)]) // 30 — left-folded
+ * const calculator = createCalculator()
+ * calculator.apply(10, createTransform('multiply', 2)) // 20 — one math step
+ * calculator.chain(10, [createTransform('add', 5), createTransform('multiply', 2)]) // 30 — left-folded
  * ```
  */
-export class Transformer implements TransformerInterface {
+export class Calculator implements CalculatorInterface {
 	readonly #id: string
 
-	constructor(options?: TransformerOptions) {
-		this.#id = options?.id ?? TRANSFORMER_ID
+	constructor(options?: CalculatorOptions) {
+		this.#id = options?.id ?? CALCULATOR_ID
 	}
 
 	get id(): string {

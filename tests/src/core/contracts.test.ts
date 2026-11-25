@@ -18,9 +18,9 @@ import {
 	createFact,
 	createFactorGroup,
 	createFieldFactor,
-	createInference,
-	createInferentialDefinition,
-	createInferentialReasoner,
+	createDeduction,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createOperation,
@@ -37,13 +37,13 @@ import {
 	createLogicalDefinitionContract,
 	createSymbolicDefinitionContract,
 	EXPRESSION_SHAPE_DEPTH,
-	inferentialDefinitionContract,
-	inferentialResultContract,
+	deductiveDefinitionContract,
+	deductiveResultContract,
 	isDefinition,
 	isLogicalResult,
 	isQuantitativeResult,
 	isSymbolicResult,
-	isInferentialResult,
+	isDeductiveResult,
 	isExpression,
 	isReasonResult,
 	isSymbolicExpression,
@@ -173,11 +173,11 @@ const logical = createLogicalDefinition('d', 'd', [
 const symbolic = createSymbolicDefinition('d', 'd', [
 	createEquation('e', createVariable('y'), createConstant(1), 'y'),
 ])
-const inferential = createInferentialDefinition(
+const deductive = createDeductiveDefinition(
 	'd',
 	'd',
 	[createFact('f', 'p', ['a'])],
-	[createInference('i', [createFact('q', 'p', ['?x'])], createFact('c', 'r', ['?x']))],
+	[createDeduction('i', [createFact('q', 'p', ['?x'])], createFact('c', 'r', ['?x']))],
 )
 
 const definitionContract = createDefinitionContract()
@@ -189,7 +189,7 @@ describe('hinted engine faults', () => {
 		[createLogicalReasoner(), logical, logicalResultContract, isLogicalResult],
 		[createQuantitativeReasoner(), quantitative, quantitativeResultContract, isQuantitativeResult],
 		[createSymbolicReasoner(), symbolic, symbolicResultContract, isSymbolicResult],
-		[createInferentialReasoner(), inferential, inferentialResultContract, isInferentialResult],
+		[createDeductiveReasoner(), deductive, deductiveResultContract, isDeductiveResult],
 	] as const)('accepts the union fault emitted by %s', (reasoner, definition, contract, guard) => {
 		const shape = objectShape({
 			pick: unionShape(
@@ -234,8 +234,8 @@ describe('definition contracts', () => {
 		expect(quantitativeDefinitionContract.is(quantitative)).toBe(true)
 		expect(logicalDefinitionContract.is(logical)).toBe(true)
 		expect(symbolicDefinitionContract.is(symbolic)).toBe(true)
-		expect(inferentialDefinitionContract.is(inferential)).toBe(true)
-		for (const definition of [quantitative, logical, symbolic, inferential]) {
+		expect(deductiveDefinitionContract.is(deductive)).toBe(true)
+		for (const definition of [quantitative, logical, symbolic, deductive]) {
 			expect(definitionContract.is(definition)).toBe(true)
 		}
 	})
@@ -246,7 +246,7 @@ describe('definition contracts', () => {
 			[logicalDefinitionContract, logical],
 			[symbolicDefinitionContract, symbolic],
 			[quantitativeDefinitionContract, quantitative],
-			[inferentialDefinitionContract, inferential],
+			[deductiveDefinitionContract, deductive],
 		] as const
 		for (const [contract, definition] of pairs) {
 			for (const shape of [42, null, {}, { type: 'nonsense' }]) {
@@ -342,7 +342,7 @@ describe('result contracts read the JSON projection', () => {
 			[quantitativeResultContract, createQuantitativeReasoner().reason({ x: 1 }, quantitative)],
 			[logicalResultContract, createLogicalReasoner().reason({ a: 2 }, logical)],
 			[symbolicResultContract, createSymbolicReasoner().reason({}, symbolic)],
-			[inferentialResultContract, createInferentialReasoner().reason({}, inferential)],
+			[deductiveResultContract, createDeductiveReasoner().reason({}, deductive)],
 		] as const
 		for (const [contract, result] of pairs) {
 			expect(result.success).toBe(true)

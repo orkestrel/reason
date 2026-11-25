@@ -4,7 +4,7 @@ import { factToArityKey, instantiateFact, matchFacts } from './helpers.js'
 /**
  * Joins premise bindings against a predicate-and-arity fact index.
  */
-export class InferenceJoin {
+export class DeductionJoin {
 	readonly #index: ReadonlyMap<string, readonly Fact[]>
 	#bindings: ReadonlyArray<Record<string, unknown>> = [{}]
 

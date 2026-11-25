@@ -25,11 +25,11 @@ import type {
 	FactorSource,
 	GroupManagerInterface,
 	GroupManagerOptions,
-	Inference,
-	InferenceManagerInterface,
-	InferenceManagerOptions,
-	InferentialDefinition,
-	InferentialReasonerOptions,
+	Deduction,
+	DeductionManagerInterface,
+	DeductionManagerOptions,
+	DeductiveDefinition,
+	DeductiveReasonerOptions,
 	LogicalDefinition,
 	LogicalOperator,
 	LogicalReasonerOptions,
@@ -50,8 +50,8 @@ import type {
 	SymbolicExpression,
 	SymbolicReasonerOptions,
 	Transform,
-	TransformerInterface,
-	TransformerOptions,
+	CalculatorInterface,
+	CalculatorOptions,
 	VariableManagerInterface,
 	VariableManagerOptions,
 } from './types.js'
@@ -66,12 +66,12 @@ import {
 	createSymbolicDefinitionShape,
 } from './shapers.js'
 import { Evaluator } from './operators/Evaluator.js'
-import { Transformer } from './operators/Transformer.js'
+import { Calculator } from './operators/Calculator.js'
 import { Aggregator } from './operators/Aggregator.js'
 import { QuantitativeReasoner } from './reasoners/QuantitativeReasoner.js'
 import { LogicalReasoner } from './reasoners/LogicalReasoner.js'
 import { SymbolicReasoner } from './reasoners/SymbolicReasoner.js'
-import { InferentialReasoner } from './reasoners/InferentialReasoner.js'
+import { DeductiveReasoner } from './reasoners/DeductiveReasoner.js'
 import { DefinitionBuilder } from './builders/DefinitionBuilder.js'
 import { SubjectBuilder } from './builders/SubjectBuilder.js'
 import { GroupManager } from './builders/managers/GroupManager.js'
@@ -80,7 +80,7 @@ import { RuleManager } from './builders/managers/RuleManager.js'
 import { EquationManager } from './builders/managers/EquationManager.js'
 import { VariableManager } from './builders/managers/VariableManager.js'
 import { FactManager } from './builders/managers/FactManager.js'
-import { InferenceManager } from './builders/managers/InferenceManager.js'
+import { DeductionManager } from './builders/managers/DeductionManager.js'
 
 /**
  * Creates a check evaluator.
@@ -105,24 +105,24 @@ export function createEvaluator(options?: EvaluatorOptions): EvaluatorInterface 
 }
 
 /**
- * Creates a math transformer.
+ * Creates a math calculator.
  *
  * @remarks
- * `id` — the transformer's identity string. Default: `'transformer'`.
+ * `id` — the calculator's identity string. Default: `'calculator'`.
  *
  * @param options - Optional `id`
- * @returns A stateless {@link TransformerInterface}
+ * @returns A stateless {@link CalculatorInterface}
  *
  * @example
  * ```ts
- * import { createTransform, createTransformer } from '@src/core'
+ * import { createTransform, createCalculator } from '@src/core'
  *
- * const transformer = createTransformer()
- * transformer.chain(100, [createTransform('add', 50), createTransform('multiply', 2)]) // 300
+ * const calculator = createCalculator()
+ * calculator.chain(100, [createTransform('add', 50), createTransform('multiply', 2)]) // 300
  * ```
  */
-export function createTransformer(options?: TransformerOptions): TransformerInterface {
-	return new Transformer(options)
+export function createCalculator(options?: CalculatorOptions): CalculatorInterface {
+	return new Calculator(options)
 }
 
 /**
@@ -151,7 +151,7 @@ export function createAggregator(options?: AggregatorOptions): AggregatorInterfa
  *
  * @remarks
  * `id` — the reasoner's identity string. Default: `'quantitative'`.
- * `evaluator` / `transformer` / `aggregator` — injectable operators. Default:
+ * `evaluator` / `calculator` / `aggregator` — injectable operators. Default:
  * a fresh default-constructed instance for each.
  *
  * @param options - Optional `id` and operator injections
@@ -308,29 +308,29 @@ export function createSymbolicReasoner(options?: SymbolicReasonerOptions): Reaso
 }
 
 /**
- * Creates the inferential reasoner — fact derivation with unification variables
+ * Creates the deductive reasoner — fact derivation with unification variables
  * and proof trees.
  *
  * @remarks
- * `id` — the reasoner's identity string. Default: `'inferential'`.
+ * `id` — the reasoner's identity string. Default: `'deductive'`.
  *
  * @param options - Optional `id`
- * @returns A {@link ReasonerInterface} with reasoning `'inferential'`
+ * @returns A {@link ReasonerInterface} with reasoning `'deductive'`
  *
  * @example
  * ```ts
- * import { createFact, createInference, createInferentialDefinition, createInferentialReasoner } from '@src/core'
+ * import { createFact, createDeduction, createDeductiveDefinition, createDeductiveReasoner } from '@src/core'
  *
- * const reasoner = createInferentialReasoner()
- * const definition = createInferentialDefinition('mortality', 'Mortality',
+ * const reasoner = createDeductiveReasoner()
+ * const definition = createDeductiveDefinition('mortality', 'Mortality',
  * 	[createFact('f1', 'human', ['socrates'])],
- * 	[createInference('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x']))],
+ * 	[createDeduction('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x']))],
  * )
  * reasoner.reason({}, definition) // derives mortal(socrates)
  * ```
  */
-export function createInferentialReasoner(options?: InferentialReasonerOptions): ReasonerInterface {
-	return new InferentialReasoner(options)
+export function createDeductiveReasoner(options?: DeductiveReasonerOptions): ReasonerInterface {
+	return new DeductiveReasoner(options)
 }
 
 /**
@@ -383,14 +383,14 @@ export function createReason(options?: ReasonOptions): ReasonInterface {
 /**
  * Creates a `DefinitionBuilder` — a stateful workspace builder accumulating a
  * {@link Definition} through the `groups`, `factors`, `rules`, `equations`,
- * `variables`, `facts`, and `inferences` self-owning manager properties.
+ * `variables`, `facts`, and `deductions` self-owning manager properties.
  *
  * @remarks
  * `id`. Default: `seed.id`. Each manager slot takes the manager the caller
  * supplies, or a fresh one seeded from the seed's matching collection. `on` —
  * initial event listeners. `error` — the emitter's listener-error handler.
  * Mutate through the manager properties (`groups` / `factors` / `rules` /
- * `equations` / `variables` / `facts` / `inferences`) and `merge` / `clear`,
+ * `equations` / `variables` / `facts` / `deductions`) and `merge` / `clear`,
  * then call `build()` to produce a fresh, plain {@link Definition} snapshot.
  *
  * @param seed - The starting definition, of any reasoning
@@ -570,7 +570,7 @@ export function createVariableManager(options?: VariableManagerOptions): Variabl
 }
 
 /**
- * Creates a `FactManager` — a self-owning manager over an inferential
+ * Creates a `FactManager` — a self-owning manager over a deductive
  * definition's `facts`.
  *
  * @remarks
@@ -593,28 +593,28 @@ export function createFactManager(options?: FactManagerOptions): FactManagerInte
 }
 
 /**
- * Creates an `InferenceManager` — a self-owning manager over an inferential
- * definition's `inferences`.
+ * Creates a `DeductionManager` — a self-owning manager over a deductive
+ * definition's `deductions`.
  *
  * @remarks
- * `inferences` — the initial collection. Default: empty. `on` / `error` —
- * emitter hooks. Inference order is load-bearing.
+ * `deductions` — the initial collection. Default: empty. `on` / `error` —
+ * emitter hooks. Deduction order is load-bearing.
  *
  * @param options - Optional seed collection and emitter hooks
- * @returns An {@link InferenceManagerInterface}
+ * @returns A {@link DeductionManagerInterface}
  *
  * @example
  * ```ts
- * import { createFact, createInference, createInferenceManager } from '@src/core'
+ * import { createFact, createDeduction, createDeductionManager } from '@src/core'
  *
- * const inferences = createInferenceManager()
- * inferences.append(createInference('m', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])))
+ * const deductions = createDeductionManager()
+ * deductions.append(createDeduction('m', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])))
  * ```
  */
-export function createInferenceManager(
-	options?: InferenceManagerOptions,
-): InferenceManagerInterface {
-	return new InferenceManager(options)
+export function createDeductionManager(
+	options?: DeductionManagerOptions,
+): DeductionManagerInterface {
+	return new DeductionManager(options)
 }
 
 // The value factories that follow assemble the declarative definition vocabulary.
@@ -722,7 +722,7 @@ export function createRule(
  *
  * @remarks
  * The `operand` key is omitted when absent (never set to `undefined`), so the
- * transform stays exact-record valid; the transformer then applies its
+ * transform stays exact-record valid; the calculator then applies its
  * per-operation default (`1` for `multiply` / `divide` / `power`, `0` otherwise).
  *
  * @param operator - The math operation to apply
@@ -865,7 +865,7 @@ export function createEquation(
 	return { id, name: id, left, right, target, ...overrides }
 }
 
-// === Facts & inferences
+// === Facts & deductions
 
 /**
  * Creates a {@link Fact} — a predicate over positional terms.
@@ -898,31 +898,31 @@ export function createFact(
 }
 
 /**
- * Creates an {@link Inference} — premise patterns and a conclusion pattern.
+ * Creates a {@link Deduction} — premise patterns and a conclusion pattern.
  *
  * @remarks
  * `name`. Default: the `id`; set `name`, `description`, `confidence`, or
  * `enabled` through `overrides`.
  *
- * @param id - The inference id
+ * @param id - The deduction id
  * @param premises - The fact patterns that must all unify
  * @param conclusion - The fact pattern derived when they do
- * @param overrides - Optional {@link Inference} fields merged over the defaults
- * @returns A fresh inference
+ * @param overrides - Optional {@link Deduction} fields merged over the defaults
+ * @returns A fresh deduction
  *
  * @example
  * ```ts
- * import { createFact, createInference } from '@src/core'
+ * import { createFact, createDeduction } from '@src/core'
  *
- * createInference('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x']), { confidence: 0.8 })
+ * createDeduction('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x']), { confidence: 0.8 })
  * ```
  */
-export function createInference(
+export function createDeduction(
 	id: string,
 	premises: readonly Fact[],
 	conclusion: Fact,
-	overrides?: Partial<Omit<Inference, 'id' | 'premises' | 'conclusion'>>,
-): Inference {
+	overrides?: Partial<Omit<Deduction, 'id' | 'premises' | 'conclusion'>>,
+): Deduction {
 	return { id, name: id, premises, conclusion, ...overrides }
 }
 
@@ -1232,7 +1232,7 @@ export function createSymbolicDefinition(
 }
 
 /**
- * Creates an {@link InferentialDefinition}.
+ * Creates a {@link DeductiveDefinition}.
  *
  * @remarks
  * `strategy`. Default: `'forward'`; set `strategy`, `description`, or `depth`
@@ -1241,34 +1241,34 @@ export function createSymbolicDefinition(
  * @param id - The definition id
  * @param name - The display name
  * @param facts - The base knowledge
- * @param inferences - The inference rules
- * @param overrides - Optional {@link InferentialDefinition} fields merged over the defaults
- * @returns A fresh inferential definition
+ * @param deductions - The deduction rules
+ * @param overrides - Optional {@link DeductiveDefinition} fields merged over the defaults
+ * @returns A fresh deductive definition
  *
  * @example
  * ```ts
- * import { createFact, createInference, createInferentialDefinition } from '@src/core'
+ * import { createFact, createDeduction, createDeductiveDefinition } from '@src/core'
  *
- * createInferentialDefinition('mortality', 'Mortality', [createFact('f1', 'human', ['socrates'])], [
- * 	createInference('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x'])),
+ * createDeductiveDefinition('mortality', 'Mortality', [createFact('f1', 'human', ['socrates'])], [
+ * 	createDeduction('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x'])),
  * ])
  * ```
  */
-export function createInferentialDefinition(
+export function createDeductiveDefinition(
 	id: string,
 	name: string,
 	facts: readonly Fact[],
-	inferences: readonly Inference[],
+	deductions: readonly Deduction[],
 	overrides?: Partial<
-		Omit<InferentialDefinition, 'reasoning' | 'id' | 'name' | 'facts' | 'inferences'>
+		Omit<DeductiveDefinition, 'reasoning' | 'id' | 'name' | 'facts' | 'deductions'>
 	>,
-): InferentialDefinition {
+): DeductiveDefinition {
 	return {
-		reasoning: 'inferential',
+		reasoning: 'deductive',
 		id,
 		name,
 		facts,
-		inferences,
+		deductions,
 		strategy: 'forward',
 		...overrides,
 	}

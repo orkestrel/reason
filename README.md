@@ -2,7 +2,7 @@
 
 > A synchronous, deterministic reasoning engine: declarative JSON-serializable
 > definitions evaluated against plain subject records to produce traceable
-> results, through the `quantitative`, `logical`, `symbolic`, and `inferential`
+> results, through the `quantitative`, `logical`, `symbolic`, and `deductive`
 > strategies behind one dispatch surface.
 
 Register the reasoners you need on an orchestrator with the `createReason`

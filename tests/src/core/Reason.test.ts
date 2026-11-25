@@ -22,8 +22,8 @@ import type { Definition, ReasonEventMap, Reasoning, ReasonValidationResult } fr
 import { attempt } from '@orkestrel/contract'
 import {
 	createDefinitionBuilder,
-	createInferentialDefinition,
-	createInferentialReasoner,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createQuantitativeDefinition,
@@ -244,7 +244,7 @@ describe('Reason — options (validate / bail)', () => {
 		expect(result.trace).toEqual([])
 	})
 
-	it('bail false shapes the failure result per reasoning — logical / symbolic / inferential', () => {
+	it('bail false shapes the failure result per reasoning — logical / symbolic / deductive', () => {
 		const logical = createReason({
 			reasoners: [createThrowingReasoner('boom', 'logical')],
 			bail: false,
@@ -277,13 +277,13 @@ describe('Reason — options (validate / bail)', () => {
 			defaulted: [],
 		})
 
-		const inferential = createReason({
-			reasoners: [createThrowingReasoner('boom', 'inferential')],
+		const deductive = createReason({
+			reasoners: [createThrowingReasoner('boom', 'deductive')],
 			bail: false,
 		})
-		const result = inferential.reason({}, createInferentialDefinition('d', 'd', [], []))
+		const result = deductive.reason({}, createDeductiveDefinition('d', 'd', [], []))
 		expect(result).toEqual({
-			reasoning: 'inferential',
+			reasoning: 'deductive',
 			derived: [],
 			success: false,
 			trace: [],
@@ -748,7 +748,7 @@ describe('Reason — registry replace & fresh-snapshot at scale', () => {
 				createQuantitativeReasoner(),
 				createLogicalReasoner(),
 				createSymbolicReasoner(),
-				createInferentialReasoner(),
+				createDeductiveReasoner(),
 			],
 		})
 		expect(reason.reasoners()).toHaveLength(4)

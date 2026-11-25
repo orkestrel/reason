@@ -9,25 +9,25 @@ import type {
 	FactManagerInterface,
 	FactorManagerInterface,
 	GroupManagerInterface,
-	InferenceManagerInterface,
+	DeductionManagerInterface,
 	Reasoning,
 	RuleManagerInterface,
 	VariableManagerInterface,
 } from '../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import {
-	clearInferentialDefinition,
+	clearDeductiveDefinition,
 	clearLogicalDefinition,
 	clearQuantitativeDefinition,
 	clearSymbolicDefinition,
 	definitionToEnvelope,
-	mergeInferentialDefinition,
+	mergeDeductiveDefinition,
 	mergeLogicalDefinition,
 	mergeQuantitativeDefinition,
 	mergeSymbolicDefinition,
 } from '../helpers.js'
 import {
-	isInferentialClearKey,
+	isDeductiveClearKey,
 	isLogicalClearKey,
 	isQuantitativeClearKey,
 	isSymbolicClearKey,
@@ -38,7 +38,7 @@ import { EquationManager } from './managers/EquationManager.js'
 import { FactManager } from './managers/FactManager.js'
 import { FactorManager } from './managers/FactorManager.js'
 import { GroupManager } from './managers/GroupManager.js'
-import { InferenceManager } from './managers/InferenceManager.js'
+import { DeductionManager } from './managers/DeductionManager.js'
 import { RuleManager } from './managers/RuleManager.js'
 import { VariableManager } from './managers/VariableManager.js'
 
@@ -93,7 +93,7 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 	readonly #equations: EquationManagerInterface
 	readonly #variables: VariableManagerInterface
 	readonly #facts: FactManagerInterface
-	readonly #inferences: InferenceManagerInterface
+	readonly #deductions: DeductionManagerInterface
 	#envelope: DefinitionEnvelope
 	#destroyed = false
 
@@ -118,11 +118,11 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 			new VariableManager({ variables: seeded.reasoning === 'symbolic' ? seeded.variables : {} })
 		this.#facts =
 			options?.facts ??
-			new FactManager({ facts: seeded.reasoning === 'inferential' ? seeded.facts : [] })
-		this.#inferences =
-			options?.inferences ??
-			new InferenceManager({
-				inferences: seeded.reasoning === 'inferential' ? seeded.inferences : [],
+			new FactManager({ facts: seeded.reasoning === 'deductive' ? seeded.facts : [] })
+		this.#deductions =
+			options?.deductions ??
+			new DeductionManager({
+				deductions: seeded.reasoning === 'deductive' ? seeded.deductions : [],
 			})
 	}
 
@@ -162,8 +162,8 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 		return this.#facts
 	}
 
-	get inferences(): InferenceManagerInterface {
-		return this.#inferences
+	get deductions(): DeductionManagerInterface {
+		return this.#deductions
 	}
 
 	build(): Definition {
@@ -188,8 +188,8 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 					? mergeLogicalDefinition(current, incoming)
 					: current.reasoning === 'symbolic' && incoming.reasoning === 'symbolic'
 						? mergeSymbolicDefinition(current, incoming)
-						: current.reasoning === 'inferential' && incoming.reasoning === 'inferential'
-							? mergeInferentialDefinition(current, incoming)
+						: current.reasoning === 'deductive' && incoming.reasoning === 'deductive'
+							? mergeDeductiveDefinition(current, incoming)
 							: current
 		this.#seat(merged)
 		this.#emitter.emit('merge', merged.reasoning)
@@ -209,7 +209,7 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 		this.#equations.destroy()
 		this.#variables.destroy()
 		this.#facts.destroy()
-		this.#inferences.destroy()
+		this.#deductions.destroy()
 		this.#destroyed = true
 		this.#emitter.emit('destroy')
 		this.#emitter.destroy()
@@ -223,8 +223,8 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 			return clearLogicalDefinition(current, key)
 		} else if (current.reasoning === 'symbolic' && isSymbolicClearKey(key)) {
 			return clearSymbolicDefinition(current, key)
-		} else if (current.reasoning === 'inferential' && isInferentialClearKey(key)) {
-			return clearInferentialDefinition(current, key)
+		} else if (current.reasoning === 'deductive' && isDeductiveClearKey(key)) {
+			return clearDeductiveDefinition(current, key)
 		} else {
 			throw new ReasonError(
 				'MISMATCH',
@@ -250,11 +250,11 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 					equations: this.#equations.equations(),
 					variables: this.#variables.variables(),
 				}
-			case 'inferential':
+			case 'deductive':
 				return {
 					...envelope,
 					facts: this.#facts.facts(),
-					inferences: this.#inferences.inferences(),
+					deductions: this.#deductions.deductions(),
 				}
 		}
 	}
@@ -274,9 +274,9 @@ export class DefinitionBuilder implements DefinitionBuilderInterface {
 				this.#equations.seat(definition.equations)
 				this.#variables.seat(definition.variables)
 				break
-			case 'inferential':
+			case 'deductive':
 				this.#facts.seat(definition.facts)
-				this.#inferences.seat(definition.inferences)
+				this.#deductions.seat(definition.deductions)
 				break
 		}
 		this.#envelope = definitionToEnvelope(definition)

@@ -11,7 +11,7 @@ import { Collection } from './Collection.js'
 
 /**
  * Implements the {@link FactManagerInterface} — a self-owning, kind-free
- * manager over an inferential definition's `facts`.
+ * manager over a deductive definition's `facts`.
  *
  * @remarks
  * Owns its `facts` as a private {@link Collection} — copy-on-write state shared

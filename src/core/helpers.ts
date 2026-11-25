@@ -13,9 +13,9 @@ import type {
 	Factor,
 	FactorGroup,
 	FactorSource,
-	Inference,
-	InferentialClearKey,
-	InferentialDefinition,
+	Deduction,
+	DeductiveClearKey,
+	DeductiveDefinition,
 	LogicalClearKey,
 	LogicalDefinition,
 	LogicalOperator,
@@ -71,7 +71,7 @@ import {
 } from './validators.js'
 
 // The module's pure leaves: field display, the numeric helpers, equality and
-// ordering, the inferential fact machinery, the symbolic algebra machinery, the
+// ordering, the deductive fact machinery, the symbolic algebra machinery, the
 // id-keyed collection primitives, and the copy-on-write change / extend / merge
 // / clear family over definitions and subjects. Every function here is
 // referentially transparent — it returns a fresh, JSON-serializable value and
@@ -453,7 +453,7 @@ export function roundTo(value: number, precision = 0): number {
  *
  * @remarks
  * This is the derivation-bookkeeping equality of the chaining reasoners: the
- * logical overlay and the inferential fact-dedupe compare with it so a
+ * logical overlay and the deductive fact-dedupe compare with it so a
  * NaN-valued conclusion or fact term derives exactly once and the fixpoint
  * converges (raw `===` would re-derive it every iteration, never converging).
  * It matches `Array.prototype.includes` semantics — the same membership test
@@ -512,7 +512,7 @@ export function sortByPriority<T extends { readonly priority?: number }>(
  *
  * @remarks
  * The shared uniqueness scan behind every reasoner's `validate()` duplicate-id
- * warnings (rules, groups, factors, equations, inferences). Runtime stays
+ * warnings (rules, groups, factors, equations, deductions). Runtime stays
  * permissive about duplicates (first/last-wins artifacts) — this helper only
  * surfaces them.
  *
@@ -539,7 +539,7 @@ export function findDuplicates(items: ReadonlyArray<{ readonly id: string }>): r
 		.map(([id]) => id)
 }
 
-// === Inferential fact machinery
+// === Deductive fact machinery
 
 /**
  * Derives a fact's predicate+arity bucket key — length-prefixed so the
@@ -576,7 +576,7 @@ export function factToArityKey(fact: Fact): string {
  * Buckets facts by predicate+arity, preserving append order within each bucket.
  *
  * @remarks
- * The index behind the inferential reasoner's same-predicate-and-arity join
+ * The index behind the deductive reasoner's same-predicate-and-arity join
  * scans (`#findAllBindings` / `#calculatePremiseConfidence`): `matchFacts`
  * already rejects a predicate or an arity mismatch, so restricting a premise's
  * search to its own predicate+arity bucket changes nothing but the cost — the
@@ -604,7 +604,7 @@ export function indexByArity(facts: readonly Fact[]): ReadonlyMap<string, readon
  * non-null objects / functions, a SameValueZero value string for primitives.
  *
  * @remarks
- * The per-term half of {@link factToKey}, used by the inferential reasoner's
+ * The per-term half of {@link factToKey}, used by the deductive reasoner's
  * forward-chaining dedupe. Primitives (and `null`) key by value, typeof-prefixed
  * so `1` (`number:1`) never collides with `'1'` (`string:1`); `-0` folds to `+0`
  * (both `number:0`) and `NaN` is self-consistent (`number:NaN`), matching
@@ -641,7 +641,7 @@ export function termToKey(term: unknown, identities: Map<object, number>): strin
  * SameValueZero identity, with confidence excluded from it.
  *
  * @remarks
- * The dedup key of the inferential reasoner's forward fixpoint: two facts with
+ * The dedup key of the deductive reasoner's forward fixpoint: two facts with
  * the same predicate, arity, and SameValueZero-equal terms share a key (so a
  * NaN-term fact derives once and ±0 collapse keeping the first), while
  * confidence never enters the key. Each part — the predicate, the stringified
@@ -679,7 +679,7 @@ export function factToKey(fact: Fact, identities: Map<object, number>): string {
  * variable bindings on success, `undefined` on mismatch.
  *
  * @remarks
- * The bidirectional unification of the inferential reasoner: a `'?'`-prefixed
+ * The bidirectional unification of the deductive reasoner: a `'?'`-prefixed
  * string term on either side (pattern or candidate) is a variable that binds to
  * the opposite term (the `'?'` prefix is kept in the binding key), while
  * consistency is enforced within the match — a variable seen twice must bind the
@@ -733,7 +733,7 @@ export function matchFacts(pattern: Fact, candidate: Fact): Record<string, unkno
  * with unbound terms passed through unchanged.
  *
  * @remarks
- * The pattern-instantiation step of the inferential reasoner: a `'?'`-prefixed
+ * The pattern-instantiation step of the deductive reasoner: a `'?'`-prefixed
  * string term that is present in `bindings` is replaced by its bound value;
  * every other term (constants and unbound variables alike) is kept verbatim. The
  * returned fact is a fresh copy (`{ ...fact, terms }`) — the input is never
@@ -765,13 +765,13 @@ export function instantiateFact(fact: Fact, bindings: Record<string, unknown>): 
  * fact — the product of each premise's first matching fact's confidence.
  *
  * @remarks
- * The confidence half of the inferential reasoner's forward derivation: each
+ * The confidence half of the deductive reasoner's forward derivation: each
  * premise is instantiated under `bindings`, then matched against its own
  * predicate+arity bucket of `index` (see {@link indexByArity}) and the first
  * match's `confidence ?? DEFAULT_CONFIDENCE` multiplies into the running
  * product. A premise with no match contributes nothing, so an empty premise set
  * yields `1`. Bucket append order is preserved, so the first bucket match is
- * the same fact a full linear scan would find. The inference's own
+ * the same fact a full linear scan would find. The deduction's own
  * `confidence` is applied by the caller, not here.
  *
  * @param premises - The premise patterns to score
@@ -805,7 +805,7 @@ export function computePremiseConfidence(
 
 /**
  * Projects a subject's scalar fields into `has(key, value)` base facts — the
- * inferential reasoner's subject-injection step.
+ * deductive reasoner's subject-injection step.
  *
  * @remarks
  * Every own subject field except `id` becomes a `has(key, value)` fact at full
@@ -855,9 +855,9 @@ export function subjectToFacts(subject: Subject): {
  * Collects the `'?'`-prefixed conclusion variables no premise binds.
  *
  * @remarks
- * The unbound names are the `'?'`-prefixed variables an inference's conclusion
+ * The unbound names are the `'?'`-prefixed variables a deduction's conclusion
  * introduces that no premise binds. The authoring-time footgun probe behind
- * `InferentialReasoner.validate`'s unbound-variable warning: backward proving
+ * `DeductiveReasoner.validate`'s unbound-variable warning: backward proving
  * establishes each premise independently with no cross-premise binding
  * consistency, so a conclusion term that no premise's `terms` ever names stays
  * uninstantiated in the derived fact. Gathers the `?`-prefixed string terms of
@@ -865,27 +865,27 @@ export function subjectToFacts(subject: Subject): {
  * premise's `terms`, and returns the remainder once each, in the conclusion's
  * authored order.
  *
- * @param inference - The inference whose conclusion is checked against its premises
+ * @param deduction - The deduction whose conclusion is checked against its premises
  * @returns The unbound conclusion variable names, once each, authored order
  *
  * @example
  * ```ts
- * import { createFact, createInference, findUnboundVariables } from '@src/core'
+ * import { createFact, createDeduction, findUnboundVariables } from '@src/core'
  *
  * findUnboundVariables(
- * 	createInference('i', 'I', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x', '?y'])),
+ * 	createDeduction('i', 'I', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x', '?y'])),
  * ) // ['?y'] — '?x' is bound by the premise, '?y' is not
  * ```
  */
-export function findUnboundVariables(inference: Inference): readonly string[] {
+export function findUnboundVariables(deduction: Deduction): readonly string[] {
 	const bound = new Set(
-		Iterator.from(inference.premises).flatMap((premise) =>
+		Iterator.from(deduction.premises).flatMap((premise) =>
 			Iterator.from(premise.terms).filter((term) => isString(term) && term.startsWith('?')),
 		),
 	)
 	return [
 		...new Set(
-			Iterator.from(inference.conclusion.terms).filter(
+			Iterator.from(deduction.conclusion.terms).filter(
 				(term): term is string => isString(term) && term.startsWith('?') && !bound.has(term),
 			),
 		),
@@ -1204,7 +1204,7 @@ export function extractConclusions(expression: Expression): Record<string, unkno
  * throws and bail is off, the throw becomes an empty failure result carrying the
  * message as its sole `errors` entry. Each reasoning gets its own zero-valued
  * shape (`quantitative` → `value: 0` / empty `groups`; `logical` → `conclusion:
- * 'unread'` / empty `rules`; `symbolic` → empty `solutions`; `inferential` → empty
+ * 'unread'` / empty `rules`; `symbolic` → empty `solutions`; `deductive` → empty
  * `derived`), always with `success: false` and an empty `trace`.
  *
  * @param definition - The definition whose reasoning selects the result shape
@@ -1258,9 +1258,9 @@ export function buildErrorResult(definition: Definition, message: string): Reaso
 				repairs: [],
 				defaulted: [],
 			}
-		case 'inferential':
+		case 'deductive':
 			return {
-				reasoning: 'inferential',
+				reasoning: 'deductive',
 				derived: [],
 				success: false,
 				trace: [],
@@ -2309,7 +2309,7 @@ export function collectVariables(expression: SymbolicExpression): readonly strin
  * The `{noun}To{Noun}` projection behind the `DefinitionBuilder`'s private
  * envelope: a rest-omit removes `groups` from a quantitative definition,
  * `rules` from a logical one, `equations` / `variables` from a symbolic one,
- * and `facts` / `inferences` from an inferential one, leaving `reasoning` /
+ * and `facts` / `deductions` from a deductive one, leaving `reasoning` /
  * `id` / `name` plus the kind's own scalars. The input is never mutated.
  *
  * @param definition - The definition to project
@@ -2336,8 +2336,8 @@ export function definitionToEnvelope(definition: Definition): DefinitionEnvelope
 			const { equations, variables, ...rest } = definition
 			return rest
 		}
-		case 'inferential': {
-			const { facts, inferences, ...rest } = definition
+		case 'deductive': {
+			const { facts, deductions, ...rest } = definition
 			return rest
 		}
 	}
@@ -2984,10 +2984,10 @@ export function removeVariable(definition: SymbolicDefinition, name: string): Sy
 	return { ...definition, variables: rest }
 }
 
-// === Inferential change/extend helpers
+// === Deductive change/extend helpers
 
 /**
- * Inserts a fact into an {@link InferentialDefinition}'s `facts` — dedup-then-
+ * Inserts a fact into a {@link DeductiveDefinition}'s `facts` — dedup-then-
  * insert at the end, or immediately after `target`.
  *
  * @remarks
@@ -3003,21 +3003,21 @@ export function removeVariable(definition: SymbolicDefinition, name: string): Sy
  *
  * @example
  * ```ts
- * import { appendFact, createFact, createInferentialDefinition } from '@src/core'
+ * import { appendFact, createFact, createDeductiveDefinition } from '@src/core'
  *
- * appendFact(createInferentialDefinition('m', 'M', [], []), createFact('f1', 'human', ['socrates']))
+ * appendFact(createDeductiveDefinition('m', 'M', [], []), createFact('f1', 'human', ['socrates']))
  * ```
  */
 export function appendFact(
-	definition: InferentialDefinition,
+	definition: DeductiveDefinition,
 	fact: Fact,
 	target?: string,
-): InferentialDefinition {
+): DeductiveDefinition {
 	return { ...definition, facts: appendById(definition.facts, fact, target) }
 }
 
 /**
- * Inserts a fact into an {@link InferentialDefinition}'s `facts` — dedup-then-
+ * Inserts a fact into a {@link DeductiveDefinition}'s `facts` — dedup-then-
  * insert at the start, or immediately before `target`.
  *
  * @param definition - The definition to insert into
@@ -3028,21 +3028,21 @@ export function appendFact(
  *
  * @example
  * ```ts
- * import { createFact, createInferentialDefinition, prependFact } from '@src/core'
+ * import { createFact, createDeductiveDefinition, prependFact } from '@src/core'
  *
- * prependFact(createInferentialDefinition('m', 'M', [], []), createFact('f1', 'human', ['socrates']))
+ * prependFact(createDeductiveDefinition('m', 'M', [], []), createFact('f1', 'human', ['socrates']))
  * ```
  */
 export function prependFact(
-	definition: InferentialDefinition,
+	definition: DeductiveDefinition,
 	fact: Fact,
 	target?: string,
-): InferentialDefinition {
+): DeductiveDefinition {
 	return { ...definition, facts: prependById(definition.facts, fact, target) }
 }
 
 /**
- * Swaps the fact sharing `fact.id` in an {@link InferentialDefinition} in
+ * Swaps the fact sharing `fact.id` in a {@link DeductiveDefinition} in
  * place, preserving its position (appended when absent).
  *
  * @param definition - The definition to update
@@ -3051,18 +3051,18 @@ export function prependFact(
  *
  * @example
  * ```ts
- * import { createFact, createInferentialDefinition, replaceFact } from '@src/core'
+ * import { createFact, createDeductiveDefinition, replaceFact } from '@src/core'
  *
- * const definition = createInferentialDefinition('m', 'M', [createFact('f1', 'human', ['socrates'])], [])
+ * const definition = createDeductiveDefinition('m', 'M', [createFact('f1', 'human', ['socrates'])], [])
  * replaceFact(definition, createFact('f1', 'human', ['plato']))
  * ```
  */
-export function replaceFact(definition: InferentialDefinition, fact: Fact): InferentialDefinition {
+export function replaceFact(definition: DeductiveDefinition, fact: Fact): DeductiveDefinition {
 	return { ...definition, facts: replaceById(definition.facts, fact) }
 }
 
 /**
- * Removes every fact sharing `id` from an {@link InferentialDefinition} (no-op
+ * Removes every fact sharing `id` from a {@link DeductiveDefinition} (no-op
  * when absent).
  *
  * @param definition - The definition to update
@@ -3071,18 +3071,18 @@ export function replaceFact(definition: InferentialDefinition, fact: Fact): Infe
  *
  * @example
  * ```ts
- * import { createFact, createInferentialDefinition, removeFact } from '@src/core'
+ * import { createFact, createDeductiveDefinition, removeFact } from '@src/core'
  *
- * const definition = createInferentialDefinition('m', 'M', [createFact('f1', 'human', ['socrates'])], [])
+ * const definition = createDeductiveDefinition('m', 'M', [createFact('f1', 'human', ['socrates'])], [])
  * removeFact(definition, 'f1').facts // []
  * ```
  */
-export function removeFact(definition: InferentialDefinition, id: string): InferentialDefinition {
+export function removeFact(definition: DeductiveDefinition, id: string): DeductiveDefinition {
 	return { ...definition, facts: removeById(definition.facts, id) }
 }
 
 /**
- * Inserts an inference into an {@link InferentialDefinition}'s `inferences` —
+ * Inserts a deduction into a {@link DeductiveDefinition}'s `deductions` —
  * dedup-then-insert at the end, or immediately after `target`.
  *
  * @remarks
@@ -3090,102 +3090,99 @@ export function removeFact(definition: InferentialDefinition, id: string): Infer
  * returns on first success.
  *
  * @param definition - The definition to insert into
- * @param inference - The inference to insert
- * @param target - Optional inference id to insert immediately after
- * @returns A fresh definition with the inference inserted
- * @throws {@link ReasonError} `'TARGET'` when `target` names no existing inference
+ * @param deduction - The deduction to insert
+ * @param target - Optional deduction id to insert immediately after
+ * @returns A fresh definition with the deduction inserted
+ * @throws {@link ReasonError} `'TARGET'` when `target` names no existing deduction
  *
  * @example
  * ```ts
- * import { appendInference, createFact, createInference, createInferentialDefinition } from '@src/core'
+ * import { appendDeduction, createFact, createDeduction, createDeductiveDefinition } from '@src/core'
  *
- * appendInference(
- * 	createInferentialDefinition('m', 'M', [], []),
- * 	createInference('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])),
+ * appendDeduction(
+ * 	createDeductiveDefinition('m', 'M', [], []),
+ * 	createDeduction('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])),
  * )
  * ```
  */
-export function appendInference(
-	definition: InferentialDefinition,
-	inference: Inference,
+export function appendDeduction(
+	definition: DeductiveDefinition,
+	deduction: Deduction,
 	target?: string,
-): InferentialDefinition {
-	return { ...definition, inferences: appendById(definition.inferences, inference, target) }
+): DeductiveDefinition {
+	return { ...definition, deductions: appendById(definition.deductions, deduction, target) }
 }
 
 /**
- * Inserts an inference into an {@link InferentialDefinition}'s `inferences` —
+ * Inserts a deduction into a {@link DeductiveDefinition}'s `deductions` —
  * dedup-then-insert at the start, or immediately before `target`.
  *
  * @param definition - The definition to insert into
- * @param inference - The inference to insert
- * @param target - Optional inference id to insert immediately before
- * @returns A fresh definition with the inference inserted
- * @throws {@link ReasonError} `'TARGET'` when `target` names no existing inference
+ * @param deduction - The deduction to insert
+ * @param target - Optional deduction id to insert immediately before
+ * @returns A fresh definition with the deduction inserted
+ * @throws {@link ReasonError} `'TARGET'` when `target` names no existing deduction
  *
  * @example
  * ```ts
- * import { createFact, createInference, createInferentialDefinition, prependInference } from '@src/core'
+ * import { createFact, createDeduction, createDeductiveDefinition, prependDeduction } from '@src/core'
  *
- * prependInference(
- * 	createInferentialDefinition('m', 'M', [], []),
- * 	createInference('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])),
+ * prependDeduction(
+ * 	createDeductiveDefinition('m', 'M', [], []),
+ * 	createDeduction('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])),
  * )
  * ```
  */
-export function prependInference(
-	definition: InferentialDefinition,
-	inference: Inference,
+export function prependDeduction(
+	definition: DeductiveDefinition,
+	deduction: Deduction,
 	target?: string,
-): InferentialDefinition {
-	return { ...definition, inferences: prependById(definition.inferences, inference, target) }
+): DeductiveDefinition {
+	return { ...definition, deductions: prependById(definition.deductions, deduction, target) }
 }
 
 /**
- * Swaps the inference sharing `inference.id` in an {@link InferentialDefinition}
+ * Swaps the deduction sharing `deduction.id` in a {@link DeductiveDefinition}
  * in place, preserving its position (appended when absent).
  *
  * @param definition - The definition to update
- * @param inference - The replacement inference
- * @returns A fresh definition with the inference replaced
+ * @param deduction - The replacement deduction
+ * @returns A fresh definition with the deduction replaced
  *
  * @example
  * ```ts
- * import { createFact, createInference, createInferentialDefinition, replaceInference } from '@src/core'
+ * import { createFact, createDeduction, createDeductiveDefinition, replaceDeduction } from '@src/core'
  *
- * const original = createInference('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x']))
- * const definition = createInferentialDefinition('m', 'M', [], [original])
- * replaceInference(definition, createInference('i1', [], createFact('c', 'mortal', ['?x'])))
+ * const original = createDeduction('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x']))
+ * const definition = createDeductiveDefinition('m', 'M', [], [original])
+ * replaceDeduction(definition, createDeduction('i1', [], createFact('c', 'mortal', ['?x'])))
  * ```
  */
-export function replaceInference(
-	definition: InferentialDefinition,
-	inference: Inference,
-): InferentialDefinition {
-	return { ...definition, inferences: replaceById(definition.inferences, inference) }
+export function replaceDeduction(
+	definition: DeductiveDefinition,
+	deduction: Deduction,
+): DeductiveDefinition {
+	return { ...definition, deductions: replaceById(definition.deductions, deduction) }
 }
 
 /**
- * Removes every inference sharing `id` from an {@link InferentialDefinition}
+ * Removes every deduction sharing `id` from a {@link DeductiveDefinition}
  * (no-op when absent).
  *
  * @param definition - The definition to update
- * @param id - The inference id to remove
- * @returns A fresh definition with the inference removed
+ * @param id - The deduction id to remove
+ * @returns A fresh definition with the deduction removed
  *
  * @example
  * ```ts
- * import { createFact, createInference, createInferentialDefinition, removeInference } from '@src/core'
+ * import { createFact, createDeduction, createDeductiveDefinition, removeDeduction } from '@src/core'
  *
- * const original = createInference('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x']))
- * removeInference(createInferentialDefinition('m', 'M', [], [original]), 'i1').inferences // []
+ * const original = createDeduction('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x']))
+ * removeDeduction(createDeductiveDefinition('m', 'M', [], [original]), 'i1').deductions // []
  * ```
  */
-export function removeInference(
-	definition: InferentialDefinition,
-	id: string,
-): InferentialDefinition {
-	return { ...definition, inferences: removeById(definition.inferences, id) }
+export function removeDeduction(definition: DeductiveDefinition, id: string): DeductiveDefinition {
+	return { ...definition, deductions: removeById(definition.deductions, id) }
 }
 
 // === Merge helpers — whole-definition reconciliation
@@ -3319,13 +3316,13 @@ export function mergeSymbolicDefinition(
 }
 
 /**
- * Reconciles two {@link InferentialDefinition}s onto `base`'s id.
+ * Reconciles two {@link DeductiveDefinition}s onto `base`'s id.
  *
  * @remarks
- * The merge is additive: a base-only inference or fact survives into the result
+ * The merge is additive: a base-only deduction or fact survives into the result
  * and is never deleted, and a scalar absent from `incoming` keeps its base
  * value — merge never clears a field, which is what
- * {@link clearInferentialDefinition} is for. `inferences` and `facts` each
+ * {@link clearDeductiveDefinition} is for. `deductions` and `facts` each
  * merge through {@link mergeById} (incoming-wins-wholesale on a matched id). Every
  * other scalar field is incoming-wins-when-present, else base kept.
  *
@@ -3335,22 +3332,22 @@ export function mergeSymbolicDefinition(
  *
  * @example
  * ```ts
- * import { createFact, createInferentialDefinition, mergeInferentialDefinition } from '@src/core'
+ * import { createFact, createDeductiveDefinition, mergeDeductiveDefinition } from '@src/core'
  *
- * const base = createInferentialDefinition('m', 'M', [createFact('f1', 'human', ['a'])], [])
- * const incoming = createInferentialDefinition('m', 'M2', [createFact('f2', 'human', ['b'])], [])
- * mergeInferentialDefinition(base, incoming).facts.map((f) => f.id) // ['f2', 'f1']
+ * const base = createDeductiveDefinition('m', 'M', [createFact('f1', 'human', ['a'])], [])
+ * const incoming = createDeductiveDefinition('m', 'M2', [createFact('f2', 'human', ['b'])], [])
+ * mergeDeductiveDefinition(base, incoming).facts.map((f) => f.id) // ['f2', 'f1']
  * ```
  */
-export function mergeInferentialDefinition(
-	base: InferentialDefinition,
-	incoming: InferentialDefinition,
-): InferentialDefinition {
+export function mergeDeductiveDefinition(
+	base: DeductiveDefinition,
+	incoming: DeductiveDefinition,
+): DeductiveDefinition {
 	return {
 		...base,
 		name: incoming.name,
 		strategy: incoming.strategy,
-		inferences: mergeById(base.inferences, incoming.inferences),
+		deductions: mergeById(base.deductions, incoming.deductions),
 		facts: mergeById(base.facts, incoming.facts),
 		...(Object.hasOwn(incoming, 'description') ? { description: incoming.description } : {}),
 		...(Object.hasOwn(incoming, 'depth') ? { depth: incoming.depth } : {}),
@@ -3434,7 +3431,7 @@ export function clearSymbolicDefinition(
 }
 
 /**
- * Deletes one optional field of an {@link InferentialDefinition}.
+ * Deletes one optional field of a {@link DeductiveDefinition}.
  *
  * @param definition - The definition to update
  * @param key - The optional field to clear
@@ -3442,16 +3439,16 @@ export function clearSymbolicDefinition(
  *
  * @example
  * ```ts
- * import { clearInferentialDefinition, createInferentialDefinition } from '@src/core'
+ * import { clearDeductiveDefinition, createDeductiveDefinition } from '@src/core'
  *
- * const definition = createInferentialDefinition('m', 'M', [], [], { depth: 5 })
- * 'depth' in clearInferentialDefinition(definition, 'depth') // false
+ * const definition = createDeductiveDefinition('m', 'M', [], [], { depth: 5 })
+ * 'depth' in clearDeductiveDefinition(definition, 'depth') // false
  * ```
  */
-export function clearInferentialDefinition(
-	definition: InferentialDefinition,
-	key: InferentialClearKey,
-): InferentialDefinition {
+export function clearDeductiveDefinition(
+	definition: DeductiveDefinition,
+	key: DeductiveClearKey,
+): DeductiveDefinition {
 	const { [key]: _drop, ...rest } = definition
 	return rest
 }

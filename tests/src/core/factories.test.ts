@@ -11,9 +11,9 @@ import {
 	createFactorGroup,
 	createFieldFactor,
 	createFieldSource,
-	createInference,
-	createInferentialDefinition,
-	createInferentialReasoner,
+	createDeduction,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createLookupFactor,
@@ -30,7 +30,7 @@ import {
 	createSymbolicDefinition,
 	createSymbolicReasoner,
 	createTransform,
-	createTransformer,
+	createCalculator,
 	createVariable,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -151,7 +151,7 @@ describe('createVariable / createConstant / createOperation / createEquation —
 	})
 })
 
-describe('createFact / createInference — factories', () => {
+describe('createFact / createDeduction — factories', () => {
 	it('createFact ALWAYS sets confidence (defaulting to 1)', () => {
 		expect(createFact('f1', 'human', ['socrates'])).toEqual({
 			id: 'f1',
@@ -162,15 +162,15 @@ describe('createFact / createInference — factories', () => {
 		expect(createFact('f2', 'laysEggs', ['tweety'], 0.9).confidence).toBe(0.9)
 	})
 
-	it('createInference defaults name to the id and merges overrides', () => {
-		const built = createInference(
+	it('createDeduction defaults name to the id and merges overrides', () => {
+		const built = createDeduction(
 			'mortal',
 			[createFact('p1', 'human', ['?x'])],
 			createFact('c1', 'mortal', ['?x']),
 		)
 		expect(built.name).toBe('mortal')
 		expect(Object.keys(built).sort()).toEqual(['conclusion', 'id', 'name', 'premises'])
-		const overridden = createInference('mortal', [], createFact('c1', 'mortal', ['?x']), {
+		const overridden = createDeduction('mortal', [], createFact('c1', 'mortal', ['?x']), {
 			confidence: 0.8,
 			enabled: false,
 		})
@@ -297,15 +297,14 @@ describe('definition factories — defaults & overrides', () => {
 		).toEqual({ pi: 3.14 })
 	})
 
-	it('createInferentialDefinition defaults strategy to "forward"', () => {
-		const built = createInferentialDefinition('birds', 'Birds', [], [])
-		expect(built.reasoning).toBe('inferential')
+	it('createDeductiveDefinition defaults strategy to "forward"', () => {
+		const built = createDeductiveDefinition('birds', 'Birds', [], [])
+		expect(built.reasoning).toBe('deductive')
 		expect(built.strategy).toBe('forward')
 		expect(built.facts).toEqual([])
-		expect(built.inferences).toEqual([])
+		expect(built.deductions).toEqual([])
 		expect(
-			createInferentialDefinition('birds', 'Birds', [], [], { strategy: 'backward', depth: 3 })
-				.depth,
+			createDeductiveDefinition('birds', 'Birds', [], [], { strategy: 'backward', depth: 3 }).depth,
 		).toBe(3)
 	})
 })
@@ -322,17 +321,17 @@ describe('createEvaluator', () => {
 	})
 })
 
-describe('createTransformer', () => {
-	it('returns a working transformer with the default id', () => {
-		const transformer = createTransformer()
-		expect(transformer.id).toBe('transformer')
+describe('createCalculator', () => {
+	it('returns a working calculator with the default id', () => {
+		const calculator = createCalculator()
+		expect(calculator.id).toBe('calculator')
 		expect(
-			transformer.chain(100, [createTransform('add', 50), createTransform('multiply', 2)]),
+			calculator.chain(100, [createTransform('add', 50), createTransform('multiply', 2)]),
 		).toBe(300)
 	})
 
 	it('honors a custom id', () => {
-		expect(createTransformer({ id: 'custom-transform' }).id).toBe('custom-transform')
+		expect(createCalculator({ id: 'custom-transform' }).id).toBe('custom-transform')
 	})
 })
 
@@ -370,11 +369,11 @@ describe('create*Reasoner — the four strategies', () => {
 		expect(createSymbolicReasoner({ id: 'custom' }).id).toBe('custom')
 	})
 
-	it('createInferentialReasoner reports its reasoning and default id', () => {
-		const reasoner = createInferentialReasoner()
-		expect(reasoner.reasoning).toBe('inferential')
-		expect(reasoner.id).toBe('inferential')
-		expect(createInferentialReasoner({ id: 'custom' }).id).toBe('custom')
+	it('createDeductiveReasoner reports its reasoning and default id', () => {
+		const reasoner = createDeductiveReasoner()
+		expect(reasoner.reasoning).toBe('deductive')
+		expect(reasoner.id).toBe('deductive')
+		expect(createDeductiveReasoner({ id: 'custom' }).id).toBe('custom')
 	})
 })
 
@@ -397,12 +396,12 @@ describe('createReason', () => {
 describe('reasons factories — id semantics & instance independence', () => {
 	it('preserves an explicit empty-string id (`??` treats only null / undefined as absent)', () => {
 		expect(createEvaluator({ id: '' }).id).toBe('')
-		expect(createTransformer({ id: '' }).id).toBe('')
+		expect(createCalculator({ id: '' }).id).toBe('')
 		expect(createAggregator({ id: '' }).id).toBe('')
 		expect(createQuantitativeReasoner({ id: '' }).id).toBe('')
 		expect(createLogicalReasoner({ id: '' }).id).toBe('')
 		expect(createSymbolicReasoner({ id: '' }).id).toBe('')
-		expect(createInferentialReasoner({ id: '' }).id).toBe('')
+		expect(createDeductiveReasoner({ id: '' }).id).toBe('')
 	})
 
 	it('two reasoners sharing one custom id are independent, working instances', () => {
@@ -427,9 +426,9 @@ describe('reasons factories — id semantics & instance independence', () => {
 
 	it('injected operators keep their custom ids and drive the run end to end', () => {
 		const evaluator = createEvaluator({ id: 'e' })
-		const transformer = createTransformer({ id: 't' })
+		const calculator = createCalculator({ id: 't' })
 		const aggregator = createAggregator({ id: 'a' })
-		const reasoner = createQuantitativeReasoner({ id: 'q', evaluator, transformer, aggregator })
+		const reasoner = createQuantitativeReasoner({ id: 'q', evaluator, calculator, aggregator })
 		expect(reasoner.id).toBe('q')
 
 		const definition = createQuantitativeDefinition('inj', 'Inj', [
@@ -443,7 +442,7 @@ describe('reasons factories — id semantics & instance independence', () => {
 		// score 21 passes the check, doubles to 42 — all three injected operators fire.
 		expect(expectQuantitative(reasoner.reason({ score: 21 }, definition)).value).toBe(42)
 		expect(evaluator.id).toBe('e')
-		expect(transformer.id).toBe('t')
+		expect(calculator.id).toBe('t')
 		expect(aggregator.id).toBe('a')
 	})
 })

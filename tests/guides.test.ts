@@ -25,7 +25,7 @@ const MODULES = Object.freeze({ [PACKAGE_NAME]: 'src/core', '@src/core': 'src/co
  */
 const INTERNAL: readonly string[] = Object.freeze([
 	'class Collection',
-	'class InferenceJoin',
+	'class DeductionJoin',
 	'class LogicalState',
 	'class SymbolicState',
 ])
@@ -59,9 +59,9 @@ await new GuideCommand({
 		createFact,
 		createFactorGroup,
 		createFieldFactor,
-		createInference,
-		createInferentialDefinition,
-		createInferentialReasoner,
+		createDeduction,
+		createDeductiveDefinition,
+		createDeductiveReasoner,
 		createLogicalDefinition,
 		createLogicalReasoner,
 		createLookupFactor,
@@ -76,7 +76,7 @@ await new GuideCommand({
 		createSymbolicDefinition,
 		createSymbolicReasoner,
 		createTransform,
-		createTransformer,
+		createCalculator,
 		createVariable,
 		mergeQuantitativeDefinition,
 		parseDefinition,
@@ -85,7 +85,7 @@ await new GuideCommand({
 		resultContract,
 		roundTo,
 	} = await import('@src/core')
-	const { expectInferential, expectLogical, expectQuantitative, expectSymbolic } =
+	const { expectDeductive, expectLogical, expectQuantitative, expectSymbolic } =
 		await import('./setup.js')
 	const { describe, expect, it } = await import('vitest')
 	const own = requireValue(
@@ -253,10 +253,10 @@ await new GuideCommand({
 			})
 			expect(evaluator.batch([createCheck('age', 'above', 18)], { age: 25 })).toHaveLength(1)
 
-			const transformer = createTransformer()
-			expect(transformer.apply(10, createTransform('multiply', 2))).toBe(20)
+			const calculator = createCalculator()
+			expect(calculator.apply(10, createTransform('multiply', 2))).toBe(20)
 			expect(
-				transformer.chain(10, [createTransform('add', 5), createTransform('multiply', 2)]),
+				calculator.chain(10, [createTransform('add', 5), createTransform('multiply', 2)]),
 			).toBe(30)
 
 			expect(createAggregator().aggregate([10, 20, 30], 'sum')).toBe(60)
@@ -397,14 +397,14 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ Inferential derivation and proof', () => {
-			const reason = createReason({ reasoners: [createInferentialReasoner()] })
-			const grandparent = createInference(
+		it('§ Deductive derivation and proof', () => {
+			const reason = createReason({ reasoners: [createDeductiveReasoner()] })
+			const grandparent = createDeduction(
 				'grand',
 				[createFact('p1', 'parent', ['?x', '?y']), createFact('p2', 'parent', ['?y', '?z'])],
 				createFact('c1', 'grandparent', ['?x', '?z']),
 			)
-			const definition = createInferentialDefinition(
+			const definition = createDeductiveDefinition(
 				'family',
 				'Family',
 				[
@@ -414,18 +414,18 @@ await new GuideCommand({
 				[grandparent],
 			)
 
-			const result = expectInferential(reason.reason({}, definition))
+			const result = expectDeductive(reason.reason({}, definition))
 			expect(result.derived).toHaveLength(1)
 			expect(result.derived[0]?.predicate).toBe('grandparent')
 			expect(result.derived[0]?.terms).toEqual(['alice', 'carol'])
 			expect(result.derived[0]?.confidence).toBe(0.9)
 			expect(definition.facts.map((fact) => fact.id)).toEqual(['f1', 'f2'])
-			expect(definition.inferences.map((inference) => inference.id)).toEqual(['grand'])
+			expect(definition.deductions.map((deduction) => deduction.id)).toEqual(['grand'])
 
-			const proved = expectInferential(
+			const proved = expectDeductive(
 				reason.reason(
 					{},
-					createInferentialDefinition(
+					createDeductiveDefinition(
 						'family',
 						'Family',
 						[
@@ -437,7 +437,7 @@ await new GuideCommand({
 					),
 				),
 			)
-			expect(proved.proof?.inference).toBe('grand')
+			expect(proved.proof?.deduction).toBe('grand')
 			expect(proved.proof?.depth).toBe(0)
 			reason.destroy()
 		})
@@ -511,19 +511,19 @@ await new GuideCommand({
 			symbolic.variables.add('x', 42)
 			expect(symbolic.variables.variable('x')).toBe(42)
 
-			const inferential = createDefinitionBuilder(
-				createInferentialDefinition('mortality', 'Mortality', [], []),
+			const deductive = createDefinitionBuilder(
+				createDeductiveDefinition('mortality', 'Mortality', [], []),
 			)
-			inferential.facts.append(createFact('f1', 'human', ['socrates']))
-			expect(inferential.facts.fact('f1')?.predicate).toBe('human')
-			inferential.inferences.append(
-				createInference(
+			deductive.facts.append(createFact('f1', 'human', ['socrates']))
+			expect(deductive.facts.fact('f1')?.predicate).toBe('human')
+			deductive.deductions.append(
+				createDeduction(
 					'mortal',
 					[createFact('p1', 'human', ['?x'])],
 					createFact('c1', 'mortal', ['?x']),
 				),
 			)
-			expect(inferential.inferences.inference('mortal')?.name).toBe('mortal')
+			expect(deductive.deductions.deduction('mortal')?.name).toBe('mortal')
 		})
 
 		it('§ The subject workspace — SubjectBuilder', () => {

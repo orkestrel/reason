@@ -2,8 +2,8 @@ import {
 	createAtom,
 	createFact,
 	createFactorGroup,
-	createInference,
-	createInferentialDefinition,
+	createDeduction,
+	createDeductiveDefinition,
 	createLogicalDefinition,
 	createQuantitativeDefinition,
 	createRule,
@@ -28,12 +28,12 @@ describe('parseDefinition — the definition JSON round trip', () => {
 			createLogicalDefinition('elig', 'Eligibility', [
 				createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
 			]),
-			createInferentialDefinition(
+			createDeductiveDefinition(
 				'mortality',
 				'Mortality',
 				[createFact('f1', 'human', ['socrates'])],
 				[
-					createInference(
+					createDeduction(
 						'mortal',
 						[createFact('p1', 'human', ['?x'])],
 						createFact('c1', 'mortal', ['?x']),

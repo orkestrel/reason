@@ -313,8 +313,8 @@ export const factShape: ContractShape = objectShape({
 	confidence: optionalShape(numberShape()),
 })
 
-/** Describes an `Inference` — premise patterns and a conclusion pattern. */
-export const inferenceShape: ContractShape = objectShape({
+/** Describes a `Deduction` — premise patterns and a conclusion pattern. */
+export const deductionShape: ContractShape = objectShape({
 	id: stringShape(),
 	name: stringShape(),
 	description: optionalShape(stringShape()),
@@ -325,17 +325,17 @@ export const inferenceShape: ContractShape = objectShape({
 })
 
 /**
- * Describes an `InferentialDefinition`.
+ * Describes a `DeductiveDefinition`.
  *
  * @remarks
  * `shape` admits a valid nested `ContractShape`.
  */
-export const inferentialDefinitionShape: ContractShape = objectShape({
-	reasoning: literalShape(['inferential']),
+export const deductiveDefinitionShape: ContractShape = objectShape({
+	reasoning: literalShape(['deductive']),
 	id: stringShape(),
 	name: stringShape(),
 	description: optionalShape(stringShape()),
-	inferences: arrayShape(inferenceShape),
+	deductions: arrayShape(deductionShape),
 	facts: arrayShape(factShape),
 	strategy: literalShape(CHAIN_STRATEGIES),
 	depth: optionalShape(numberShape()),
@@ -360,7 +360,7 @@ export function createDefinitionShape(): ContractShape {
 		quantitativeDefinitionShape,
 		createLogicalDefinitionShape(),
 		createSymbolicDefinitionShape(),
-		inferentialDefinitionShape,
+		deductiveDefinitionShape,
 	)
 }
 
@@ -438,14 +438,14 @@ export const symbolicResultShape: ContractShape = objectShape({
 })
 
 /**
- * Describes an `InferentialResult` in its JSON projection.
+ * Describes a `DeductiveResult` in its JSON projection.
  *
  * @remarks
  * `proof` is any JSON value here, because a `ProofNode` is recursive with no bound but the
  * definition's own `depth`. `isProofNode` reads it.
  */
-export const inferentialResultShape: ContractShape = objectShape({
-	reasoning: literalShape(['inferential']),
+export const deductiveResultShape: ContractShape = objectShape({
+	reasoning: literalShape(['deductive']),
 	derived: arrayShape(factShape),
 	proof: optionalShape(jsonShape()),
 	success: booleanShape(),
@@ -461,5 +461,5 @@ export const resultShape: ContractShape = unionShape(
 	quantitativeResultShape,
 	logicalResultShape,
 	symbolicResultShape,
-	inferentialResultShape,
+	deductiveResultShape,
 )

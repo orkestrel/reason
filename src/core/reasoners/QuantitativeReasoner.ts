@@ -13,7 +13,7 @@ import type {
 	ReasonValidationResult,
 	ReasonerInterface,
 	Subject,
-	TransformerInterface,
+	CalculatorInterface,
 } from '../types.js'
 import {
 	describeFaults,
@@ -43,7 +43,7 @@ import { DEFAULT_BASE, DEFAULT_PRECISION, DEFAULT_WEIGHT, QUANTITATIVE_ID } from
 import { ReasonError } from '../errors.js'
 import { SubjectDoor } from '../SubjectDoor.js'
 import { Evaluator } from '../operators/Evaluator.js'
-import { Transformer } from '../operators/Transformer.js'
+import { Calculator } from '../operators/Calculator.js'
 import { Aggregator } from '../operators/Aggregator.js'
 import { isFactorGroup, isLookupKey, isQuantitativeDefinition } from '../validators.js'
 
@@ -89,14 +89,14 @@ import { isFactorGroup, isLookupKey, isQuantitativeDefinition } from '../validat
 export class QuantitativeReasoner implements ReasonerInterface {
 	readonly #id: string
 	readonly #evaluator: EvaluatorInterface
-	readonly #transformer: TransformerInterface
+	readonly #calculator: CalculatorInterface
 	readonly #aggregator: AggregatorInterface
 	readonly #door = new SubjectDoor()
 
 	constructor(options?: QuantitativeReasonerOptions) {
 		this.#id = options?.id ?? QUANTITATIVE_ID
 		this.#evaluator = options?.evaluator ?? new Evaluator()
-		this.#transformer = options?.transformer ?? new Transformer()
+		this.#calculator = options?.calculator ?? new Calculator()
 		this.#aggregator = options?.aggregator ?? new Aggregator()
 	}
 
@@ -373,7 +373,7 @@ export class QuantitativeReasoner implements ReasonerInterface {
 
 		const transformed =
 			factor.transforms && factor.transforms.length > 0
-				? this.#transformer.chain(raw, factor.transforms)
+				? this.#calculator.chain(raw, factor.transforms)
 				: raw
 		const value = clamp(transformed, factor.bounds)
 

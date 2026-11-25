@@ -1,10 +1,10 @@
 import type {
 	Definition,
 	Fact,
-	Inference,
-	InferentialChainResult,
-	InferentialDefinition,
-	InferentialReasonerOptions,
+	Deduction,
+	DeductiveChainResult,
+	DeductiveDefinition,
+	DeductiveReasonerOptions,
 	ProofNode,
 	Reasoning,
 	ReasonResult,
@@ -33,12 +33,12 @@ import {
 	CONFIDENCE_PRECISION,
 	DEFAULT_CONFIDENCE,
 	DEFAULT_DEPTH,
-	INFERENTIAL_ID,
+	DEDUCTIVE_ID,
 } from '../constants.js'
 import { ReasonError } from '../errors.js'
 import { SubjectDoor } from '../SubjectDoor.js'
-import { InferenceJoin } from '../InferenceJoin.js'
-import { isFact, isInference, isInferentialDefinition } from '../validators.js'
+import { DeductionJoin } from '../DeductionJoin.js'
+import { isFact, isDeduction, isDeductiveDefinition } from '../validators.js'
 
 /**
  * Derives facts with unification variables and proof trees.
@@ -52,12 +52,12 @@ import { isFact, isInference, isInferentialDefinition } from '../validators.js'
  * `has(key, value)` facts. Forward chaining is a naive fixpoint capped at
  * `depth` iterations: every consistent premise unification derives the
  * instantiated conclusion, with confidence = Π matched premise-fact confidences
- * × the inference's own `confidence`, rounded to four decimal places, and
+ * × the deduction's own `confidence`, rounded to four decimal places, and
  * duplicate facts (same predicate, arity, and SameValueZero-equal terms — a
  * NaN term derives once and converges) are never re-derived. Backward chaining
- * proves each inference's conclusion in
+ * proves each deduction's conclusion in
  * declaration order and returns on the first success with one derived fact
- * (confidence = the inference's own — premise confidences are not propagated)
+ * (confidence = the deduction's own — premise confidences are not propagated)
  * plus its {@link ProofNode} tree; recursion is guarded only by the depth cap.
  * Deriving nothing is still success. Nothing mutates its inputs; fully
  * deterministic.
@@ -66,18 +66,18 @@ import { isFact, isInference, isInferentialDefinition } from '../validators.js'
  * ```ts
  * import {
  * 	createFact,
- * 	createInference,
- * 	createInferentialDefinition,
- * 	createInferentialReasoner,
+ * 	createDeduction,
+ * 	createDeductiveDefinition,
+ * 	createDeductiveReasoner,
  * } from '@orkestrel/reason'
  *
- * const reasoner = createInferentialReasoner()
- * const definition = createInferentialDefinition(
+ * const reasoner = createDeductiveReasoner()
+ * const definition = createDeductiveDefinition(
  * 	'mortality',
  * 	'Mortality',
  * 	[createFact('f1', 'human', ['socrates'])],
  * 	[
- * 		createInference(
+ * 		createDeduction(
  * 			'mortal',
  * 			[createFact('p1', 'human', ['?x'])],
  * 			createFact('c1', 'mortal', ['?x']),
@@ -87,16 +87,16 @@ import { isFact, isInference, isInferentialDefinition } from '../validators.js'
  * reasoner.supports(definition) // true
  * reasoner.validate(definition).valid // true
  * const result = reasoner.reason({}, definition)
- * if (result.reasoning === 'inferential') result.derived[0]?.terms // ['socrates']
+ * if (result.reasoning === 'deductive') result.derived[0]?.terms // ['socrates']
  * ```
  */
-export class InferentialReasoner implements ReasonerInterface {
+export class DeductiveReasoner implements ReasonerInterface {
 	readonly #id: string
 
 	readonly #door = new SubjectDoor()
 
-	constructor(options?: InferentialReasonerOptions) {
-		this.#id = options?.id ?? INFERENTIAL_ID
+	constructor(options?: DeductiveReasonerOptions) {
+		this.#id = options?.id ?? DEDUCTIVE_ID
 	}
 
 	get id(): string {
@@ -104,31 +104,31 @@ export class InferentialReasoner implements ReasonerInterface {
 	}
 
 	get reasoning(): Reasoning {
-		return 'inferential'
+		return 'deductive'
 	}
 
 	supports(definition: Definition): boolean {
-		return definition.reasoning === 'inferential'
+		return definition.reasoning === 'deductive'
 	}
 
 	validate(definition: Definition): ReasonValidationResult {
-		if (!isObject(definition) || definition.reasoning !== 'inferential') {
-			return { valid: false, errors: [describeMismatch('inferential', definition)], warnings: [] }
+		if (!isObject(definition) || definition.reasoning !== 'deductive') {
+			return { valid: false, errors: [describeMismatch('deductive', definition)], warnings: [] }
 		}
 		const facts: unknown = definition.facts
-		const inferences: unknown = definition.inferences
-		if (!isInferentialDefinition(definition)) {
+		const deductions: unknown = definition.deductions
+		if (!isDeductiveDefinition(definition)) {
 			const factEntries: readonly unknown[] = isArray(facts) ? facts : []
-			const inferenceEntries: readonly unknown[] = isArray(inferences) ? inferences : []
+			const deductionEntries: readonly unknown[] = isArray(deductions) ? deductions : []
 			return {
 				valid: false,
 				errors: [
-					'Definition does not match the inferential definition shape',
+					'Definition does not match the deductive definition shape',
 					...factEntries.flatMap((fact, index) =>
 						isFact(fact) ? [] : [`Fact at index ${String(index)} is malformed`],
 					),
-					...inferenceEntries.flatMap((inference, index) =>
-						isInference(inference) ? [] : [`Inference at index ${String(index)} is malformed`],
+					...deductionEntries.flatMap((deduction, index) =>
+						isDeduction(deduction) ? [] : [`Deduction at index ${String(index)} is malformed`],
 					),
 				],
 				warnings: [],
@@ -137,7 +137,7 @@ export class InferentialReasoner implements ReasonerInterface {
 		const errors = [
 			...(definition.id ? [] : ['Definition must have an id']),
 			...(definition.name ? [] : ['Definition must have a name']),
-			...findDuplicates(definition.inferences).map((id) => `Duplicate inference id "${id}"`),
+			...findDuplicates(definition.deductions).map((id) => `Duplicate deduction id "${id}"`),
 			...findDuplicates(definition.facts).map((id) => `Duplicate fact id "${id}"`),
 			// Confidence is a 0–1 multiplicative weight; a value outside it means nothing.
 			...definition.facts.flatMap((fact) =>
@@ -145,26 +145,26 @@ export class InferentialReasoner implements ReasonerInterface {
 					? [`Fact "${fact.id}" confidence outside [0, 1]`]
 					: [],
 			),
-			...definition.inferences.flatMap((inference) => [
-				...(inference.id ? [] : ['Inference must have an id']),
-				...(inference.confidence !== undefined &&
-				!(inference.confidence >= 0 && inference.confidence <= 1)
-					? [`Inference "${inference.id}" confidence outside [0, 1]`]
+			...definition.deductions.flatMap((deduction) => [
+				...(deduction.id ? [] : ['Deduction must have an id']),
+				...(deduction.confidence !== undefined &&
+				!(deduction.confidence >= 0 && deduction.confidence <= 1)
+					? [`Deduction "${deduction.id}" confidence outside [0, 1]`]
 					: []),
 			]),
 			...(definition.shape === undefined ? [] : scanShape(definition.shape)),
 		]
 		const warnings = [
-			// An empty inference set is suspicious but runnable, and deriving nothing claims nothing.
-			...(definition.inferences.length === 0 ? ['Definition has no inference rules'] : []),
-			...definition.inferences.flatMap((inference) => [
-				...(inference.premises.length === 0 ? [`Inference "${inference.id}" has no premises`] : []),
-				// Unbound-variable footgun: only meaningful for an enabled inference.
-				...(inference.enabled === false
+			// An empty deduction set is suspicious but runnable, and deriving nothing claims nothing.
+			...(definition.deductions.length === 0 ? ['Definition has no deduction rules'] : []),
+			...definition.deductions.flatMap((deduction) => [
+				...(deduction.premises.length === 0 ? [`Deduction "${deduction.id}" has no premises`] : []),
+				// Unbound-variable footgun: only meaningful for an enabled deduction.
+				...(deduction.enabled === false
 					? []
-					: findUnboundVariables(inference).map(
+					: findUnboundVariables(deduction).map(
 							(name) =>
-								`Inference "${inference.id}" conclusion variable "${name}" is unbound by all premises`,
+								`Deduction "${deduction.id}" conclusion variable "${name}" is unbound by all premises`,
 						)),
 			]),
 		]
@@ -172,10 +172,10 @@ export class InferentialReasoner implements ReasonerInterface {
 	}
 
 	reason(subject: Subject, definition: Definition): ReasonResult {
-		if (definition.reasoning !== 'inferential') {
+		if (definition.reasoning !== 'deductive') {
 			throw new ReasonError(
 				'MISMATCH',
-				`Expected inferential definition, got "${definition.reasoning}"`,
+				`Expected deductive definition, got "${definition.reasoning}"`,
 				{ definition: definition.id, reasoning: this.reasoning },
 			)
 		}
@@ -185,15 +185,15 @@ export class InferentialReasoner implements ReasonerInterface {
 		if (
 			!definition.facts ||
 			!isArray(definition.facts) ||
-			!definition.inferences ||
-			!isArray(definition.inferences)
+			!definition.deductions ||
+			!isArray(definition.deductions)
 		) {
 			return {
-				reasoning: 'inferential',
+				reasoning: 'deductive',
 				derived: [],
 				success: false,
 				trace: [],
-				errors: ['Definition must have "facts" and "inferences" arrays'],
+				errors: ['Definition must have "facts" and "deductions" arrays'],
 				faults: [],
 				repairs: [],
 				defaulted: [],
@@ -215,7 +215,7 @@ export class InferentialReasoner implements ReasonerInterface {
 				: this.#forward(definition, injected.facts, trace, errors)
 
 		return {
-			reasoning: 'inferential',
+			reasoning: 'deductive',
 			derived: result.derived,
 			...(result.proof === undefined ? {} : { proof: result.proof }),
 			success: errors.length === 0,
@@ -230,11 +230,11 @@ export class InferentialReasoner implements ReasonerInterface {
 	// Data-driven fixpoint: derive every consistent unification per iteration,
 	// dedupe against known facts, and stop on convergence or the depth cap.
 	#forward(
-		definition: InferentialDefinition,
+		definition: DeductiveDefinition,
 		subjectFacts: readonly Fact[],
 		trace: string[],
 		errors: string[],
-	): InferentialChainResult {
+	): DeductiveChainResult {
 		const maxDepth = definition.depth ?? DEFAULT_DEPTH
 		const knownFacts: Fact[] = []
 		for (const [index, known] of [...definition.facts, ...subjectFacts].entries()) {
@@ -257,7 +257,7 @@ export class InferentialReasoner implements ReasonerInterface {
 		// from the base facts, appended at every derivation) so the same-predicate
 		// join scans never rebuild it per premise. It reflects every fact known so
 		// far — including ones derived earlier in this pass — preserving the live
-		// intra-iteration growth (an early derivation feeds a later inference in the
+		// intra-iteration growth (an early derivation feeds a later deduction in the
 		// same pass). Arity-refinement only narrows each bucket to facts matchFacts
 		// would have accepted anyway, so the surviving matches and their append
 		// order are identical to a predicate-only index. `indexByArity` publishes a
@@ -266,40 +266,40 @@ export class InferentialReasoner implements ReasonerInterface {
 		const byArity = new Map<string, Fact[]>()
 		for (const [key, bucket] of indexByArity(knownFacts)) byArity.set(key, [...bucket])
 
-		if (definition.inferences.length === 0) {
-			trace.push('No inference rules defined')
+		if (definition.deductions.length === 0) {
+			trace.push('No deduction rules defined')
 			return { derived }
 		}
 
-		// Pre-filter: disabled inferences skip silently; a premise-less or
-		// conclusion-less inference errors once and is excluded.
-		const validInferences: Inference[] = []
-		for (const [index, inference] of definition.inferences.entries()) {
-			if (!isObject(inference)) {
-				errors.push(`Inference at index ${String(index)} is malformed`)
+		// Pre-filter: disabled deductions skip silently; a premise-less or
+		// conclusion-less deduction errors once and is excluded.
+		const validDeductions: Deduction[] = []
+		for (const [index, deduction] of definition.deductions.entries()) {
+			if (!isObject(deduction)) {
+				errors.push(`Deduction at index ${String(index)} is malformed`)
 				continue
 			}
-			if (inference.enabled === false) continue
-			if (!inference.premises || inference.premises.length === 0) {
-				errors.push(`Inference "${inference.id}" has no premises — skipped`)
+			if (deduction.enabled === false) continue
+			if (!deduction.premises || deduction.premises.length === 0) {
+				errors.push(`Deduction "${deduction.id}" has no premises — skipped`)
 				continue
 			}
-			if (!inference.conclusion) {
-				errors.push(`Inference "${inference.id}" has no conclusion — skipped`)
+			if (!deduction.conclusion) {
+				errors.push(`Deduction "${deduction.id}" has no conclusion — skipped`)
 				continue
 			}
-			validInferences.push(inference)
+			validDeductions.push(deduction)
 		}
 
 		for (const iteration of iterateIndices(() => maxDepth)) {
-			const changed = validInferences.reduce((previous, inference) => {
-				const allBindings = new InferenceJoin(byArity).resolve(inference.premises)
+			const changed = validDeductions.reduce((previous, deduction) => {
+				const allBindings = new DeductionJoin(byArity).resolve(deduction.premises)
 
 				return allBindings.reduce((updated, bindings) => {
-					const conclusion = instantiateFact(inference.conclusion, bindings)
-					const premiseConfidence = computePremiseConfidence(inference.premises, byArity, bindings)
-					const inferenceConfidence = inference.confidence ?? DEFAULT_CONFIDENCE
-					const finalConfidence = premiseConfidence * inferenceConfidence
+					const conclusion = instantiateFact(deduction.conclusion, bindings)
+					const premiseConfidence = computePremiseConfidence(deduction.premises, byArity, bindings)
+					const deductionConfidence = deduction.confidence ?? DEFAULT_CONFIDENCE
+					const finalConfidence = premiseConfidence * deductionConfidence
 
 					const derivedFact: Fact = {
 						...conclusion,
@@ -319,7 +319,7 @@ export class InferentialReasoner implements ReasonerInterface {
 						derived.push(derivedFact)
 						trace.push(
 							`Derived ${derivedFact.predicate}(${describeTerms(derivedFact.terms)}) ` +
-								`through "${inference.id}" [confidence: ${derivedFact.confidence}] (iteration ${iteration + 1})`,
+								`through "${deduction.id}" [confidence: ${derivedFact.confidence}] (iteration ${iteration + 1})`,
 						)
 						return true
 					}
@@ -337,14 +337,14 @@ export class InferentialReasoner implements ReasonerInterface {
 		return { derived }
 	}
 
-	// Goal-driven: prove each inference's conclusion in declaration order and
+	// Goal-driven: prove each deduction's conclusion in declaration order and
 	// return on the first success with its proof tree.
 	#backward(
-		definition: InferentialDefinition,
+		definition: DeductiveDefinition,
 		subjectFacts: readonly Fact[],
 		trace: string[],
 		errors: string[],
-	): InferentialChainResult {
+	): DeductiveChainResult {
 		const maxDepth = definition.depth ?? DEFAULT_DEPTH
 		const derived: Fact[] = []
 		const capped: string[] = []
@@ -357,26 +357,26 @@ export class InferentialReasoner implements ReasonerInterface {
 			allBaseFacts.push(known)
 		}
 
-		if (definition.inferences.length === 0) {
-			trace.push('No inference rules defined')
+		if (definition.deductions.length === 0) {
+			trace.push('No deduction rules defined')
 			return { derived }
 		}
 
-		for (const [index, inference] of definition.inferences.entries()) {
-			if (!isObject(inference)) {
-				errors.push(`Inference at index ${String(index)} is malformed`)
+		for (const [index, deduction] of definition.deductions.entries()) {
+			if (!isObject(deduction)) {
+				errors.push(`Deduction at index ${String(index)} is malformed`)
 				continue
 			}
-			if (inference.enabled === false) continue
+			if (deduction.enabled === false) continue
 
-			if (!inference.conclusion) {
-				errors.push(`Inference "${inference.id}" has no conclusion — skipped`)
+			if (!deduction.conclusion) {
+				errors.push(`Deduction "${deduction.id}" has no conclusion — skipped`)
 				continue
 			}
 
 			const proof = this.#prove(
-				inference.conclusion,
-				definition.inferences,
+				deduction.conclusion,
+				definition.deductions,
 				allBaseFacts,
 				0,
 				maxDepth,
@@ -384,15 +384,15 @@ export class InferentialReasoner implements ReasonerInterface {
 			)
 
 			if (proof) {
-				// Backward confidence is the inference's own — premise confidences
+				// Backward confidence is the deduction's own — premise confidences
 				// are not propagated here.
 				const derivedFact: Fact = {
-					...inference.conclusion,
-					confidence: inference.confidence ?? DEFAULT_CONFIDENCE,
+					...deduction.conclusion,
+					confidence: deduction.confidence ?? DEFAULT_CONFIDENCE,
 				}
 				derived.push(derivedFact)
 				trace.push(
-					`Proved ${inference.conclusion.predicate}(${describeTerms(inference.conclusion.terms)})`,
+					`Proved ${deduction.conclusion.predicate}(${describeTerms(deduction.conclusion.terms)})`,
 				)
 				return { derived, proof }
 			}
@@ -403,12 +403,12 @@ export class InferentialReasoner implements ReasonerInterface {
 		return { derived }
 	}
 
-	// A goal proves as a base-fact leaf, or through an inference whose conclusion
+	// A goal proves as a base-fact leaf, or through a deduction whose conclusion
 	// unifies and whose premises all prove at depth + 1. No memoization; the
 	// depth cap is the only recursion guard.
 	#prove(
 		goal: Fact,
-		inferences: readonly Inference[],
+		deductions: readonly Deduction[],
 		baseFacts: readonly Fact[],
 		depth: number,
 		maxDepth: number,
@@ -426,23 +426,23 @@ export class InferentialReasoner implements ReasonerInterface {
 			}
 		}
 
-		for (const inference of inferences) {
-			if (!isObject(inference)) continue
-			if (inference.enabled === false) continue
+		for (const deduction of deductions) {
+			if (!isObject(deduction)) continue
+			if (deduction.enabled === false) continue
 			// A candidate whose premises are missing / not an array cannot be
 			// walked — skipped silently (backward's error posture reports only
 			// missing conclusions; the forward pre-filter is where premises error).
-			if (!isArray(inference.premises)) continue
+			if (!isArray(deduction.premises)) continue
 			// A conclusion-less candidate has nothing to unify the goal against.
-			if (!inference.conclusion) continue
+			if (!deduction.conclusion) continue
 
-			const conclusionBindings = matchFacts(goal, inference.conclusion)
+			const conclusionBindings = matchFacts(goal, deduction.conclusion)
 			if (!conclusionBindings) continue
 
 			const children: ProofNode[] = []
-			const allProved = Iterator.from(inference.premises).every((premise) => {
+			const allProved = Iterator.from(deduction.premises).every((premise) => {
 				const instantiated = instantiateFact(premise, conclusionBindings)
-				const child = this.#prove(instantiated, inferences, baseFacts, depth + 1, maxDepth, capped)
+				const child = this.#prove(instantiated, deductions, baseFacts, depth + 1, maxDepth, capped)
 				if (child) {
 					children.push(child)
 					return true
@@ -451,7 +451,7 @@ export class InferentialReasoner implements ReasonerInterface {
 			})
 
 			if (allProved) {
-				return { fact: goal.id, inference: inference.id, children, depth }
+				return { fact: goal.id, deduction: deduction.id, children, depth }
 			}
 		}
 

@@ -11,7 +11,7 @@ import {
 	CLASSIFY,
 	createThrowingReasoner,
 	deepFreeze,
-	expectInferential,
+	expectDeductive,
 	expectLogical,
 	expectQuantitative,
 	expectSymbolic,
@@ -30,9 +30,9 @@ import {
 	createFactorGroup,
 	createFieldFactor,
 	createFieldSource,
-	createInference,
-	createInferentialDefinition,
-	createInferentialReasoner,
+	createDeduction,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createLookupSource,
@@ -47,7 +47,7 @@ import {
 	createSymbolicDefinition,
 	createSymbolicReasoner,
 	createTransform,
-	createTransformer,
+	createCalculator,
 	createVariable,
 	isBounds,
 	isCheck,
@@ -68,7 +68,7 @@ import { captureError } from '@orkestrel/test'
 // PUBLIC builder vocabulary assembling real definitions, one orchestrator
 // routing a quantitative → logical → symbolic underwriting pipeline (each
 // stage's output feeding the next stage's subject), ordered batch dispatch,
-// inferential forward + backward derivation with proof trees, the builder ↔
+// deductive forward + backward derivation with proof trees, the builder ↔
 // guard round trip (every builder output satisfies its guard — the exact-record
 // contract), factory-created operator INJECTION into a reasoner, and the
 // orchestrator error surface (bail conversion, `isReasonError`, DESTROYED).
@@ -120,12 +120,12 @@ describe('reasons — quantitative → logical → symbolic pipeline', () => {
 	})
 })
 
-describe('reasons — inferential forward + backward through the orchestrator', () => {
+describe('reasons — deductive forward + backward through the orchestrator', () => {
 	const baseFacts = [
 		createFact('f1', 'hasFeathers', ['tweety'], 1),
 		createFact('f2', 'laysEggs', ['tweety'], 0.9),
 	]
-	const birdRule = createInference(
+	const birdRule = createDeduction(
 		'bird-rule',
 		[createFact('p1', 'hasFeathers', ['?x']), createFact('p2', 'laysEggs', ['?x'])],
 		createFact('c1', 'isBird', ['?x']),
@@ -133,14 +133,14 @@ describe('reasons — inferential forward + backward through the orchestrator', 
 	)
 
 	it('derives transitively forward (isBird, then canFly)', () => {
-		const reason = createReason({ reasoners: [createInferentialReasoner()] })
-		const definition = createInferentialDefinition(
+		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
+		const definition = createDeductiveDefinition(
 			'birds',
 			'Birds',
 			baseFacts,
 			[
 				birdRule,
-				createInference(
+				createDeduction(
 					'fly-rule',
 					[createFact('p3', 'isBird', ['?x'])],
 					createFact('c2', 'canFly', ['?x']),
@@ -151,7 +151,7 @@ describe('reasons — inferential forward + backward through the orchestrator', 
 			],
 			{ depth: 5 },
 		)
-		const result = expectInferential(reason.reason({}, definition))
+		const result = expectDeductive(reason.reason({}, definition))
 		expect(result.success).toBe(true)
 		const predicates = result.derived.map((derived) => derived.predicate)
 		expect(predicates).toContain('isBird')
@@ -159,14 +159,14 @@ describe('reasons — inferential forward + backward through the orchestrator', 
 		reason.destroy()
 	})
 
-	it('proves backward with a proof tree naming the inference and conclusion fact', () => {
-		const reason = createReason({ reasoners: [createInferentialReasoner()] })
-		const definition = createInferentialDefinition('birds', 'Birds', baseFacts, [birdRule], {
+	it('proves backward with a proof tree naming the deduction and conclusion fact', () => {
+		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
+		const definition = createDeductiveDefinition('birds', 'Birds', baseFacts, [birdRule], {
 			strategy: 'backward',
 			depth: 5,
 		})
-		const result = expectInferential(reason.reason({}, definition))
-		expect(result.proof?.inference).toBe('bird-rule')
+		const result = expectDeductive(reason.reason({}, definition))
+		expect(result.proof?.deduction).toBe('bird-rule')
 		expect(result.proof?.fact).toBe('c1')
 		reason.destroy()
 	})
@@ -206,12 +206,12 @@ describe('reasons — builders round-trip their guards', () => {
 		).toBe(true)
 		expect(
 			isDefinition(
-				createInferentialDefinition(
+				createDeductiveDefinition(
 					'birds',
 					'Birds',
 					[createFact('f1', 'hasFeathers', ['tweety'])],
 					[
-						createInference(
+						createDeduction(
 							'i1',
 							[createFact('p1', 'hasFeathers', ['?x'])],
 							createFact('c1', 'isBird', ['?x']),
@@ -226,9 +226,9 @@ describe('reasons — builders round-trip their guards', () => {
 describe('reasons — factory-created operator injection', () => {
 	it('injected operators drive the pipeline and keep their ids', () => {
 		const evaluator = createEvaluator({ id: 'test-evaluator' })
-		const transformer = createTransformer({ id: 'test-transformer' })
+		const calculator = createCalculator({ id: 'test-calculator' })
 		const aggregator = createAggregator({ id: 'test-aggregator' })
-		const reasoner = createQuantitativeReasoner({ evaluator, transformer, aggregator })
+		const reasoner = createQuantitativeReasoner({ evaluator, calculator, aggregator })
 
 		const definition = createQuantitativeDefinition('injected', 'Injected', [
 			createFactorGroup('g1', 'sum', [
@@ -243,7 +243,7 @@ describe('reasons — factory-created operator injection', () => {
 		expect(result.value).toBe(30)
 
 		expect(evaluator.id).toBe('test-evaluator')
-		expect(transformer.id).toBe('test-transformer')
+		expect(calculator.id).toBe('test-calculator')
 		expect(aggregator.id).toBe('test-aggregator')
 	})
 })
@@ -277,7 +277,7 @@ describe('reasons — error surface', () => {
 
 // A genuinely hard end-to-end scenario: a multi-group weighted quantitative
 // score → a 11-rule interdependent forward chain → a symbolic equation chain
-// seeded by both prior stages → an inferential derivation over the result. Every
+// seeded by both prior stages → a deductive derivation over the result. Every
 // stage consumes the previous stage's output and every final number is computed
 // by hand from the reasoner semantics (confirmed by running).
 
@@ -299,7 +299,7 @@ describe('reasons — complex multi-step end-to-end problem', () => {
 				createQuantitativeReasoner(),
 				createLogicalReasoner(),
 				createSymbolicReasoner(),
-				createInferentialReasoner(),
+				createDeductiveReasoner(),
 			],
 		})
 		const applicant = { id: 'app', age: 40, region: 'west', claims: 2, tenure: 8, income: 60000 }
@@ -341,7 +341,7 @@ describe('reasons — complex multi-step end-to-end problem', () => {
 		expect(rate.solutions.final).toBe(31.5)
 
 		// Stage D — a two-hop derivation over the final rate.
-		const proof = expectInferential(reason.reason({ final: rate.solutions.final }, CLASSIFY))
+		const proof = expectDeductive(reason.reason({ final: rate.solutions.final }, CLASSIFY))
 		expect(proof.success).toBe(true)
 		expect(proof.derived.find((derived) => derived.predicate === 'classified')?.terms).toEqual([
 			31.5,
@@ -359,7 +359,7 @@ describe('reasons — mixed pipeline failure-recovery', () => {
 				createQuantitativeReasoner(),
 				createLogicalReasoner(),
 				createSymbolicReasoner(),
-				createInferentialReasoner(),
+				createDeductiveReasoner(),
 			],
 		})
 
@@ -409,22 +409,22 @@ describe('reasons — mixed pipeline failure-recovery', () => {
 		expect(symbolic.success).toBe(true)
 		expect(symbolic.solutions.y).toBe(10)
 
-		// Stage 4 — inferential derives from the recovered symbolic solution.
-		const derive = createInferentialDefinition(
+		// Stage 4 — deductive derives from the recovered symbolic solution.
+		const derive = createDeductiveDefinition(
 			'derive',
 			'Derive',
 			[],
 			[
-				createInference(
+				createDeduction(
 					'd',
 					[createFact('p', 'has', ['y', '?v'])],
 					createFact('c', 'doubled', ['?v']),
 				),
 			],
 		)
-		const inferential = expectInferential(reason.reason({ y: symbolic.solutions.y }, derive))
-		expect(inferential.success).toBe(true)
-		expect(inferential.derived.find((derived) => derived.predicate === 'doubled')?.terms).toEqual([
+		const deductive = expectDeductive(reason.reason({ y: symbolic.solutions.y }, derive))
+		expect(deductive.success).toBe(true)
+		expect(deductive.derived.find((derived) => derived.predicate === 'doubled')?.terms).toEqual([
 			10,
 		])
 
@@ -432,44 +432,44 @@ describe('reasons — mixed pipeline failure-recovery', () => {
 	})
 })
 
-describe('reasons — deep transitive inferential proof', () => {
+describe('reasons — deep transitive deductive proof', () => {
 	it('proves a 5-hop backward chain with a fully nested proof tree', () => {
-		const reason = createReason({ reasoners: [createInferentialReasoner()] })
+		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
 		// f ⇐ e ⇐ d ⇐ c ⇐ b ⇐ a(socrates): the top goal (declared first) drives a
 		// deep recursive proof; backward returns on the first provable conclusion.
-		const definition = createInferentialDefinition(
+		const definition = createDeductiveDefinition(
 			'chain',
 			'Chain',
 			[createFact('fa', 'a', ['socrates'])],
 			[
-				createInference('i_top', [createFact('pe', 'e', ['?x'])], createFact('cf', 'f', ['?x'])),
-				createInference('i2', [createFact('pd', 'd', ['?x'])], createFact('ce', 'e', ['?x'])),
-				createInference('i3', [createFact('pc', 'c', ['?x'])], createFact('cd', 'd', ['?x'])),
-				createInference('i4', [createFact('pb', 'b', ['?x'])], createFact('cc', 'c', ['?x'])),
-				createInference('i5', [createFact('pa', 'a', ['?x'])], createFact('cb', 'b', ['?x'])),
+				createDeduction('i_top', [createFact('pe', 'e', ['?x'])], createFact('cf', 'f', ['?x'])),
+				createDeduction('i2', [createFact('pd', 'd', ['?x'])], createFact('ce', 'e', ['?x'])),
+				createDeduction('i3', [createFact('pc', 'c', ['?x'])], createFact('cd', 'd', ['?x'])),
+				createDeduction('i4', [createFact('pb', 'b', ['?x'])], createFact('cc', 'c', ['?x'])),
+				createDeduction('i5', [createFact('pa', 'a', ['?x'])], createFact('cb', 'b', ['?x'])),
 			],
 			{ strategy: 'backward' },
 		)
-		const result = expectInferential(reason.reason({}, definition))
+		const result = expectDeductive(reason.reason({}, definition))
 		expect(result.success).toBe(true)
 		expect(result.derived).toHaveLength(1)
 		expect(result.derived[0]?.predicate).toBe('f')
 
-		// The proof nests one inference per hop, bottoming out at the base fact leaf.
+		// The proof nests one deduction per hop, bottoming out at the base fact leaf.
 		const root = result.proof
-		expect(root?.inference).toBe('i_top')
+		expect(root?.deduction).toBe('i_top')
 		expect(root?.depth).toBe(0)
 		const hop1 = root?.children?.[0]
-		expect(hop1?.inference).toBe('i2')
+		expect(hop1?.deduction).toBe('i2')
 		const hop2 = hop1?.children?.[0]
-		expect(hop2?.inference).toBe('i3')
+		expect(hop2?.deduction).toBe('i3')
 		const hop3 = hop2?.children?.[0]
-		expect(hop3?.inference).toBe('i4')
+		expect(hop3?.deduction).toBe('i4')
 		const hop4 = hop3?.children?.[0]
-		expect(hop4?.inference).toBe('i5')
+		expect(hop4?.deduction).toBe('i5')
 		const leaf = hop4?.children?.[0]
 		expect(leaf?.fact).toBe('fa')
-		expect(leaf?.inference).toBeUndefined()
+		expect(leaf?.deduction).toBeUndefined()
 		expect(leaf?.depth).toBe(5)
 
 		reason.destroy()
@@ -523,23 +523,23 @@ describe('reasons — cross-reasoner determinism through the orchestrator', () =
 				createQuantitativeReasoner(),
 				createLogicalReasoner(),
 				createSymbolicReasoner(),
-				createInferentialReasoner(),
+				createDeductiveReasoner(),
 			],
 		})
 
 		const quantitativeSubject = { id: 'det-q', age: 32, income: 68000, state: 'CA' }
 		const logicalSubject = { age: 20, riskScore: 10 }
 		const symbolicSubject = { riskScore: 20 }
-		const inferentialFacts = [
+		const deductiveFacts = [
 			createFact('f1', 'hasFeathers', ['tweety'], 1),
 			createFact('f2', 'laysEggs', ['tweety'], 0.9),
 		]
-		const detInferentialDefinition = createInferentialDefinition(
+		const detDeductiveDefinition = createDeductiveDefinition(
 			'det-birds',
 			'Det Birds',
-			inferentialFacts,
+			deductiveFacts,
 			[
-				createInference(
+				createDeduction(
 					'bird-rule',
 					[createFact('p1', 'hasFeathers', ['?x']), createFact('p2', 'laysEggs', ['?x'])],
 					createFact('c1', 'isBird', ['?x']),
@@ -554,21 +554,21 @@ describe('reasons — cross-reasoner determinism through the orchestrator', () =
 			quantitativeSubject,
 			logicalSubject,
 			symbolicSubject,
-			detInferentialDefinition,
+			detDeductiveDefinition,
 		)
 		const second = runReasonScenarios(
 			reason,
 			quantitativeSubject,
 			logicalSubject,
 			symbolicSubject,
-			detInferentialDefinition,
+			detDeductiveDefinition,
 		)
 		expect(second).toEqual(first)
 
 		expect(expectQuantitative(first.quantitative).success).toBe(true)
 		expect(expectLogical(first.logical).success).toBe(true)
 		expect(expectSymbolic(first.symbolic).success).toBe(true)
-		expect(expectInferential(first.inferential).success).toBe(true)
+		expect(expectDeductive(first.deductive).success).toBe(true)
 
 		reason.destroy()
 	})
@@ -581,7 +581,7 @@ describe('reasons — deep-frozen inputs across all four reasoner kinds', () => 
 				createQuantitativeReasoner(),
 				createLogicalReasoner(),
 				createSymbolicReasoner(),
-				createInferentialReasoner(),
+				createDeductiveReasoner(),
 			],
 		})
 
@@ -618,14 +618,14 @@ describe('reasons — deep-frozen inputs across all four reasoner kinds', () => 
 				{ precision: 2 },
 			),
 		)
-		const frozenInferentialSubject = deepFreeze({})
-		const frozenInferentialDefinition = deepFreeze(
-			createInferentialDefinition(
+		const frozenDeductiveSubject = deepFreeze({})
+		const frozenDeductiveDefinition = deepFreeze(
+			createDeductiveDefinition(
 				'frozen-derive',
 				'Frozen Derive',
 				[createFact('f1', 'hasFeathers', ['tweety'], 1)],
 				[
-					createInference(
+					createDeduction(
 						'i1',
 						[createFact('p1', 'hasFeathers', ['?x'])],
 						createFact('c1', 'isBird', ['?x']),
@@ -648,11 +648,11 @@ describe('reasons — deep-frozen inputs across all four reasoner kinds', () => 
 		expect(symbolic.success).toBe(true)
 		expect(symbolic.solutions.y).toBe(8)
 
-		const inferential = expectInferential(
-			reason.reason(frozenInferentialSubject, frozenInferentialDefinition),
+		const deductive = expectDeductive(
+			reason.reason(frozenDeductiveSubject, frozenDeductiveDefinition),
 		)
-		expect(inferential.success).toBe(true)
-		expect(inferential.derived.map((derived) => derived.predicate)).toContain('isBird')
+		expect(deductive.success).toBe(true)
+		expect(deductive.derived.map((derived) => derived.predicate)).toContain('isBird')
 
 		reason.destroy()
 	})

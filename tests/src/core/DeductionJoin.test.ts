@@ -1,12 +1,12 @@
 import type { Fact } from '@src/core'
 import { createFact, indexByArity } from '@src/core'
-import { InferenceJoin } from '../../../src/core/InferenceJoin.js'
+import { DeductionJoin } from '../../../src/core/DeductionJoin.js'
 import { describe, expect, it } from 'vitest'
 import { createRecorder } from '@orkestrel/test'
 
-describe('InferenceJoin', () => {
+describe('DeductionJoin', () => {
 	it('joins consistent bindings in fact order and starts each resolution from empty bindings', () => {
-		const join = new InferenceJoin(
+		const join = new DeductionJoin(
 			indexByArity([
 				createFact('person', 'human', ['Ada']),
 				createFact('city', 'resident', ['Ada', 'London']),
@@ -38,13 +38,13 @@ describe('InferenceJoin', () => {
 				},
 			},
 		)
-		expect(new InferenceJoin(new Map()).resolve(premises)).toEqual([])
+		expect(new DeductionJoin(new Map()).resolve(premises)).toEqual([])
 		expect(closed.calls).toEqual([[]])
 	})
 
 	it('joins a broad premise list without recursive stack growth', () => {
 		const fact = createFact('fact', 'human', ['Ada'])
 		const premises: readonly Fact[] = Array.from({ length: 20000 }, () => fact)
-		expect(new InferenceJoin(indexByArity([fact])).resolve(premises)).toEqual([{}])
+		expect(new DeductionJoin(indexByArity([fact])).resolve(premises)).toEqual([{}])
 	})
 })

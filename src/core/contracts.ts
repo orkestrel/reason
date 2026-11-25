@@ -1,8 +1,8 @@
 import type { ContractInterface } from '@orkestrel/contract'
 import { createContract } from '@orkestrel/contract'
 import {
-	inferentialDefinitionShape,
-	inferentialResultShape,
+	deductiveDefinitionShape,
+	deductiveResultShape,
 	logicalResultShape,
 	quantitativeDefinitionShape,
 	quantitativeResultShape,
@@ -21,14 +21,13 @@ export const quantitativeDefinitionContract: ContractInterface<unknown> = create
 )
 
 /**
- * Publishes an `InferentialDefinition` as a contract. Cross it on `is`.
+ * Publishes a `DeductiveDefinition` as a contract. Cross it on `is`.
  *
  * @remarks
  * `is` validates the nested `shape` through the dependency's shape contract.
  */
-export const inferentialDefinitionContract: ContractInterface<unknown> = createContract(
-	inferentialDefinitionShape,
-)
+export const deductiveDefinitionContract: ContractInterface<unknown> =
+	createContract(deductiveDefinitionShape)
 
 /** Publishes any `ReasonResult`'s JSON projection as a contract, read through `projectResult`. */
 export const resultContract: ContractInterface<unknown> = createContract(resultShape)
@@ -44,6 +43,6 @@ export const logicalResultContract: ContractInterface<unknown> = createContract(
 export const symbolicResultContract: ContractInterface<unknown> =
 	createContract(symbolicResultShape)
 
-/** Publishes an `InferentialResult`'s JSON projection as a contract. */
-export const inferentialResultContract: ContractInterface<unknown> =
-	createContract(inferentialResultShape)
+/** Publishes a `DeductiveResult`'s JSON projection as a contract. */
+export const deductiveResultContract: ContractInterface<unknown> =
+	createContract(deductiveResultShape)

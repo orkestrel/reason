@@ -29,7 +29,7 @@ import {
 	appendFact,
 	appendFactor,
 	appendGroup,
-	appendInference,
+	appendDeduction,
 	appendRule,
 	applyOperation,
 	assignField,
@@ -41,7 +41,7 @@ import {
 	collectVariables,
 	combineStates,
 	settleComparison,
-	clearInferentialDefinition,
+	clearDeductiveDefinition,
 	clearLogicalDefinition,
 	clearQuantitativeDefinition,
 	clearSymbolicDefinition,
@@ -57,8 +57,8 @@ import {
 	createFactorGroup,
 	createFieldFactor,
 	createFieldSource,
-	createInference,
-	createInferentialDefinition,
+	createDeduction,
+	createDeductiveDefinition,
 	createLogicalDefinition,
 	createLookupFactor,
 	createLookupSource,
@@ -108,7 +108,7 @@ import {
 	matchesBounds,
 	matchFacts,
 	mergeById,
-	mergeInferentialDefinition,
+	mergeDeductiveDefinition,
 	mergeLogicalDefinition,
 	mergeQuantitativeDefinition,
 	mergeSubjects,
@@ -119,7 +119,7 @@ import {
 	prependFact,
 	prependFactor,
 	prependGroup,
-	prependInference,
+	prependDeduction,
 	prependRule,
 	projectValue,
 	readClosedState,
@@ -129,7 +129,7 @@ import {
 	removeFactor,
 	removeField,
 	removeGroup,
-	removeInference,
+	removeDeduction,
 	removeRule,
 	removeVariable,
 	repeatSubject,
@@ -138,7 +138,7 @@ import {
 	replaceFact,
 	replaceFactor,
 	replaceGroup,
-	replaceInference,
+	replaceDeduction,
 	replaceRule,
 	resolveOperand,
 	resolveSource,
@@ -173,7 +173,7 @@ import { captureError, invokeUnchecked } from '@orkestrel/test'
 // numerics (inverted bounds, negative and overflowing precisions included), the
 // shared reasoner machinery — `equalValues` (SameValueZero derivation
 // equality), `sortByPriority` (stable ascending copy sort), `findDuplicates`
-// (the validate uniqueness scan) — the inferential fact and symbolic algebra
+// (the validate uniqueness scan) — the deductive fact and symbolic algebra
 // leaves, the id-keyed collection primitives, and the copy-on-write change /
 // extend / merge / clear family over definitions and subjects. Every helper
 // returns a fresh value and leaves its input untouched. The value factories
@@ -609,7 +609,7 @@ describe('findDuplicates — empty-string, prototype-name & unicode ids, at scal
 
 // ── Extracted reasoner helpers ───────────────────────────────────────────────
 // The pure-leaf functional core lifted out of the four reasoners' `#private`
-// methods: the inferential fact machinery (indexing, term /
+// methods: the deductive fact machinery (indexing, term /
 // fact keying, unification, instantiation, subject projection), the symbolic
 // algebra (variable presence, left / right inversion, operation application),
 // the logical conclusion flattening, and the orchestrator's failure-result
@@ -848,7 +848,7 @@ describe('subjectToFacts — subject field injection', () => {
 
 describe('findUnboundVariables — conclusion variables absent from every premise', () => {
 	it('returns the conclusion variable no premise binds', () => {
-		const conclusionFootgun = createInference(
+		const conclusionFootgun = createDeduction(
 			'i1',
 			[createFact('p1', 'human', ['?x'])],
 			createFact('c1', 'mortal', ['?x', '?y']),
@@ -858,7 +858,7 @@ describe('findUnboundVariables — conclusion variables absent from every premis
 	})
 
 	it('returns empty when every conclusion variable is premise-bound', () => {
-		const clean = createInference(
+		const clean = createDeduction(
 			'i2',
 			[createFact('p1', 'human', ['?x'])],
 			createFact('c1', 'mortal', ['?x']),
@@ -868,7 +868,7 @@ describe('findUnboundVariables — conclusion variables absent from every premis
 	})
 
 	it('returns empty when the conclusion is fully ground', () => {
-		const ground = createInference(
+		const ground = createDeduction(
 			'i3',
 			[createFact('p1', 'human', ['?x'])],
 			createFact('c1', 'mortal', ['socrates']),
@@ -878,7 +878,7 @@ describe('findUnboundVariables — conclusion variables absent from every premis
 	})
 
 	it('reports each unbound variable once, in authored order, ignoring non-string terms', () => {
-		const multi = createInference(
+		const multi = createDeduction(
 			'i4',
 			[createFact('p1', 'human', ['?x'])],
 			createFact('c1', 'triple', ['?y', '?z', '?y', 42, '?z']),
@@ -1151,9 +1151,9 @@ describe('definitionToEnvelope — the scalar projection of a definition', () =>
 		expect('equations' in symbolic).toBe(false)
 		expect('variables' in symbolic).toBe(false)
 
-		const inferential = definitionToEnvelope(createInferentialDefinition('m', 'M', [], []))
-		expect('facts' in inferential).toBe(false)
-		expect('inferences' in inferential).toBe(false)
+		const deductive = definitionToEnvelope(createDeductiveDefinition('m', 'M', [], []))
+		expect('facts' in deductive).toBe(false)
+		expect('deductions' in deductive).toBe(false)
 	})
 
 	it('never mutates its input', () => {
@@ -1276,9 +1276,9 @@ describe('buildErrorResult — empty type-shaped failure result', () => {
 		})
 	})
 
-	it('builds the inferential failure shape', () => {
-		expect(buildErrorResult(createInferentialDefinition('i', 'I', [], []), 'boom')).toEqual({
-			reasoning: 'inferential',
+	it('builds the deductive failure shape', () => {
+		expect(buildErrorResult(createDeductiveDefinition('i', 'I', [], []), 'boom')).toEqual({
+			reasoning: 'deductive',
 			derived: [],
 			success: false,
 			trace: [],
@@ -1835,16 +1835,16 @@ describe('symbolic change/extend helpers — appendEquation / prependEquation / 
 	})
 })
 
-describe('inferential change/extend helpers — appendFact / prependFact / replaceFact / removeFact / appendInference / prependInference / replaceInference / removeInference', () => {
+describe('deductive change/extend helpers — appendFact / prependFact / replaceFact / removeFact / appendDeduction / prependDeduction / replaceDeduction / removeDeduction', () => {
 	const f1 = createFact('f1', 'human', ['socrates'])
-	const i1 = createInference(
+	const i1 = createDeduction(
 		'i1',
 		[createFact('p', 'human', ['?x'])],
 		createFact('c', 'mortal', ['?x']),
 	)
 
-	it('facts round-trip on an InferentialDefinition', () => {
-		const definition = deepFreeze(createInferentialDefinition('m', 'M', [f1], []))
+	it('facts round-trip on a DeductiveDefinition', () => {
+		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [f1], []))
 		const f2 = createFact('f2', 'human', ['plato'])
 
 		expect(appendFact(definition, f2).facts.map((f) => f.id)).toEqual(['f1', 'f2'])
@@ -1857,7 +1857,7 @@ describe('inferential change/extend helpers — appendFact / prependFact / repla
 	})
 
 	it('appendFact with a missing target throws ReasonError("TARGET")', () => {
-		const definition = deepFreeze(createInferentialDefinition('m', 'M', [f1], []))
+		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [f1], []))
 		const error = captureError(() =>
 			appendFact(definition, createFact('f2', 'human', ['plato']), 'missing'),
 		)
@@ -1865,33 +1865,33 @@ describe('inferential change/extend helpers — appendFact / prependFact / repla
 		expect(error.code).toBe('TARGET')
 	})
 
-	it('inferences round-trip on an InferentialDefinition, order load-bearing (appendInference is the new last)', () => {
-		const definition = deepFreeze(createInferentialDefinition('m', 'M', [], [i1]))
-		const i2 = createInference(
+	it('deductions round-trip on a DeductiveDefinition, order load-bearing (appendDeduction is the new last)', () => {
+		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [], [i1]))
+		const i2 = createDeduction(
 			'i2',
 			[createFact('p2', 'parent', ['?x', '?y'])],
 			createFact('c2', 'ancestor', ['?x', '?y']),
 		)
 
-		expect(appendInference(definition, i2).inferences.map((i) => i.id)).toEqual(['i1', 'i2'])
-		expect(prependInference(definition, i2).inferences.map((i) => i.id)).toEqual(['i2', 'i1'])
-		const replaced = replaceInference(
+		expect(appendDeduction(definition, i2).deductions.map((i) => i.id)).toEqual(['i1', 'i2'])
+		expect(prependDeduction(definition, i2).deductions.map((i) => i.id)).toEqual(['i2', 'i1'])
+		const replaced = replaceDeduction(
 			definition,
-			createInference('i1', [], createFact('c', 'mortal', ['?x'])),
+			createDeduction('i1', [], createFact('c', 'mortal', ['?x'])),
 		)
-		expect(replaced.inferences).toEqual([
-			createInference('i1', [], createFact('c', 'mortal', ['?x'])),
+		expect(replaced.deductions).toEqual([
+			createDeduction('i1', [], createFact('c', 'mortal', ['?x'])),
 		])
-		expect(removeInference(definition, 'i1').inferences).toEqual([])
-		expect(definition.inferences).toEqual([i1]) // input untouched
+		expect(removeDeduction(definition, 'i1').deductions).toEqual([])
+		expect(definition.deductions).toEqual([i1]) // input untouched
 	})
 
-	it('appendInference with a missing target throws ReasonError("TARGET")', () => {
-		const definition = deepFreeze(createInferentialDefinition('m', 'M', [], [i1]))
+	it('appendDeduction with a missing target throws ReasonError("TARGET")', () => {
+		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [], [i1]))
 		const error = captureError(() =>
-			appendInference(
+			appendDeduction(
 				definition,
-				createInference('i2', [createFact('p', 'x', ['?a'])], createFact('c', 'y', ['?a'])),
+				createDeduction('i2', [createFact('p', 'x', ['?a'])], createFact('c', 'y', ['?a'])),
 				'missing',
 			),
 		)
@@ -1959,14 +1959,14 @@ describe('merge helpers — whole-definition reconciliation', () => {
 		expect(merged.variables).toEqual({ x: 1, y: 2, z: 3 })
 	})
 
-	it('mergeInferentialDefinition preserves base.id and merges facts/inferences incoming-order-first', () => {
+	it('mergeDeductiveDefinition preserves base.id and merges facts/deductions incoming-order-first', () => {
 		const base = deepFreeze(
-			createInferentialDefinition('m', 'M', [createFact('f1', 'human', ['a'])], []),
+			createDeductiveDefinition('m', 'M', [createFact('f1', 'human', ['a'])], []),
 		)
 		const incoming = deepFreeze(
-			createInferentialDefinition('ignored', 'M2', [createFact('f2', 'human', ['b'])], []),
+			createDeductiveDefinition('ignored', 'M2', [createFact('f2', 'human', ['b'])], []),
 		)
-		const merged = mergeInferentialDefinition(base, incoming)
+		const merged = mergeDeductiveDefinition(base, incoming)
 		expect(merged.id).toBe('m')
 		expect(merged.facts.map((f) => f.id)).toEqual(['f2', 'f1'])
 	})
@@ -1992,9 +1992,9 @@ describe('clear helpers — optional-field key-deletion', () => {
 		expect(Object.hasOwn(clearSymbolicDefinition(definition, 'precision'), 'precision')).toBe(false)
 	})
 
-	it('clearInferentialDefinition omits the key entirely', () => {
-		const definition = deepFreeze(createInferentialDefinition('m', 'M', [], [], { depth: 5 }))
-		expect(Object.hasOwn(clearInferentialDefinition(definition, 'depth'), 'depth')).toBe(false)
+	it('clearDeductiveDefinition omits the key entirely', () => {
+		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [], [], { depth: 5 }))
+		expect(Object.hasOwn(clearDeductiveDefinition(definition, 'depth'), 'depth')).toBe(false)
 	})
 
 	it('clearing an already-absent key is a total no-op fresh copy', () => {

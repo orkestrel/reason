@@ -22,8 +22,8 @@ import {
 	createFact,
 	createFactorGroup,
 	createFieldFactor,
-	createInferentialDefinition,
-	createInferentialReasoner,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createQuantitativeDefinition,
@@ -416,11 +416,11 @@ describe('the door comes first in every reasoner', () => {
 		expect(reasoner.reason({ x: '5' }, definition).success).toBe(true)
 	})
 
-	it('inferential', () => {
-		const definition = createInferentialDefinition('d', 'd', [createFact('f', 'p', ['a'])], [], {
+	it('deductive', () => {
+		const definition = createDeductiveDefinition('d', 'd', [createFact('f', 'p', ['a'])], [], {
 			shape,
 		})
-		const reasoner = createInferentialReasoner()
+		const reasoner = createDeductiveReasoner()
 		expect(reasoner.reason({}, definition).errors).toEqual(refused)
 		expect(reasoner.reason({ x: 5 }, definition).success).toBe(true)
 	})

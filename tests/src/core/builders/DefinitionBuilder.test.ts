@@ -2,7 +2,7 @@ import {
 	runQuantitativeScenario,
 	runLogicalScenario,
 	runSymbolicScenario,
-	runInferentialScenario,
+	runDeductiveScenario,
 	runOffKindScenario,
 	runDefinitionBuilderMergeScenario as runMergeScenario,
 	createDefinitionBuilderDestroyedCalls as createDestroyedCalls,
@@ -26,8 +26,8 @@ import {
 	createFact,
 	createFactorGroup,
 	createGroupManager,
-	createInference,
-	createInferentialDefinition,
+	createDeduction,
+	createDeductiveDefinition,
 	createLogicalDefinition,
 	createQuantitativeDefinition,
 	createRule,
@@ -43,7 +43,7 @@ import { captureError, createRecorders } from '@orkestrel/test'
 // `DefinitionBuilder` — the definitions & subjects capability layer's stateful
 // builder: always-present SELF-OWNING manager
 // properties (`groups` / `factors` / `rules` / `equations` / `variables` /
-// `facts` / `inferences`), each owning its own collection state + emitter. The
+// `facts` / `deductions`), each owning its own collection state + emitter. The
 // builder owns a scalar envelope and composes `build()` from the kind's
 // managers; off-kind managers are inert (kind-free, no MISMATCH). Every
 // mutation-then-build scenario that follows runs TWICE (fresh entities, same
@@ -143,38 +143,38 @@ describe('DefinitionBuilder — equations & variables (symbolic)', () => {
 	})
 })
 
-describe('DefinitionBuilder — facts & inferences (inferential)', () => {
-	it('round-trips facts and inferences and exposes accessors', () => {
-		const seed = deepFreeze(createInferentialDefinition('fam', 'Family', [], []))
+describe('DefinitionBuilder — facts & deductions (deductive)', () => {
+	it('round-trips facts and deductions and exposes accessors', () => {
+		const seed = deepFreeze(createDeductiveDefinition('fam', 'Family', [], []))
 		const f1 = createFact('f1', 'human', ['socrates'])
 		const f2 = createFact('f2', 'human', ['plato'])
-		const i1 = createInference(
+		const i1 = createDeduction(
 			'i1',
 			[createFact('p', 'human', ['?x'])],
 			createFact('c', 'mortal', ['?x']),
 		)
-		const i2 = createInference(
+		const i2 = createDeduction(
 			'i2',
 			[createFact('p', 'human', ['?y'])],
 			createFact('c', 'mortal', ['?y']),
 		)
 
-		const [first, second] = runTwice(() => runInferentialScenario(seed, f1, f2, i1, i2))
+		const [first, second] = runTwice(() => runDeductiveScenario(seed, f1, f2, i1, i2))
 
 		expect(first.facts.map((entry) => entry.id)).toEqual(['f2', 'f1'])
-		expect(first.inferences.map((entry) => entry.id)).toEqual(['i2', 'i1'])
-		expect(first.inferences[1]?.premises).toEqual([createFact('p', 'human', ['?z'])])
+		expect(first.deductions.map((entry) => entry.id)).toEqual(['i2', 'i1'])
+		expect(first.deductions[1]?.premises).toEqual([createFact('p', 'human', ['?z'])])
 		expect(second).toEqual(first)
 
 		const definition = createDefinitionBuilder(seed)
 		definition.facts.append(f1)
-		definition.inferences.append(i1)
+		definition.deductions.append(i1)
 		expect(definition.facts.fact('f1')).toEqual(f1)
 		expect(definition.facts.fact('missing')).toBeUndefined()
 		expect(definition.facts.facts().map((entry) => entry.id)).toEqual(['f1'])
-		expect(definition.inferences.inference('i1')).toEqual(i1)
-		expect(definition.inferences.inference('missing')).toBeUndefined()
-		expect(definition.inferences.inferences().map((entry) => entry.id)).toEqual(['i1'])
+		expect(definition.deductions.deduction('i1')).toEqual(i1)
+		expect(definition.deductions.deduction('missing')).toBeUndefined()
+		expect(definition.deductions.deductions().map((entry) => entry.id)).toEqual(['i1'])
 		definition.facts.remove('f1')
 		expect(definition.facts.facts()).toEqual([])
 	})
@@ -188,7 +188,7 @@ describe('DefinitionBuilder — off-kind managers are inert (kind-free)', () => 
 		expect('equations' in first).toBe(false)
 		expect('variables' in first).toBe(false)
 		expect('facts' in first).toBe(false)
-		expect('inferences' in first).toBe(false)
+		expect('deductions' in first).toBe(false)
 		expect(first.groups).toEqual([])
 		expect(second).toEqual(first)
 	})

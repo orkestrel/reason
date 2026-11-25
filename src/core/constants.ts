@@ -22,7 +22,7 @@ export const DEFAULT_VALIDATE = true
 
 /**
  * Holds the default `depth` for chaining definitions — the forward-iteration /
- * backward-recursion cap of the logical and inferential reasoners. Default: `10`.
+ * backward-recursion cap of the logical and deductive reasoners. Default: `10`.
  */
 export const DEFAULT_DEPTH = 10
 
@@ -39,7 +39,7 @@ export const DEFAULT_BASE = 0
 export const DEFAULT_PRECISION = 4
 
 /**
- * Holds the default `confidence` for facts, inferences, and injected subject facts.
+ * Holds the default `confidence` for facts, deductions, and injected subject facts.
  * Default: `1`.
  */
 export const DEFAULT_CONFIDENCE = 1
@@ -55,7 +55,7 @@ export const DEFAULT_PRIORITY = 0
 
 /**
  * Holds the decimal places a derived fact's confidence is rounded to during forward
- * inferential chaining.
+ * deductive chaining.
  *
  * @remarks
  * Fixed — unlike {@link DEFAULT_PRECISION} it is not overridable per
@@ -76,7 +76,7 @@ export const INVERTIBLE_OPERATIONS: ReadonlySet<MathOperation> = Object.freeze(
 export const CHECK_STATES = ['met', 'unmet', 'unread'] as const
 
 /** Lists the reasoning strategies. */
-export const REASONINGS = ['quantitative', 'logical', 'symbolic', 'inferential'] as const
+export const REASONINGS = ['quantitative', 'logical', 'symbolic', 'deductive'] as const
 
 /** Lists how a chaining reasoner walks its rules. */
 export const CHAIN_STRATEGIES = ['forward', 'backward'] as const
@@ -146,8 +146,8 @@ export const SYMBOLIC_SHAPE_DEPTH = 4
 /** Names the default `id` for an `Evaluator`. */
 export const EVALUATOR_ID = 'evaluator'
 
-/** Names the default `id` for a `Transformer`. */
-export const TRANSFORMER_ID = 'transformer'
+/** Names the default `id` for a `Calculator`. */
+export const CALCULATOR_ID = 'calculator'
 
 /** Names the default `id` for an `Aggregator`. */
 export const AGGREGATOR_ID = 'aggregator'
@@ -161,8 +161,8 @@ export const LOGICAL_ID = 'logical'
 /** Names the default `id` for a `SymbolicReasoner`. */
 export const SYMBOLIC_ID = 'symbolic'
 
-/** Names the default `id` for an `InferentialReasoner`. */
-export const INFERENTIAL_ID = 'inferential'
+/** Names the default `id` for a `DeductiveReasoner`. */
+export const DEDUCTIVE_ID = 'deductive'
 
 /**
  * Holds the `DefinitionBuilder` entity brand — a `unique symbol` key carrying

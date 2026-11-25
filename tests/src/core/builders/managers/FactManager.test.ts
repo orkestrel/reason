@@ -8,7 +8,7 @@ import { createFactManager, FactManager, isReasonError } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { captureError } from '@orkestrel/test'
 
-// `FactManager` — the self-owning, kind-free manager over an inferential
+// `FactManager` — the self-owning, kind-free manager over a deductive
 // definition's `facts`. `Fact.id` is an AUTHORING label, so this manager's
 // id-keyed dedup is independent of the runtime's content dedup. `remove` is the
 // batch family reporting exactly what it removed, `seat` is the owning

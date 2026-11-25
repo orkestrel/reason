@@ -23,9 +23,9 @@ import {
 	createFact,
 	createFactorGroup,
 	createFieldFactor,
-	createInference,
-	createInferentialDefinition,
-	createInferentialReasoner,
+	createDeduction,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createLookupSource,
@@ -66,10 +66,10 @@ import {
 	isFactorResult,
 	isFieldPath,
 	isGroupResult,
-	isInference,
-	isInferentialClearKey,
-	isInferentialDefinition,
-	isInferentialResult,
+	isDeduction,
+	isDeductiveClearKey,
+	isDeductiveDefinition,
+	isDeductiveResult,
 	isLogicalClearKey,
 	isLogicalDefinition,
 	isLogicalOperator,
@@ -117,7 +117,7 @@ import { captureError } from '@orkestrel/test'
 
 describe('literal-union guards', () => {
 	it('isReasoning accepts the four strategies and rejects everything else', () => {
-		for (const value of ['quantitative', 'logical', 'symbolic', 'inferential']) {
+		for (const value of ['quantitative', 'logical', 'symbolic', 'deductive']) {
 			expect(isReasoning(value)).toBe(true)
 		}
 		expect(isReasoning('fuzzy')).toBe(false)
@@ -511,7 +511,7 @@ describe('isEquation', () => {
 	})
 })
 
-describe('isFact / isInference', () => {
+describe('isFact / isDeduction', () => {
 	it('isFact accepts mixed unrestricted terms (confidence optional)', () => {
 		expect(isFact(createFact('f1', 'human', ['socrates']))).toBe(true)
 		expect(isFact({ id: 'f1', predicate: 'has', terms: ['age', 30, null, { deep: true }] })).toBe(
@@ -526,10 +526,10 @@ describe('isFact / isInference', () => {
 		expect(accepted(isFact)).toEqual([])
 	})
 
-	it('isInference accepts the builder output (with and without overrides)', () => {
+	it('isDeduction accepts the builder output (with and without overrides)', () => {
 		expect(
-			isInference(
-				createInference(
+			isDeduction(
+				createDeduction(
 					'mortal',
 					[createFact('p1', 'human', ['?x'])],
 					createFact('c1', 'mortal', ['?x']),
@@ -537,8 +537,8 @@ describe('isFact / isInference', () => {
 			),
 		).toBe(true)
 		expect(
-			isInference(
-				createInference('mortal', [], createFact('c1', 'mortal', ['?x']), {
+			isDeduction(
+				createDeduction('mortal', [], createFact('c1', 'mortal', ['?x']), {
 					confidence: 0.8,
 					enabled: true,
 				}),
@@ -546,15 +546,15 @@ describe('isFact / isInference', () => {
 		).toBe(true)
 	})
 
-	it('isInference rejects a missing conclusion, bad premises, extra keys, and junk', () => {
-		expect(isInference({ id: 'i1', name: 'i1', premises: [] })).toBe(false)
+	it('isDeduction rejects a missing conclusion, bad premises, extra keys, and junk', () => {
+		expect(isDeduction({ id: 'i1', name: 'i1', premises: [] })).toBe(false)
 		expect(
-			isInference({ id: 'i1', name: 'i1', premises: [{}], conclusion: createFact('c', 'p', []) }),
+			isDeduction({ id: 'i1', name: 'i1', premises: [{}], conclusion: createFact('c', 'p', []) }),
 		).toBe(false)
 		expect(
-			isInference({ ...createInference('i1', [], createFact('c', 'p', [])), priority: 1 }),
+			isDeduction({ ...createDeduction('i1', [], createFact('c', 'p', [])), priority: 1 }),
 		).toBe(false)
-		expect(accepted(isInference)).toEqual([])
+		expect(accepted(isDeduction)).toEqual([])
 	})
 })
 
@@ -633,18 +633,16 @@ describe('definition guards', () => {
 		expect(accepted(isSymbolicDefinition)).toEqual([])
 	})
 
-	it('isInferentialDefinition accepts builder output and rejects drift', () => {
-		expect(isInferentialDefinition(createInferentialDefinition('birds', 'Birds', [], []))).toBe(
-			true,
-		)
+	it('isDeductiveDefinition accepts builder output and rejects drift', () => {
+		expect(isDeductiveDefinition(createDeductiveDefinition('birds', 'Birds', [], []))).toBe(true)
 		expect(
-			isInferentialDefinition(
-				createInferentialDefinition(
+			isDeductiveDefinition(
+				createDeductiveDefinition(
 					'birds',
 					'Birds',
 					[createFact('f1', 'hasFeathers', ['tweety'])],
 					[
-						createInference(
+						createDeduction(
 							'i1',
 							[createFact('p1', 'hasFeathers', ['?x'])],
 							createFact('c1', 'isBird', ['?x']),
@@ -654,18 +652,18 @@ describe('definition guards', () => {
 				),
 			),
 		).toBe(true)
-		expect(isInferentialDefinition({ reasoning: 'inferential', id: 'birds' })).toBe(false)
+		expect(isDeductiveDefinition({ reasoning: 'deductive', id: 'birds' })).toBe(false)
 		expect(
-			isInferentialDefinition({ ...createInferentialDefinition('b', 'b', [], []), rules: [] }),
+			isDeductiveDefinition({ ...createDeductiveDefinition('b', 'b', [], []), rules: [] }),
 		).toBe(false)
-		expect(accepted(isInferentialDefinition)).toEqual([])
+		expect(accepted(isDeductiveDefinition)).toEqual([])
 	})
 
 	it('isDefinition unions the four (and rejects a fifth reasoning)', () => {
 		expect(isDefinition(createQuantitativeDefinition('a', 'a', []))).toBe(true)
 		expect(isDefinition(createLogicalDefinition('b', 'b', []))).toBe(true)
 		expect(isDefinition(createSymbolicDefinition('c', 'c', []))).toBe(true)
-		expect(isDefinition(createInferentialDefinition('d', 'd', [], []))).toBe(true)
+		expect(isDefinition(createDeductiveDefinition('d', 'd', [], []))).toBe(true)
 		expect(isDefinition({ reasoning: 'quantum', id: 'x', name: 'x' })).toBe(false)
 		expect(accepted(isDefinition)).toEqual([])
 	})
@@ -705,13 +703,13 @@ describe('clearable-key guards', () => {
 		expect(accepted(isSymbolicClearKey)).toEqual([])
 	})
 
-	it('isInferentialClearKey admits description and depth only', () => {
-		expect(isInferentialClearKey('description')).toBe(true)
-		expect(isInferentialClearKey('depth')).toBe(true)
-		expect(isInferentialClearKey('strategy')).toBe(false)
-		expect(isInferentialClearKey('facts')).toBe(false)
-		expect(isInferentialClearKey('precision')).toBe(false)
-		expect(accepted(isInferentialClearKey)).toEqual([])
+	it('isDeductiveClearKey admits description and depth only', () => {
+		expect(isDeductiveClearKey('description')).toBe(true)
+		expect(isDeductiveClearKey('depth')).toBe(true)
+		expect(isDeductiveClearKey('strategy')).toBe(false)
+		expect(isDeductiveClearKey('facts')).toBe(false)
+		expect(isDeductiveClearKey('precision')).toBe(false)
+		expect(accepted(isDeductiveClearKey)).toEqual([])
 	})
 })
 
@@ -876,7 +874,7 @@ describe('isProofNode', () => {
 	const sound = {
 		fact: 'goal',
 		depth: 0,
-		children: [{ fact: 'premise', inference: 'rule', depth: 1 }],
+		children: [{ fact: 'premise', deduction: 'rule', depth: 1 }],
 	}
 
 	it('accepts a class instance satisfying ProofNode', () => {
@@ -886,7 +884,7 @@ describe('isProofNode', () => {
 	it('accepts open recursive results and every optional-member posture', () => {
 		expect(isProofNode({ fact: 'goal', depth: 0 })).toBe(true)
 		expect(isProofNode(sound)).toBe(true)
-		expect(isProofNode({ fact: 'goal', depth: 0, inference: undefined, children: undefined })).toBe(
+		expect(isProofNode({ fact: 'goal', depth: 0, deduction: undefined, children: undefined })).toBe(
 			true,
 		)
 		expect(
@@ -899,7 +897,7 @@ describe('isProofNode', () => {
 		expect(isProofNode(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
 		expect(isProofNode({ depth: 0 })).toBe(false)
 		expect(isProofNode({ fact: 'goal' })).toBe(false)
-		expect(isProofNode({ ...sound, inference: 1 })).toBe(false)
+		expect(isProofNode({ ...sound, deduction: 1 })).toBe(false)
 		expect(isProofNode({ ...sound, children: [1] })).toBe(false)
 		expect(isProofNode(Object.assign([], sound))).toBe(false)
 	})
@@ -1165,9 +1163,9 @@ describe('isSymbolicResult', () => {
 	})
 })
 
-describe('isInferentialResult', () => {
+describe('isDeductiveResult', () => {
 	const sound = {
-		reasoning: 'inferential',
+		reasoning: 'deductive',
 		derived: [{ id: 'f1', predicate: 'bird', terms: ['tweety'] }],
 		success: true,
 		trace: ['bird'],
@@ -1177,20 +1175,20 @@ describe('isInferentialResult', () => {
 		defaulted: [],
 	}
 
-	it('accepts a class instance satisfying InferentialResult', () => {
-		expect(isInferentialResult(new ResultGuardFixture(sound))).toBe(true)
+	it('accepts a class instance satisfying DeductiveResult', () => {
+		expect(isDeductiveResult(new ResultGuardFixture(sound))).toBe(true)
 	})
 
 	it('accepts a real engine result and proof tree', () => {
-		const reason = createReason({ reasoners: [createInferentialReasoner()] })
+		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
 		const result = reason.reason(
 			{},
-			createInferentialDefinition(
+			createDeductiveDefinition(
 				'real',
 				'Real',
 				[createFact('feathers', 'feathers', ['tweety'])],
 				[
-					createInference(
+					createDeduction(
 						'bird-rule',
 						[createFact('premise', 'feathers', ['?x'])],
 						createFact('bird', 'bird', ['?x']),
@@ -1199,36 +1197,36 @@ describe('isInferentialResult', () => {
 				{ strategy: 'backward' },
 			),
 		)
-		expect(isInferentialResult(result)).toBe(true)
-		if (!isInferentialResult(result)) throw new Error('expected inferential result')
+		expect(isDeductiveResult(result)).toBe(true)
+		if (!isDeductiveResult(result)) throw new Error('expected deductive result')
 		expect(isProofNode(result.proof)).toBe(true)
 		reason.destroy()
 	})
 
 	it('accepts open derived facts, class instances, and every numeric confidence', () => {
-		expect(isInferentialResult(sound)).toBe(true)
-		expect(isInferentialResult({ ...sound, note: 'richer' })).toBe(true)
-		expect(isInferentialResult(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
-		expect(isInferentialResult({ ...sound, proof: { fact: 'goal', depth: 0 } })).toBe(true)
-		expect(isInferentialResult({ ...sound, proof: undefined })).toBe(true)
+		expect(isDeductiveResult(sound)).toBe(true)
+		expect(isDeductiveResult({ ...sound, note: 'richer' })).toBe(true)
+		expect(isDeductiveResult(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
+		expect(isDeductiveResult({ ...sound, proof: { fact: 'goal', depth: 0 } })).toBe(true)
+		expect(isDeductiveResult({ ...sound, proof: undefined })).toBe(true)
+		expect(isDeductiveResult({ ...sound, derived: [{ ...sound.derived[0], note: 'extra' }] })).toBe(
+			true,
+		)
+		expect(isDeductiveResult({ ...sound, derived: [new DerivedFactResult()] })).toBe(true)
 		expect(
-			isInferentialResult({ ...sound, derived: [{ ...sound.derived[0], note: 'extra' }] }),
-		).toBe(true)
-		expect(isInferentialResult({ ...sound, derived: [new DerivedFactResult()] })).toBe(true)
-		expect(
-			isInferentialResult({
+			isDeductiveResult({
 				...sound,
 				derived: [{ ...sound.derived[0], confidence: Number.POSITIVE_INFINITY }],
 			}),
 		).toBe(true)
-		expect(isInferentialResult({ ...sound, reasoning: undefined })).toBe(false)
-		expect(isInferentialResult({ ...sound, derived: undefined })).toBe(false)
-		expect(isInferentialResult({ ...sound, success: undefined })).toBe(false)
-		expect(isInferentialResult({ ...sound, trace: undefined })).toBe(false)
-		expect(isInferentialResult({ ...sound, errors: undefined })).toBe(false)
-		expect(isInferentialResult({ ...sound, faults: undefined })).toBe(false)
-		expect(isInferentialResult({ ...sound, proof: { fact: 'goal' } })).toBe(false)
-		expect(isInferentialResult(Object.assign([], sound))).toBe(false)
+		expect(isDeductiveResult({ ...sound, reasoning: undefined })).toBe(false)
+		expect(isDeductiveResult({ ...sound, derived: undefined })).toBe(false)
+		expect(isDeductiveResult({ ...sound, success: undefined })).toBe(false)
+		expect(isDeductiveResult({ ...sound, trace: undefined })).toBe(false)
+		expect(isDeductiveResult({ ...sound, errors: undefined })).toBe(false)
+		expect(isDeductiveResult({ ...sound, faults: undefined })).toBe(false)
+		expect(isDeductiveResult({ ...sound, proof: { fact: 'goal' } })).toBe(false)
+		expect(isDeductiveResult(Object.assign([], sound))).toBe(false)
 	})
 })
 
@@ -1294,7 +1292,7 @@ describe('isReasonResult', () => {
 		).toBe(true)
 		expect(
 			isReasonResult({
-				reasoning: 'inferential',
+				reasoning: 'deductive',
 				derived: [],
 				success: true,
 				trace: [],
@@ -1322,7 +1320,7 @@ describe('isReasonResult', () => {
 			isQuantitativeResult,
 			isLogicalResult,
 			isSymbolicResult,
-			isInferentialResult,
+			isDeductiveResult,
 			isReasonResult,
 			isReasonValidationResult,
 		]) {
@@ -1375,14 +1373,14 @@ describe('isReasonValidationResult', () => {
 	})
 
 	it('accepts a real engine validation result', () => {
-		const reason = createReason({ reasoners: [createInferentialReasoner()] })
+		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
 		const result = reason.validate(
-			createInferentialDefinition(
+			createDeductiveDefinition(
 				'real',
 				'Real',
 				[createFact('feathers', 'feathers', ['tweety'])],
 				[
-					createInference(
+					createDeduction(
 						'bird-rule',
 						[createFact('premise', 'feathers', ['?x'])],
 						createFact('bird', 'bird', ['?x']),

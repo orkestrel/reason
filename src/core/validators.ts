@@ -18,10 +18,10 @@ import type {
 	FactorResult,
 	FactorSource,
 	GroupResult,
-	Inference,
-	InferentialClearKey,
-	InferentialDefinition,
-	InferentialResult,
+	Deduction,
+	DeductiveClearKey,
+	DeductiveDefinition,
+	DeductiveResult,
 	LogicalClearKey,
 	LogicalDefinition,
 	LogicalOperator,
@@ -718,21 +718,21 @@ export function isFact(value: unknown): value is Fact {
 }
 
 /**
- * Determines whether a value is an {@link Inference} — premise patterns and a
+ * Determines whether a value is a {@link Deduction} — premise patterns and a
  * conclusion pattern.
  *
  * @param value - The value to test
- * @returns True if `value` is a well-formed inference; false otherwise
+ * @returns True if `value` is a well-formed deduction; false otherwise
  *
  * @example
  * ```ts
- * import { createFact, createInference, isInference } from '@src/core'
+ * import { createFact, createDeduction, isDeduction } from '@src/core'
  *
- * isInference(createInference('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x']))) // true
- * isInference({ id: 'mortal' })                                                                                   // false
+ * isDeduction(createDeduction('mortal', [createFact('p1', 'human', ['?x'])], createFact('c1', 'mortal', ['?x']))) // true
+ * isDeduction({ id: 'mortal' })                                                                                   // false
  * ```
  */
-export function isInference(value: unknown): value is Inference {
+export function isDeduction(value: unknown): value is Deduction {
 	return recordOf(
 		{
 			id: isString,
@@ -840,27 +840,27 @@ export function isSymbolicDefinition(value: unknown): value is SymbolicDefinitio
 }
 
 /**
- * Determines whether a value is an {@link InferentialDefinition}.
+ * Determines whether a value is a {@link DeductiveDefinition}.
  *
  * @param value - The value to test
- * @returns True if `value` is a well-formed inferential definition; false otherwise
+ * @returns True if `value` is a well-formed deductive definition; false otherwise
  *
  * @example
  * ```ts
- * import { createInferentialDefinition, isInferentialDefinition } from '@src/core'
+ * import { createDeductiveDefinition, isDeductiveDefinition } from '@src/core'
  *
- * isInferentialDefinition(createInferentialDefinition('birds', 'Birds', [], [])) // true
- * isInferentialDefinition({ reasoning: 'inferential', id: 'birds' })             // false
+ * isDeductiveDefinition(createDeductiveDefinition('birds', 'Birds', [], [])) // true
+ * isDeductiveDefinition({ reasoning: 'deductive', id: 'birds' })             // false
  * ```
  */
-export function isInferentialDefinition(value: unknown): value is InferentialDefinition {
+export function isDeductiveDefinition(value: unknown): value is DeductiveDefinition {
 	return recordOf(
 		{
-			reasoning: literalOf('inferential'),
+			reasoning: literalOf('deductive'),
 			id: isString,
 			name: isString,
 			description: isString,
-			inferences: arrayOf(isInference),
+			deductions: arrayOf(isDeduction),
 			facts: arrayOf(isFact),
 			strategy: isChainStrategy,
 			depth: isFiniteNumber,
@@ -872,7 +872,7 @@ export function isInferentialDefinition(value: unknown): value is InferentialDef
 
 /**
  * Determines whether a value is a {@link Definition} — a quantitative, logical,
- * symbolic, or inferential definition shape, discriminated by `reasoning`.
+ * symbolic, or deductive definition shape, discriminated by `reasoning`.
  *
  * @param value - The value to test
  * @returns True if `value` is a well-formed definition of any reasoning; false otherwise
@@ -890,7 +890,7 @@ export function isDefinition(value: unknown): value is Definition {
 		isQuantitativeDefinition(value) ||
 		isLogicalDefinition(value) ||
 		isSymbolicDefinition(value) ||
-		isInferentialDefinition(value)
+		isDeductiveDefinition(value)
 	)
 }
 
@@ -956,21 +956,21 @@ export const isSymbolicClearKey: Guard<SymbolicClearKey> = literalOf(
 )
 
 /**
- * Determines whether a value is an {@link InferentialClearKey} — an optional
- * field `clearInferentialDefinition` can delete.
+ * Determines whether a value is a {@link DeductiveClearKey} — an optional
+ * field `clearDeductiveDefinition` can delete.
  *
  * @param value - The value to test
- * @returns True if `value` names a clearable inferential field; false otherwise
+ * @returns True if `value` names a clearable deductive field; false otherwise
  *
  * @example
  * ```ts
- * import { isInferentialClearKey } from '@src/core'
+ * import { isDeductiveClearKey } from '@src/core'
  *
- * isInferentialClearKey('depth')    // true
- * isInferentialClearKey('strategy') // false — required, never clearable
+ * isDeductiveClearKey('depth')    // true
+ * isDeductiveClearKey('strategy') // false — required, never clearable
  * ```
  */
-export const isInferentialClearKey: Guard<InferentialClearKey> = literalOf(
+export const isDeductiveClearKey: Guard<DeductiveClearKey> = literalOf(
 	'description',
 	'depth',
 	'shape',
@@ -1169,12 +1169,12 @@ export function isProofNode(value: unknown): value is ProofNode {
 			if (known !== undefined && depth <= known) continue
 			active.add(node)
 			worklist.push([node, depth, true])
-			const inference = Reflect.get(node, 'inference')
+			const deduction = Reflect.get(node, 'deduction')
 			const children = Reflect.get(node, 'children')
 			if (
 				!isString(Reflect.get(node, 'fact')) ||
 				!isNumber(Reflect.get(node, 'depth')) ||
-				(inference !== undefined && !isString(inference))
+				(deduction !== undefined && !isString(deduction))
 			) {
 				return false
 			}
@@ -1298,25 +1298,25 @@ export function isSymbolicResult(value: unknown): value is SymbolicResult {
 }
 
 /**
- * Determines whether a value is an {@link InferentialResult}.
+ * Determines whether a value is a {@link DeductiveResult}.
  *
  * @param value - The value to test
- * @returns True if every published inferential-result member is valid; false otherwise
+ * @returns True if every published deductive-result member is valid; false otherwise
  *
  * @example
  * ```ts
- * import { isInferentialResult } from '@src/core'
+ * import { isDeductiveResult } from '@src/core'
  *
- * isInferentialResult({ reasoning: 'inferential', derived: [], success: true, trace: [], errors: [], unread: [], defaulted: [] })     // true
- * isInferentialResult({ reasoning: 'inferential', derived: [null], success: true, trace: [], errors: [], unread: [], defaulted: [] }) // false
+ * isDeductiveResult({ reasoning: 'deductive', derived: [], success: true, trace: [], errors: [], unread: [], defaulted: [] })     // true
+ * isDeductiveResult({ reasoning: 'deductive', derived: [null], success: true, trace: [], errors: [], unread: [], defaulted: [] }) // false
  * ```
  */
-export function isInferentialResult(value: unknown): value is InferentialResult {
-	return whereOf(isObject, (result): result is InferentialResult => {
+export function isDeductiveResult(value: unknown): value is DeductiveResult {
+	return whereOf(isObject, (result): result is DeductiveResult => {
 		if (isArray(result)) return false
 		const proof = Reflect.get(result, 'proof')
 		return (
-			Reflect.get(result, 'reasoning') === 'inferential' &&
+			Reflect.get(result, 'reasoning') === 'deductive' &&
 			arrayOf(isResultFact)(Reflect.get(result, 'derived')) &&
 			(proof === undefined || isProofNode(proof)) &&
 			isBoolean(Reflect.get(result, 'success')) &&
@@ -1348,7 +1348,7 @@ export function isReasonResult(value: unknown): value is ReasonResult {
 		isQuantitativeResult(value) ||
 		isLogicalResult(value) ||
 		isSymbolicResult(value) ||
-		isInferentialResult(value)
+		isDeductiveResult(value)
 	)
 }
 

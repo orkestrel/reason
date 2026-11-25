@@ -1,10 +1,10 @@
 {
 	"name": "@orkestrel/reason",
 	"version": "0.0.21",
-	"description": "A typed reasoning engine: definitions, subjects, and quantitative/logical/symbolic/inferential reasoners. Part of the @orkestrel line.",
+	"description": "A typed reasoning engine: definitions, subjects, and quantitative/logical/symbolic/deductive reasoners. Part of the @orkestrel line.",
 	"keywords": [
 		"decision-engine",
-		"inference",
+		"deduction",
 		"reason",
 		"reasoning",
 		"rules-engine",

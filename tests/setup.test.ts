@@ -42,7 +42,7 @@ import { requireValue } from '@orkestrel/test'
 
 /** An inert `SymbolicResult` — the {@link QUANTITATIVE_RESULT} sibling. */
 
-/** An inert `InferentialResult` — the {@link QUANTITATIVE_RESULT} sibling. */
+/** An inert `DeductiveResult` — the {@link QUANTITATIVE_RESULT} sibling. */
 
 /** Each narrower paired with the reasoning it accepts and a result carrying that reasoning. */
 

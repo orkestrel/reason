@@ -10,12 +10,12 @@ import type {
 	FactManager,
 	FactorManager,
 	GroupManager,
-	InferenceManager,
+	DeductionManager,
 	RuleManager,
 	VariableManager,
 	createEquationManager,
 	createFactManager,
-	createInferenceManager,
+	createDeductionManager,
 	createRuleManager,
 	createVariableManager,
 	Comparison,
@@ -27,8 +27,8 @@ import type {
 	FactManagerEventMap,
 	FactorManagerEventMap,
 	GroupManagerEventMap,
-	InferenceManagerEventMap,
-	InferentialResult,
+	DeductionManagerEventMap,
+	DeductiveResult,
 	LogicalResult,
 	QuantitativeDefinition,
 	QuantitativeResult,
@@ -62,9 +62,9 @@ import {
 	createFactorManager,
 	createFieldFactor,
 	createGroupManager,
-	createInference,
-	createInferentialDefinition,
-	createInferentialReasoner,
+	createDeduction,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createLookupFactor,
@@ -89,23 +89,23 @@ import {
 	createDefinitionContract,
 	createLogicalDefinitionContract,
 	createSymbolicDefinitionContract,
-	inferentialDefinitionContract,
+	deductiveDefinitionContract,
 	quantitativeDefinitionContract,
 	resultContract,
 	quantitativeResultContract,
 	logicalResultContract,
 	symbolicResultContract,
-	inferentialResultContract,
+	deductiveResultContract,
 	isDefinition,
 	isQuantitativeDefinition,
 	isLogicalDefinition,
 	isSymbolicDefinition,
-	isInferentialDefinition,
+	isDeductiveDefinition,
 	isReasonResult,
 	isQuantitativeResult,
 	isLogicalResult,
 	isSymbolicResult,
-	isInferentialResult,
+	isDeductiveResult,
 	projectResult,
 } from '@src/core'
 
@@ -120,9 +120,9 @@ export function buildReasonContractCases() {
 	const symbolic = createSymbolicDefinition('solve', 'Solve', [
 		createEquation('equation', createVariable('y'), createConstant(1), 'y'),
 	])
-	const inferential = createInferentialDefinition(
-		'infer',
-		'Infer',
+	const deductive = createDeductiveDefinition(
+		'deduce',
+		'Deduce',
 		[createFact('fact', 'p', ['a'])],
 		[],
 	)
@@ -152,10 +152,10 @@ export function buildReasonContractCases() {
 			positive: symbolic,
 		},
 		{
-			name: 'inferential definition',
-			wire: inferentialDefinitionContract,
-			guard: isInferentialDefinition,
-			positive: inferential,
+			name: 'deductive definition',
+			wire: deductiveDefinitionContract,
+			guard: isDeductiveDefinition,
+			positive: deductive,
 		},
 	].map((row) => ({ ...row, direction: 'is implies guard', project: undefined, negative: {} }))
 	const producers = [
@@ -181,11 +181,11 @@ export function buildReasonContractCases() {
 			definition: symbolic,
 		},
 		{
-			name: 'inferential result',
-			wire: inferentialResultContract,
-			guard: isInferentialResult,
-			reasoner: createInferentialReasoner(),
-			definition: inferential,
+			name: 'deductive result',
+			wire: deductiveResultContract,
+			guard: isDeductiveResult,
+			reasoner: createDeductiveReasoner(),
+			definition: deductive,
 		},
 	]
 	const results = producers.map((row) => ({
@@ -265,18 +265,16 @@ export function expectSymbolic(result: ReasonResult | readonly ReasonResult[]): 
 }
 
 /**
- * Narrows a `reason()` return to an `InferentialResult` — throws on a batch
+ * Narrows a `reason()` return to a `DeductiveResult` — throws on a batch
  * array or a result of another reasoning (the {@link expectQuantitative} sibling).
  *
  * @param result - The single-or-batch return of a `reason()` call
- * @returns The result, narrowed to `InferentialResult`
+ * @returns The result, narrowed to `DeductiveResult`
  */
-export function expectInferential(
-	result: ReasonResult | readonly ReasonResult[],
-): InferentialResult {
+export function expectDeductive(result: ReasonResult | readonly ReasonResult[]): DeductiveResult {
 	if (isArray<ReasonResult>(result)) throw new Error('Expected a single result, got a batch array')
-	if (result.reasoning !== 'inferential') {
-		throw new Error(`Expected an inferential result, got "${result.reasoning}"`)
+	if (result.reasoning !== 'deductive') {
+		throw new Error(`Expected a deductive result, got "${result.reasoning}"`)
 	}
 	return result
 }
@@ -415,7 +413,7 @@ export function sequence(count: number, start = 0): readonly number[] {
 
 /**
  * Returns an array of `count` copies of `value` — the uniform-input fill the aggregator /
- * transformer scale tests exercise. For a reference `value` every slot
+ * calculator scale tests exercise. For a reference `value` every slot
  * shares the one reference (a fill, not a deep clone); an empty array for `count <= 0`.
  *
  * @typeParam T - The element type
@@ -1024,15 +1022,15 @@ export const FORWARD_CHAIN = sequence(6, 1).map((index) =>
 	createDerivationRule(`r${index}`, `k${index - 1}`, true, `k${index}`),
 )
 
-export const inferentialReasoner = createInferentialReasoner()
+export const deductiveReasoner = createDeductiveReasoner()
 
 export function createMortality(subjects: readonly string[] = ['socrates']) {
-	return createInferentialDefinition(
+	return createDeductiveDefinition(
 		'mortality',
 		'Mortality',
 		subjects.map((name, index) => createFact(`f${index + 1}`, 'human', [name])),
 		[
-			createInference(
+			createDeduction(
 				'i1',
 				[createFact('p1', 'human', ['?x'])],
 				createFact('c1', 'mortal', ['?x']),
@@ -1042,7 +1040,7 @@ export function createMortality(subjects: readonly string[] = ['socrates']) {
 }
 
 export function hasDerivedPair(
-	result: ReturnType<typeof expectInferential>,
+	result: ReturnType<typeof expectDeductive>,
 	x: number,
 	y: number,
 ): boolean {
@@ -1050,14 +1048,14 @@ export function hasDerivedPair(
 }
 
 export function readConfidence(
-	result: ReturnType<typeof expectInferential>,
+	result: ReturnType<typeof expectDeductive>,
 	predicate: string,
 ): number | undefined {
 	return result.derived.find((derived) => derived.predicate === predicate)?.confidence
 }
 
 export function createMixedArity() {
-	return createInferentialDefinition(
+	return createDeductiveDefinition(
 		'mixed-arity',
 		'Mixed-arity',
 		[
@@ -1066,7 +1064,7 @@ export function createMixedArity() {
 			createFact('f3', 'rel', ['b', 'c'], 0.7),
 		],
 		[
-			createInference(
+			createDeduction(
 				'pair-rule',
 				[createFact('p1', 'rel', ['?x', '?y'])],
 				createFact('c1', 'pair', ['?x', '?y']),
@@ -1074,7 +1072,7 @@ export function createMixedArity() {
 					confidence: 0.5,
 				},
 			),
-			createInference(
+			createDeduction(
 				'triple-rule',
 				[createFact('p2', 'rel', ['?x', '?y', '?z'])],
 				createFact('c2', 'triple', ['?x', '?y', '?z']),
@@ -1084,9 +1082,9 @@ export function createMixedArity() {
 	)
 }
 
-export function createInferenceChain(length: number) {
+export function createDeductionChain(length: number) {
 	return sequence(length).map((step) =>
-		createInference(
+		createDeduction(
 			`i${step}`,
 			[createFact(`a${step}`, `p${step + 1}`, ['?x'])],
 			createFact(`c${step}`, `p${step}`, ['?x']),
@@ -1095,23 +1093,23 @@ export function createInferenceChain(length: number) {
 }
 
 export function readProofLeaf(
-	proof: ReturnType<typeof expectInferential>['proof'],
-): ReturnType<typeof expectInferential>['proof'] {
+	proof: ReturnType<typeof expectDeductive>['proof'],
+): ReturnType<typeof expectDeductive>['proof'] {
 	return proof?.children && proof.children.length > 0 ? readProofLeaf(proof.children[0]) : proof
 }
 
 export function createAncestry(depth: number) {
-	return createInferentialDefinition(
+	return createDeductiveDefinition(
 		'ancestry',
 		'Ancestry',
 		sequence(5).map((node) => createFact(`p${node}`, 'parent', [node, node + 1])),
 		[
-			createInference(
+			createDeduction(
 				'base',
 				[createFact('b1', 'parent', ['?x', '?y'])],
 				createFact('cb', 'ancestor', ['?x', '?y']),
 			),
-			createInference(
+			createDeduction(
 				'trans',
 				[createFact('t1', 'parent', ['?x', '?y']), createFact('t2', 'ancestor', ['?y', '?z'])],
 				createFact('ct', 'ancestor', ['?x', '?z']),
@@ -1357,13 +1355,13 @@ export function runReasonScenarios(
 	quantitativeSubject: Subject,
 	logicalSubject: Subject,
 	symbolicSubject: Subject,
-	detInferentialDefinition: Definition,
+	detDeductiveDefinition: Definition,
 ) {
 	return {
 		quantitative: reason.reason(quantitativeSubject, RISK_DEFINITION),
 		logical: reason.reason(logicalSubject, ELIGIBILITY_DEFINITION),
 		symbolic: reason.reason(symbolicSubject, RATE_DEFINITION),
-		inferential: reason.reason({}, detInferentialDefinition),
+		deductive: reason.reason({}, detDeductiveDefinition),
 	}
 }
 
@@ -1495,17 +1493,17 @@ export const RATE_CHAIN = createSymbolicDefinition(
 	{ precision: 2 },
 )
 
-export const CLASSIFY = createInferentialDefinition(
+export const CLASSIFY = createDeductiveDefinition(
 	'classify',
 	'Classify',
 	[],
 	[
-		createInference(
+		createDeduction(
 			'cls',
 			[createFact('p', 'has', ['final', '?f'])],
 			createFact('c', 'classified', ['?f']),
 		),
-		createInference(
+		createDeduction(
 			'rev',
 			[createFact('p2', 'classified', ['?f'])],
 			createFact('c2', 'reviewed', ['?f']),
@@ -1623,40 +1621,40 @@ export function createRuleManagerDestroyedCalls(
 	]
 }
 
-export function createInferenceFixture(id: string, predicate = 'mortal') {
+export function createDeductionFixture(id: string, predicate = 'mortal') {
 	const premise = createFact('p1', 'human', ['?x'])
 	const conclusion = createFact('c1', predicate, ['?x'])
-	return createInference(id, [premise], conclusion)
+	return createDeduction(id, [premise], conclusion)
 }
 
-export function createInferenceManagerEvents(manager: Pick<InferenceManager, 'emitter'>) {
+export function createDeductionManagerEvents(manager: Pick<DeductionManager, 'emitter'>) {
 	return createRecorders<
-		InferenceManagerEventMap,
+		DeductionManagerEventMap,
 		'append' | 'prepend' | 'replace' | 'remove' | 'destroy'
 	>(manager.emitter, ['append', 'prepend', 'replace', 'remove', 'destroy'])
 }
 
-export function createInferenceManagerTargetCalls(
-	inferences: ReturnType<typeof createInferenceManager>,
+export function createDeductionManagerTargetCalls(
+	deductions: ReturnType<typeof createDeductionManager>,
 ): ReadonlyArray<() => unknown> {
 	return [
-		() => inferences.append(createInferenceFixture('b'), 'absent'),
-		() => inferences.prepend(createInferenceFixture('c'), 'absent'),
+		() => deductions.append(createDeductionFixture('b'), 'absent'),
+		() => deductions.prepend(createDeductionFixture('c'), 'absent'),
 	]
 }
 
-export function createInferenceManagerDestroyedCalls(
-	inferences: ReturnType<typeof createInferenceManager>,
+export function createDeductionManagerDestroyedCalls(
+	deductions: ReturnType<typeof createDeductionManager>,
 ): ReadonlyArray<() => unknown> {
 	return [
-		() => inferences.inference('a'),
-		() => inferences.inferences(),
-		() => inferences.append(createInferenceFixture('b')),
-		() => inferences.prepend(createInferenceFixture('c')),
-		() => inferences.replace(createInferenceFixture('a')),
-		() => inferences.remove('a'),
-		() => inferences.remove(['a']),
-		() => inferences.remove(),
+		() => deductions.deduction('a'),
+		() => deductions.deductions(),
+		() => deductions.append(createDeductionFixture('b')),
+		() => deductions.prepend(createDeductionFixture('c')),
+		() => deductions.replace(createDeductionFixture('a')),
+		() => deductions.remove('a'),
+		() => deductions.remove(['a']),
+		() => deductions.remove(),
 	]
 }
 
@@ -1902,23 +1900,23 @@ export function runSymbolicScenario(
 	return built
 }
 
-export function runInferentialScenario(
+export function runDeductiveScenario(
 	seed: Definition,
 	f1: ReturnType<typeof createFact>,
 	f2: ReturnType<typeof createFact>,
-	i1: ReturnType<typeof createInference>,
-	i2: ReturnType<typeof createInference>,
+	i1: ReturnType<typeof createDeduction>,
+	i2: ReturnType<typeof createDeduction>,
 ) {
 	const definition = createDefinitionBuilder(seed)
 	definition.facts.append(f1)
 	definition.facts.prepend(f2)
-	definition.inferences.append(i1)
-	definition.inferences.replace(
-		createInference('i1', [createFact('p', 'human', ['?z'])], createFact('c', 'mortal', ['?z'])),
+	definition.deductions.append(i1)
+	definition.deductions.replace(
+		createDeduction('i1', [createFact('p', 'human', ['?z'])], createFact('c', 'mortal', ['?z'])),
 	)
-	definition.inferences.prepend(i2)
+	definition.deductions.prepend(i2)
 	const built = definition.build()
-	if (built.reasoning !== 'inferential') throw new Error('expected inferential')
+	if (built.reasoning !== 'deductive') throw new Error('expected deductive')
 	return built
 }
 
@@ -1928,8 +1926,8 @@ export function runOffKindScenario(): QuantitativeDefinition {
 	definition.equations.append(createEquation('e1', createVariable('x'), createConstant(1), 'x'))
 	definition.variables.add('x', 1)
 	definition.facts.append(createFact('f1', 'human', ['socrates']))
-	definition.inferences.append(
-		createInference('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])),
+	definition.deductions.append(
+		createDeduction('i1', [createFact('p', 'human', ['?x'])], createFact('c', 'mortal', ['?x'])),
 	)
 	const built = definition.build()
 	if (built.reasoning !== 'quantitative') throw new Error('expected quantitative')
@@ -1960,7 +1958,7 @@ export function createDefinitionBuilderDestroyedCalls(
 		() => definition.equations.equations(),
 		() => definition.variables.variables(),
 		() => definition.facts.facts(),
-		() => definition.inferences.inferences(),
+		() => definition.deductions.deductions(),
 	]
 }
 
@@ -2005,8 +2003,8 @@ export const SYMBOLIC_RESULT: SymbolicResult = {
 	defaulted: [],
 }
 
-export const INFERENTIAL_RESULT: InferentialResult = {
-	reasoning: 'inferential',
+export const DEDUCTIVE_RESULT: DeductiveResult = {
+	reasoning: 'deductive',
 	derived: [],
 	success: true,
 	trace: [],
@@ -2024,7 +2022,7 @@ export const NARROWERS: ReadonlyArray<{
 	{ reasoning: 'quantitative', narrow: expectQuantitative, result: QUANTITATIVE_RESULT },
 	{ reasoning: 'logical', narrow: expectLogical, result: LOGICAL_RESULT },
 	{ reasoning: 'symbolic', narrow: expectSymbolic, result: SYMBOLIC_RESULT },
-	{ reasoning: 'inferential', narrow: expectInferential, result: INFERENTIAL_RESULT },
+	{ reasoning: 'deductive', narrow: expectDeductive, result: DEDUCTIVE_RESULT },
 ])
 
 export const LEAF: Expression = {

@@ -6,8 +6,8 @@ import type { DEFINITION_BUILDER_BRAND, SUBJECT_BUILDER_BRAND } from './constant
 // Declarative, JSON-serializable definitions are evaluated against subjects
 // (plain data records) to produce traceable results. The layers are the `Reason`
 // orchestrator (registry + dispatch + events), the quantitative, logical,
-// symbolic, and inferential reasoners, and the injectable Evaluator,
-// Transformer, and Aggregator operators. Nothing mutates its inputs; every
+// symbolic, and deductive reasoners, and the injectable Evaluator,
+// Calculator, and Aggregator operators. Nothing mutates its inputs; every
 // result is a fresh object carrying `success`, a human-readable `trace`,
 // `errors`, and `faults`. An input that cannot be read is never a value: the
 // engine refuses and names it. Types are the source of truth; every discriminant names its axis,
@@ -23,10 +23,10 @@ import type { DEFINITION_BUILDER_BRAND, SUBJECT_BUILDER_BRAND } from './constant
  * @remarks
  * `quantitative` — factor-based numeric scoring. `logical` — rule-based boolean
  * deduction with forward / backward chaining. `symbolic` — algebraic equation
- * solving by variable isolation. `inferential` — fact derivation with
+ * solving by variable isolation. `deductive` — fact derivation with
  * unification variables and proof trees.
  */
-export type Reasoning = 'quantitative' | 'logical' | 'symbolic' | 'inferential'
+export type Reasoning = 'quantitative' | 'logical' | 'symbolic' | 'deductive'
 
 /**
  * Names how a chaining reasoner walks its rules: `forward` (data-driven fixpoint) or
@@ -35,7 +35,7 @@ export type Reasoning = 'quantitative' | 'logical' | 'symbolic' | 'inferential'
 export type ChainStrategy = 'forward' | 'backward'
 
 /**
- * Names a math operation applied by the {@link TransformerInterface} and inside
+ * Names a math operation applied by the {@link CalculatorInterface} and inside
  * {@link SymbolicExpression} trees.
  *
  * @remarks
@@ -164,7 +164,7 @@ export interface PolarRead {
 }
 
 /**
- * Represents one math step applied to a number by the {@link TransformerInterface}.
+ * Represents one math step applied to a number by the {@link CalculatorInterface}.
  *
  * @remarks
  * The absent-`operand` default is operation-specific and identity-preserving;
@@ -341,7 +341,7 @@ export interface Compound {
 export type Expression = Atom | Compound
 
 /**
- * Represents one deduction rule: when every premise holds, the `conclusion`'s atoms are
+ * Represents one logical rule: when every premise holds, the `conclusion`'s atoms are
  * asserted as derived facts.
  *
  * @remarks
@@ -450,7 +450,7 @@ export interface SymbolicDefinition {
 	readonly shape?: ContractShape
 }
 
-// === Inferential definitions
+// === Deductive definitions
 
 /**
  * Represents one fact: a `predicate` over positional `terms`.
@@ -468,16 +468,16 @@ export interface Fact {
 }
 
 /**
- * Represents one inference rule: when every premise pattern unifies against known facts
+ * Represents one deduction rule: when every premise pattern unifies against known facts
  * (with consistent variable bindings), the instantiated `conclusion` is
  * derived.
  *
  * @remarks
  * A derived fact's confidence is the product of its matched premise facts'
- * confidences times the inference's own `confidence`, rounded to four decimal
- * places. Default: `1`. `enabled: false` skips the inference silently.
+ * confidences times the deduction's own `confidence`, rounded to four decimal
+ * places. Default: `1`. `enabled: false` skips the deduction silently.
  */
-export interface Inference {
+export interface Deduction {
 	readonly id: string
 	readonly name: string
 	readonly description?: string
@@ -498,12 +498,12 @@ export interface Inference {
  * `shape` declares the subject, which then passes the {@link SubjectDoorInterface}
  * before any field becomes a fact.
  */
-export interface InferentialDefinition {
-	readonly reasoning: 'inferential'
+export interface DeductiveDefinition {
+	readonly reasoning: 'deductive'
 	readonly id: string
 	readonly name: string
 	readonly description?: string
-	readonly inferences: readonly Inference[]
+	readonly deductions: readonly Deduction[]
 	readonly facts: readonly Fact[]
 	readonly strategy: ChainStrategy
 	readonly depth?: number
@@ -515,7 +515,7 @@ export type Definition =
 	| QuantitativeDefinition
 	| LogicalDefinition
 	| SymbolicDefinition
-	| InferentialDefinition
+	| DeductiveDefinition
 
 // === Results
 
@@ -642,20 +642,20 @@ export interface SymbolicResult {
  * Represents one node of a backward-chaining proof tree.
  *
  * @remarks
- * `fact` is the proved fact's / goal's id; `inference` is set when the node was
- * derived through an inference (absent on a base-fact leaf); `children` are the
- * sub-proofs of that inference's premises; `depth` is the recursion depth the
+ * `fact` is the proved fact's / goal's id; `deduction` is set when the node was
+ * derived through a deduction (absent on a base-fact leaf); `children` are the
+ * sub-proofs of that deduction's premises; `depth` is the recursion depth the
  * node was proved at.
  */
 export interface ProofNode {
 	readonly fact: string
-	readonly inference?: string
+	readonly deduction?: string
 	readonly children?: readonly ProofNode[]
 	readonly depth: number
 }
 
 /**
- * Represents the outcome of inferential reasoning.
+ * Represents the outcome of deductive reasoning.
  *
  * @remarks
  * `derived` lists the newly derived facts (deriving nothing is still success);
@@ -665,8 +665,8 @@ export interface ProofNode {
  * refused, because a fact that is absent is no read. `repairs` and `defaulted` report
  * what that door changed.
  */
-export interface InferentialResult {
-	readonly reasoning: 'inferential'
+export interface DeductiveResult {
+	readonly reasoning: 'deductive'
 	readonly derived: readonly Fact[]
 	readonly proof?: ProofNode
 	readonly success: boolean
@@ -678,7 +678,7 @@ export interface InferentialResult {
 }
 
 /** Represents any reasoning result, discriminated by `reasoning`. */
-export type ReasonResult = QuantitativeResult | LogicalResult | SymbolicResult | InferentialResult
+export type ReasonResult = QuantitativeResult | LogicalResult | SymbolicResult | DeductiveResult
 
 /**
  * Represents what resolving a {@link FactorSource} found.
@@ -747,8 +747,8 @@ export interface ShapeScan {
  * conclusion's array-path overlay key also read through an array path, empty rules,
  * groups, and factors, a rule with no premises, a `fallback` on a source that cannot
  * use it, a binary operation with no right side, and a confidence outside `[0, 1]`. Warnings cover an
- * empty inference set, an inference with no premises, and an inferential conclusion
- * carrying a `?variable` unbound by all of its inference's premises.
+ * empty deduction set, a deduction with no premises, and a deductive conclusion
+ * carrying a `?variable` unbound by all of its deduction's premises.
  */
 export interface ReasonValidationResult {
 	readonly valid: boolean
@@ -769,12 +769,12 @@ export interface EvaluatorOptions {
 }
 
 /**
- * Configures `createTransformer` / the `Transformer` constructor.
+ * Configures `createCalculator` / the `Calculator` constructor.
  *
  * @remarks
- * `id` — the transformer's identity string. Default: `TRANSFORMER_ID`.
+ * `id` — the calculator's identity string. Default: `CALCULATOR_ID`.
  */
-export interface TransformerOptions {
+export interface CalculatorOptions {
 	readonly id?: string
 }
 
@@ -796,13 +796,13 @@ export interface AggregatorOptions {
  *
  * @remarks
  * `id` — the reasoner's identity string. Default: `QUANTITATIVE_ID`.
- * `evaluator` / `transformer` / `aggregator` — injectable operators. Default:
+ * `evaluator` / `calculator` / `aggregator` — injectable operators. Default:
  * a fresh default-constructed instance of each.
  */
 export interface QuantitativeReasonerOptions {
 	readonly id?: string
 	readonly evaluator?: EvaluatorInterface
-	readonly transformer?: TransformerInterface
+	readonly calculator?: CalculatorInterface
 	readonly aggregator?: AggregatorInterface
 }
 
@@ -830,13 +830,13 @@ export interface SymbolicReasonerOptions {
 }
 
 /**
- * Configures `createInferentialReasoner` / the `InferentialReasoner`
+ * Configures `createDeductiveReasoner` / the `DeductiveReasoner`
  * constructor.
  *
  * @remarks
- * `id` — the reasoner's identity string. Default: `INFERENTIAL_ID`.
+ * `id` — the reasoner's identity string. Default: `DEDUCTIVE_ID`.
  */
-export interface InferentialReasonerOptions {
+export interface DeductiveReasonerOptions {
 	readonly id?: string
 }
 
@@ -872,7 +872,7 @@ export interface EvaluatorInterface {
  * zero yields `NaN` rather than throwing. `chain` is a strict left fold —
  * `NaN` flows through.
  */
-export interface TransformerInterface {
+export interface CalculatorInterface {
 	readonly id: string
 	/**
 	 * Applies one math step — an absent operand defaults to `1` for `multiply` / `divide` /
@@ -1414,7 +1414,7 @@ export interface EquationManagerOptions {
 }
 
 /**
- * Declares the {@link DefinitionBuilderInterface} manager over an inferential
+ * Declares the {@link DefinitionBuilderInterface} manager over a deductive
  * definition's `facts` — a self-owning, kind-free collection manager.
  *
  * @remarks
@@ -1493,44 +1493,44 @@ export interface FactManagerOptions {
 }
 
 /**
- * Declares the {@link DefinitionBuilderInterface} manager over an inferential
- * definition's `inferences` — a self-owning, kind-free collection manager.
+ * Declares the {@link DefinitionBuilderInterface} manager over a deductive
+ * definition's `deductions` — a self-owning, kind-free collection manager.
  *
  * @remarks
- * Inference order is load-bearing — backward proving iterates in declaration
+ * Deduction order is load-bearing — backward proving iterates in declaration
  * order and returns on first success. `remove` is the batch family: no
- * argument removes every inference, one id removes that inference, an id list
- * removes those inferences and returns true only when every named id existed.
- * It emits one `remove` per inference actually removed — an id naming no
- * inference emits nothing and returns false.
+ * argument removes every deduction, one id removes that deduction, an id list
+ * removes those deductions and returns true only when every named id existed.
+ * It emits one `remove` per deduction actually removed — an id naming no
+ * deduction emits nothing and returns false.
  */
-export interface InferenceManagerInterface {
-	readonly emitter: EmitterInterface<InferenceManagerEventMap>
+export interface DeductionManagerInterface {
+	readonly emitter: EmitterInterface<DeductionManagerEventMap>
 	/**
-	 * Returns the one inference carrying an id, or `undefined` when none does.
+	 * Returns the one deduction carrying an id, or `undefined` when none does.
 	 */
-	inference(id: string): Inference | undefined
+	deduction(id: string): Deduction | undefined
 	/**
-	 * Lists every inference in order.
+	 * Lists every deduction in order.
 	 */
-	inferences(): readonly Inference[]
+	deductions(): readonly Deduction[]
 	/**
-	 * Inserts an inference at the end, or after `target`, removing a same-id inference first.
+	 * Inserts a deduction at the end, or after `target`, removing a same-id deduction first.
 	 */
-	append(inference: Inference, target?: string): void
+	append(deduction: Deduction, target?: string): void
 	/**
-	 * Inserts an inference at the start, or before `target`, removing a same-id inference
+	 * Inserts a deduction at the start, or before `target`, removing a same-id deduction
 	 * first.
 	 */
-	prepend(inference: Inference, target?: string): void
+	prepend(deduction: Deduction, target?: string): void
 	/**
-	 * Swaps a same-id inference in place, appending it when the collection carries none.
+	 * Swaps a same-id deduction in place, appending it when the collection carries none.
 	 */
-	replace(inference: Inference): void
+	replace(deduction: Deduction): void
 	// Array overload first so a list resolves to the batch form.
 	/**
-	 * Removes inferences: every inference with no argument, one inference by id, or the
-	 * inferences an id list names; the id forms report whether every named id existed.
+	 * Removes deductions: every deduction with no argument, one deduction by id, or the
+	 * deductions an id list names; the id forms report whether every named id existed.
 	 */
 	remove(ids: readonly string[]): boolean
 	remove(id: string): boolean
@@ -1539,7 +1539,7 @@ export interface InferenceManagerInterface {
 	 * Replaces the whole collection in one silent call — the owning builder's bulk re-seat
 	 * channel.
 	 */
-	seat(inferences: readonly Inference[]): void
+	seat(deductions: readonly Deduction[]): void
 	/**
 	 * Tears the manager down idempotently — emits the `destroy` event, then destroys the
 	 * emitter last.
@@ -1547,30 +1547,30 @@ export interface InferenceManagerInterface {
 	destroy(): void
 }
 
-/** Represents the push observation surface of an {@link InferenceManagerInterface}. */
-export type InferenceManagerEventMap = {
-	/** Fires when an inference is appended — carries its id. */
+/** Represents the push observation surface of a {@link DeductionManagerInterface}. */
+export type DeductionManagerEventMap = {
+	/** Fires when a deduction is appended — carries its id. */
 	readonly append: readonly [id: string]
-	/** Fires when an inference is prepended — carries its id. */
+	/** Fires when a deduction is prepended — carries its id. */
 	readonly prepend: readonly [id: string]
-	/** Fires when an inference is replaced in place — carries its id. */
+	/** Fires when a deduction is replaced in place — carries its id. */
 	readonly replace: readonly [id: string]
-	/** Fires when an inference is removed — carries its id. */
+	/** Fires when a deduction is removed — carries its id. */
 	readonly remove: readonly [id: string]
 	/** Fires when the manager is destroyed. */
 	readonly destroy: readonly []
 }
 
 /**
- * Configures `createInferenceManager` / the `InferenceManager` constructor.
+ * Configures `createDeductionManager` / the `DeductionManager` constructor.
  *
  * @remarks
- * `inferences` — the initial collection. Default: `[]`. `on` — initial
+ * `deductions` — the initial collection. Default: `[]`. `on` — initial
  * event listeners. `error` — the emitter's listener-error handler.
  */
-export interface InferenceManagerOptions {
-	readonly inferences?: readonly Inference[]
-	readonly on?: EmitterHooks<InferenceManagerEventMap>
+export interface DeductionManagerOptions {
+	readonly deductions?: readonly Deduction[]
+	readonly on?: EmitterHooks<DeductionManagerEventMap>
 	readonly error?: EmitterErrorHandler
 }
 
@@ -1663,7 +1663,7 @@ export type DefinitionEnvelope =
 	| Omit<QuantitativeDefinition, 'groups'>
 	| Omit<LogicalDefinition, 'rules'>
 	| Omit<SymbolicDefinition, 'equations' | 'variables'>
-	| Omit<InferentialDefinition, 'facts' | 'inferences'>
+	| Omit<DeductiveDefinition, 'facts' | 'deductions'>
 
 /**
  * Names the optional {@link QuantitativeDefinition} fields `clearQuantitativeDefinition`
@@ -1684,14 +1684,14 @@ export type LogicalClearKey = 'description' | 'depth' | 'shape'
 export type SymbolicClearKey = 'description' | 'precision' | 'shape'
 
 /**
- * Names the optional {@link InferentialDefinition} fields
- * `clearInferentialDefinition` (and an inferential
+ * Names the optional {@link DeductiveDefinition} fields
+ * `clearDeductiveDefinition` (and a deductive
  * {@link DefinitionBuilderInterface}'s `clear`) can delete.
  */
-export type InferentialClearKey = 'description' | 'depth' | 'shape'
+export type DeductiveClearKey = 'description' | 'depth' | 'shape'
 
 /**
- * Represents one chaining pass of the `InferentialReasoner` — the facts the pass derived
+ * Represents one chaining pass of the `DeductiveReasoner` — the facts the pass derived
  * plus the proof tree, when the pass produced one.
  *
  * @remarks
@@ -1699,7 +1699,7 @@ export type InferentialClearKey = 'description' | 'depth' | 'shape'
  * `proof` is produced only by the backward pass, and only when a conclusion was
  * proved.
  */
-export interface InferentialChainResult {
+export interface DeductiveChainResult {
 	readonly derived: readonly Fact[]
 	readonly proof?: ProofNode
 }
@@ -1754,7 +1754,7 @@ export interface DefinitionBuilderInterface {
 	readonly equations: EquationManagerInterface
 	readonly variables: VariableManagerInterface
 	readonly facts: FactManagerInterface
-	readonly inferences: InferenceManagerInterface
+	readonly deductions: DeductionManagerInterface
 	/**
 	 * Returns a fresh plain `Definition` snapshot — the envelope plus the kind's managers —
 	 * total and deterministic on every call.
@@ -1794,7 +1794,7 @@ export interface DefinitionBuilderOptions {
 	readonly equations?: EquationManagerInterface
 	readonly variables?: VariableManagerInterface
 	readonly facts?: FactManagerInterface
-	readonly inferences?: InferenceManagerInterface
+	readonly deductions?: DeductionManagerInterface
 	readonly on?: EmitterHooks<DefinitionBuilderEventMap>
 	readonly error?: EmitterErrorHandler
 }
