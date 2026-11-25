@@ -1,0 +1,8 @@
+# Ledger
+
+| Date | Unit | Role | Carrier |
+| --- | --- | --- | --- |
+| 2026-11-25 | User: fix reason, then the wave; hold brief for it | `user` | `plan.md` § Rulings |
+| 2026-11-25 | `fam-fable`: the wave, designed | `planner`, Claude Fable 5.2 (read-only consultation) | `designs/wave.md` |
+| 2026-11-25 | `fam-census`: every sentence a result can hold | `distiller`, Claude Sonnet 5.5 | `designs/wave.md` § reason |
+| 2026-11-25 | User: the names, relation's and program's included; the worded difference waits | `user` | `plan.md` § Rulings |

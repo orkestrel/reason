@@ -1,0 +1,65 @@
+# The family's wave
+
+## Goal
+
+`@orkestrel/reason`'s engines are sound and say why they refuse in typed state; `@orkestrel/qualifier`, `@orkestrel/rater`, and `@orkestrel/program` hold no wording; `@orkestrel/interpret` is the one that interprets and writes them, and something an agent can continue and build on; and the family gives up the names the model-running packages need.
+
+## Exit criterion
+
+1. A backward run of reason's deductive engine gives only what its forward run derives, with a proof whose every node follows from its children (`designs/wave.md` B1, B2).
+2. No result of the four packages holds a sentence of theirs: each package's ownership proof passes.
+3. interpret writes every result of the wave, names every refusal's cause, and fills every message's slots in its fields' units (T25 to T27), and its continuation surface holds its rules (T28 to T31).
+4. The names of `designs/wave.md` § Names have moved, each with its migration section.
+5. Each package's gates are green on the candidate it publishes, an independent review passes on numbered claims, and the six packages are on the registry in order.
+
+## Repositories
+
+`@orkestrel/reason` (`https://github.com/orkestrel/reason`), `@orkestrel/qualifier` (`https://github.com/orkestrel/qualifier`), `@orkestrel/rater` (`https://github.com/orkestrel/rater`), `@orkestrel/program` (`https://github.com/orkestrel/program`), `@orkestrel/interpret` (`https://github.com/orkestrel/interpret`), and `@orkestrel/brief` (`https://github.com/orkestrel/brief`). Beside them, for the one rename: `@orkestrel/relation` (`https://github.com/orkestrel/relation`) and its one published dependent, `@orkestrel/toolbox` (`https://github.com/orkestrel/toolbox`).
+
+## Governing skills
+
+`orkestrel-align` for the cross-package work, `orkestrel-harden` (a capability selection) inside each package, `orkestrel-dispatch` and `orkestrel-parallel` for the lanes, `orkestrel-falsify` for the review, and `orkestrel-publish` for the wave.
+
+## Claims and release bar
+
+The claims are the truth rules and the ownership proofs. The bar: no claim broken, every gate green, and no finding left open that a reader of an account, or a consumer of a package, could meet. Wording taste is not a finding.
+
+## Rulings
+
+- **2026-11-25, the user:** "Once this is published, yet right to work on reason making the fixes and then work on the wave, including working on the other packages that have the wordings removed". interpret 0.0.27 is published.
+- **2026-11-25, the user:** "hold off on brief until we take care of reason and then waves going up to brief".
+- **2026-11-25, the user:** the names. "Yes" to `Deduction`, `deductive`, and `Calculator` with `RangeSource` left; "also rename `Model` and `Decision` that are `relation` and `program` and let brokerage know about relation when we get to it so it knows that when it repins it what the issue is". The Orchestrator chose `Repository` and `Disposition`, free in every checkout.
+- **2026-11-25, the user:** the worded difference of two results waits "once we see how interpret turns out and when we put it to use".
+- **One wave for both parts,** on the user's "no real need to do two publishes": the sentence writers and the result strings leave together, and each package republishes once.
+
+## Stops
+
+| Stop | Where | What reopens it |
+| --- | --- | --- |
+| A | reason's types typecheck and the prover's probes agree on both arms | a probe that disagrees opens a design question |
+| B | reason is green at its project boundary | a string no cause covers |
+| C | interpret narrates a real program run over the wave's own builds, before the review | a document that needs a member the shapes lack |
+| D | the review and the tree-wide gates | a confirmed defect |
+
+## Sequence
+
+1. **Names:** reason's and relation's, beside each other. interpret's continuation starts beside them.
+2. **reason:** the typed refusals and `CheckResult` (`reason-contract`), then the prover (`reason-prover`).
+3. **qualifier and rater** beside each other on reason's build; then **program**, with its rename.
+4. **interpret's shapes,** then **brief.**
+5. **Review, repairs, closure check, gates.**
+6. **The wave's releases:** reason, qualifier, rater, program, interpret, brief, serially; relation and toolbox when theirs are ready, with a message to the applications that pin relation.
+
+## State
+
+- **2026-11-25.** Opened. The design is a read-only consultation's, accepted with the names above; the census of every sentence (62 sites) found no cause missing. `brief` is parked locally, re-pinned to interpret 0.0.27, three commits ahead, unpushed and unbumped.
+- **Next action:** the names land, then step 2.
+
+## Deferred
+
+| Item | Trigger | Owner |
+| --- | --- | --- |
+| What changed between two results, worded | interpret is in use with learn and train, or an agent needs it | interpret |
+| learn's rename to `@orkestrel/infer` | learn's work is complete | learn |
+| Validation text and `trace` as typed data | a tool or a screen shows one to a person | reason |
+| A goal-directed backward search | a measured definition whose fixpoint is too slow or doesn't settle while its goal is shallow | reason |
