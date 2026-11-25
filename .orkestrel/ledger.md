@@ -10,3 +10,5 @@
 | 2026-11-25 | `fam-reason`, turn one: the prover probed before it was built | `opus`, Claude Opus 5.5 | `designs/wave.md` § The backward prover |
 | 2026-11-25 | `fam-rulings`: the probes' ten points | `planner`, Claude Fable 5.2 (read-only consultation) | `designs/wave.md` |
 | 2026-11-25 | `fam-qualifier`, `fam-rater`, `fam-program`, turn one: each package's fit to the design | `opus`, Claude Opus 5.5; `builder`, Claude Sonnet 5.5; `opus`, Claude Opus 5.5 | `designs/wave.md` § qualifier, rater, program |
+| 2026-11-25 | `rel-names`: relation's `Repository` | `builder`, Claude Sonnet 5.5 | relation `1765359` |
+| 2026-11-25 | User: toolbox is not part of this | `user` | `plan.md` § Deferred |

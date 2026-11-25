@@ -14,7 +14,7 @@
 
 ## Repositories
 
-`@orkestrel/reason` (`https://github.com/orkestrel/reason`), `@orkestrel/qualifier` (`https://github.com/orkestrel/qualifier`), `@orkestrel/rater` (`https://github.com/orkestrel/rater`), `@orkestrel/program` (`https://github.com/orkestrel/program`), `@orkestrel/interpret` (`https://github.com/orkestrel/interpret`), and `@orkestrel/brief` (`https://github.com/orkestrel/brief`). Beside them, for the one rename: `@orkestrel/relation` (`https://github.com/orkestrel/relation`) and its one published dependent, `@orkestrel/toolbox` (`https://github.com/orkestrel/toolbox`).
+`@orkestrel/reason` (`https://github.com/orkestrel/reason`), `@orkestrel/qualifier` (`https://github.com/orkestrel/qualifier`), `@orkestrel/rater` (`https://github.com/orkestrel/rater`), `@orkestrel/program` (`https://github.com/orkestrel/program`), `@orkestrel/interpret` (`https://github.com/orkestrel/interpret`), and `@orkestrel/brief` (`https://github.com/orkestrel/brief`). Beside them, for the one rename: `@orkestrel/relation` (`https://github.com/orkestrel/relation`).
 
 ## Governing skills
 
@@ -48,13 +48,14 @@ The claims are the truth rules and the ownership proofs. The bar: no claim broke
 3. **qualifier and rater** beside each other on reason's build; then **program**, with its rename.
 4. **interpret's shapes,** then **brief.**
 5. **Review, repairs, closure check, gates.**
-6. **The wave's releases:** reason, qualifier, rater, program, interpret, brief, serially; relation and toolbox when theirs are ready, with a message to the applications that pin relation.
+6. **The wave's releases:** reason, qualifier, rater, program, interpret, brief, serially; relation when it's ready, with a message to the applications that pin it.
 
 ## State
 
 - **2026-11-25.** Opened. The design is a read-only consultation's, accepted with the names above; the census of every sentence (62 sites) found no cause missing. `brief` is parked locally, re-pinned to interpret 0.0.27, three commits ahead, unpushed and unbumped.
 - **reason's names** landed (`760b72f`), with every gate's count unchanged.
 - **The writer's probes met the design** before its turn two: ten points, each ruled, and the design amended in place. The prover's proof became its steps, matching became one way, and a subject's `?` string can no longer satisfy a constant premise.
+- **relation's rename** landed (`1765359`), with every gate's count unchanged. On the user's word of 2026-11-25 the wave goes no further downstream than its own packages, so toolbox waits.
 - **Next action:** `reason-contract` and `reason-prover` build step 2 on `760b72f`, as one unit.
 
 ## Deferred
@@ -62,6 +63,7 @@ The claims are the truth rules and the ownership proofs. The bar: no claim broke
 | Item | Trigger | Owner |
 | --- | --- | --- |
 | What changed between two results, worded | interpret is in use with learn and train, or an agent needs it | interpret |
+| toolbox follows relation's `Repository`: `resolveRelationModel`, and its relation tool's `model` argument, which names a table | its next visit, or a consumer that gives its relation tool a manager of relation 0.0.28; until then it stays on 0.0.27, where nothing changes for it | toolbox |
 | learn's rename to `@orkestrel/infer` | learn's work is complete | learn |
 | Validation text and `trace` as typed data | a tool or a screen shows one to a person | reason |
 | A goal-directed backward search | a measured definition whose fixpoint is too slow or doesn't settle while its goal is shallow | reason |
