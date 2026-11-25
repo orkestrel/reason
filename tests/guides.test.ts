@@ -246,12 +246,9 @@ await new GuideCommand({
 
 		it('§ Quantitative scoring — the operators driven directly', () => {
 			const evaluator = createEvaluator()
-			expect(evaluator.evaluate(createCheck('age', 'above', 18), { age: 25 })).toEqual({
-				field: 'age',
-				state: 'met',
-				actual: 25,
-			})
-			expect(evaluator.batch([createCheck('age', 'above', 18)], { age: 25 })).toHaveLength(1)
+			const check = createCheck('age', 'above', 18)
+			expect(evaluator.evaluate(check, { age: 25 })).toEqual({ check, state: 'met', actual: 25 })
+			expect(evaluator.batch([check], { age: 25 })).toHaveLength(1)
 
 			const calculator = createCalculator()
 			expect(calculator.apply(10, createTransform('multiply', 2))).toBe(20)
@@ -320,7 +317,7 @@ await new GuideCommand({
 			const result = expectLogical(reason.reason({}, definition))
 			expect(result.conclusion).toBe('unread')
 			expect(result.success).toBe(false)
-			expect(result.errors).toEqual(['credit: missing; expected number'])
+			expect(result.refusals).toEqual([])
 			expect(result.faults).toEqual([{ reason: 'missing', path: 'credit', expected: 'number' }])
 			reason.destroy()
 		})
@@ -339,11 +336,11 @@ await new GuideCommand({
 			expect(repaired.repairs).toEqual([
 				{ reason: 'type', path: ['age'], expected: 'number', received: '"30"' },
 			])
-			expect(reasoner.reason({ age: 30, agee: 1 }, definition).errors).toEqual([
-				'agee: extra; this key is not declared, remove it',
+			expect(reasoner.reason({ age: 30, agee: 1 }, definition).faults).toEqual([
+				{ reason: 'extra', path: ['agee'] },
 			])
-			expect(reasoner.reason({ age: '30.0' }, definition).errors).toEqual([
-				'age: type; expected number; received "30.0"',
+			expect(reasoner.reason({ age: '30.0' }, definition).faults).toEqual([
+				{ reason: 'type', path: ['age'], expected: 'number', received: '"30.0"' },
 			])
 		})
 
@@ -351,7 +348,9 @@ await new GuideCommand({
 			const door = createSubjectDoor()
 			const shape = objectShape({ age: numberShape() })
 			expect(door.admit({ age: '30' }, shape).subject).toEqual({ age: 30 })
-			expect(door.admit({}, shape).errors).toEqual(['age: missing; expected number'])
+			expect(door.admit({}, shape).faults).toEqual([
+				{ reason: 'missing', path: ['age'], expected: 'number' },
+			])
 		})
 
 		it('§ Publishing definitions and results — the contracts', () => {
@@ -437,8 +436,9 @@ await new GuideCommand({
 					),
 				),
 			)
-			expect(proved.proof?.deduction).toBe('grand')
-			expect(proved.proof?.depth).toBe(0)
+			expect(proved.derived[0]?.terms).toEqual(['alice', 'carol'])
+			expect(proved.proof?.map((step) => step.deduction)).toEqual(['grand'])
+			expect(proved.proof?.[0]?.premises.map((fact) => fact.id)).toEqual(['f1', 'f2'])
 			reason.destroy()
 		})
 

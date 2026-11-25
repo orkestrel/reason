@@ -6,12 +6,16 @@ import {
 	ReadCounter,
 	buildExpressionNest,
 	buildSymbolicNest,
+	deepAddition,
+	deepCompound,
 	findDepthBoundary,
 	createValidatorsUnbrandedBuilder as createUnbrandedBuilder,
 	ADVERSARIAL_VALUE_SUBJECT,
 	EXTREME_NUMBERS,
 	TRICKY_KEYS,
+	readArrayNode,
 	sequence,
+	sparse,
 } from '../../setup.js'
 import {
 	createAtom,
@@ -28,10 +32,12 @@ import {
 	createDeductiveReasoner,
 	createLogicalDefinition,
 	createLogicalReasoner,
+	createLookupFactor,
 	createLookupSource,
 	createOperation,
 	createQuantitativeDefinition,
 	createQuantitativeReasoner,
+	createRangeFactor,
 	createRangeSource,
 	createReason,
 	createRule,
@@ -76,7 +82,15 @@ import {
 	isLogicalResult,
 	isMathOperation,
 	isNumberRecord,
-	isProofNode,
+	isDeductiveStep,
+	isReasonRefusal,
+	isReasonRefusalCause,
+	isRunnableCheck,
+	isRunnableExpression,
+	isRunnableFactor,
+	isRunnableSymbolicExpression,
+	isRunnableTree,
+	REASON_REFUSAL_CAUSES,
 	isQuantitativeClearKey,
 	isQuantitativeDefinition,
 	isQuantitativeResult,
@@ -742,7 +756,8 @@ describe('isResultFact', () => {
 })
 
 describe('isCheckResult', () => {
-	const sound = { field: 'age', state: 'met', actual: 42 }
+	const check = { field: 'age', operator: 'from', value: 18 }
+	const sound = { check, state: 'met', actual: 42 }
 
 	it('accepts a class instance satisfying CheckResult', () => {
 		expect(isCheckResult(new ResultGuardFixture(sound))).toBe(true)
@@ -753,27 +768,153 @@ describe('isCheckResult', () => {
 		expect(isCheckResult({ ...sound, note: 'richer' })).toBe(true)
 		expect(isCheckResult(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
 		expect(isCheckResult({ state: 'met', actual: 42 })).toBe(false)
-		expect(isCheckResult({ field: 'age', actual: 42 })).toBe(false)
-		expect(isCheckResult({ field: 'age', state: 'met' })).toBe(false)
-		expect(isCheckResult({ ...sound, field: 1 })).toBe(false)
+		expect(isCheckResult({ check, actual: 42 })).toBe(false)
+		expect(isCheckResult({ check, state: 'met' })).toBe(false)
+		expect(isCheckResult({ ...sound, check: 1 })).toBe(false)
+		expect(isCheckResult({ ...sound, check: { ...check, field: 1 } })).toBe(false)
+		expect(isCheckResult({ ...sound, check: { ...check, operator: 1 } })).toBe(false)
 		expect(isCheckResult({ ...sound, state: 'yes' })).toBe(false)
 		expect(isCheckResult({ ...sound, state: true })).toBe(false)
 		expect(isCheckResult(Object.assign([], sound))).toBe(false)
 	})
 
-	it('accepts unrestricted actual values and absent-or-valid error', () => {
+	it('accepts unrestricted actual values, and the operator a run refused', () => {
 		for (const actual of [...EXTREME_NUMBERS, Number.NaN, Number.POSITIVE_INFINITY]) {
 			expect(isCheckResult({ ...sound, actual })).toBe(true)
 		}
 		expect(isCheckResult({ ...sound, actual: undefined })).toBe(true)
-		expect(isCheckResult({ ...sound, error: 'unknown operator' })).toBe(true)
-		expect(isCheckResult({ ...sound, error: undefined })).toBe(true)
-		expect(isCheckResult({ ...sound, error: 1 })).toBe(false)
+		expect(isCheckResult({ ...sound, check: { ...check, operator: 'odd' } })).toBe(true)
+		expect(isCheckResult({ ...sound, check: { field: 'age', operator: 'from' } })).toBe(true)
+	})
+})
+
+describe('isReasonRefusal', () => {
+	const sound = {
+		cause: 'comparison',
+		path: ['tier'],
+		rule: 'r',
+		group: 'g',
+		factor: 'f',
+		equation: 'e',
+		deduction: 'i',
+		index: 1,
+		key: 'score',
+		operator: 'above',
+		field: ['a', 'b'],
+		actual: undefined,
+		depth: 10,
+		message: 'boom',
+	}
+
+	it('accepts every cause alone, and a class instance satisfying ReasonRefusal', () => {
+		for (const cause of REASON_REFUSAL_CAUSES) {
+			expect(isReasonRefusalCause(cause)).toBe(true)
+			expect(isReasonRefusal({ cause })).toBe(true)
+		}
+		expect(isReasonRefusal(new ResultGuardFixture(sound))).toBe(true)
+		expect(isReasonRefusal({ ...sound, note: 'richer' })).toBe(true)
+	})
+
+	it('refuses an unknown cause, and checks each member that is present', () => {
+		expect(isReasonRefusalCause('tired')).toBe(false)
+		expect(isReasonRefusal({})).toBe(false)
+		expect(isReasonRefusal({ cause: 'tired' })).toBe(false)
+		expect(isReasonRefusal(Object.assign([], sound))).toBe(false)
+		for (const member of Object.keys(sound)) {
+			const wrong = isReasonRefusal({ ...sound, [member]: false })
+			expect([member, wrong]).toEqual([member, member === 'actual'])
+		}
+	})
+})
+
+describe('the runtime guards', () => {
+	it('isRunnableCheck reads a field path and any operator', () => {
+		expect(isRunnableCheck({ field: ['a', 'b'], operator: 'odd' })).toBe(true)
+		expect(isRunnableCheck({ field: 1, operator: 'above' })).toBe(false)
+		expect(isRunnableCheck({ field: 'a' })).toBe(false)
+		expect(isRunnableCheck(null)).toBe(false)
+	})
+
+	it('isRunnableTree admits a shared node, and refuses a cycle and what it cannot read', () => {
+		const shared: unknown[] = []
+		const cycle: unknown[] = []
+		cycle.push([cycle])
+		expect(isRunnableTree([shared, [shared]], readArrayNode)).toBe(true)
+		expect(isRunnableTree(cycle, readArrayNode)).toBe(false)
+		expect(isRunnableTree([{}], readArrayNode)).toBe(false)
+		expect(isRunnableTree([1], readArrayNode)).toBe(false)
+		expect(
+			isRunnableTree([], () => {
+				throw new Error('read failed')
+			}),
+		).toBe(false)
+	})
+
+	it('isRunnableTree reads a shared tower once for each node', () => {
+		const tower = sequence(30).reduce<unknown[]>((inner) => [inner, inner], [])
+		const reads = new ReadCounter()
+		expect(
+			isRunnableTree(tower, (node) => {
+				reads.increment()
+				return readArrayNode(node)
+			}),
+		).toBe(true)
+		expect(reads.count).toBe(31)
+	})
+
+	it('isRunnableExpression reads atoms and compounds, at any depth and any connective', () => {
+		const atom = { form: 'atom', check: { field: 'a', operator: 'equals', value: 1 } }
+		const odd = { form: 'compound', operator: 'nand', operands: [atom] }
+		expect(isRunnableExpression(deepCompound(10_000, createAtom('a', 'equals', 1)))).toBe(true)
+		expect(isRunnableExpression(odd)).toBe(true)
+		expect(isRunnableExpression({ form: 'compound', operands: [atom] })).toBe(false)
+		expect(isRunnableExpression({ form: 'compound', operator: 'and', operands: 'ab' })).toBe(false)
+		expect(isRunnableExpression({ form: 'atom', check: {} })).toBe(false)
+		expect(isRunnableExpression(sparse(1, []))).toBe(false)
+	})
+
+	it('isRunnableSymbolicExpression reads variables, constants, and operations', () => {
+		const variable = { form: 'variable', name: 'x' }
+		const one = createConstant(1)
+		const halved = { form: 'operation', operator: 'add', left: variable, right: null }
+		expect(isRunnableSymbolicExpression(deepAddition(10_000, one, one))).toBe(true)
+		expect(isRunnableSymbolicExpression({ form: 'constant', value: 'x' })).toBe(true)
+		expect(isRunnableSymbolicExpression({ form: 'variable' })).toBe(false)
+		expect(
+			isRunnableSymbolicExpression({ form: 'operation', operator: 'modulo', left: variable }),
+		).toBe(true)
+		expect(isRunnableSymbolicExpression(halved)).toBe(false)
+		expect(isRunnableSymbolicExpression({ form: 'operation', left: variable })).toBe(false)
+	})
+
+	it('isRunnableFactor reads an id, a source, checks, transforms, and bounds', () => {
+		const sound = { id: 'f', source: { origin: 'static', value: 1 } }
+		expect(isRunnableFactor(sound)).toBe(true)
+		expect(isRunnableFactor(createFieldFactor('f', ['a', 'b']))).toBe(true)
+		expect(isRunnableFactor(createLookupFactor('f', 'a', { x: 1 }))).toBe(true)
+		expect(isRunnableFactor(createRangeFactor('f', 'a', [{ value: 1 }]))).toBe(true)
+		expect(isRunnableFactor({ ...sound, checks: [{ field: 'a', operator: 'odd' }] })).toBe(true)
+		for (const part of [
+			{ id: 1 },
+			{ source: undefined },
+			{ source: { origin: 'static' } },
+			{ source: { origin: 'odd', field: 'a' } },
+			{ source: { origin: 'field' } },
+			{ source: { origin: 'lookup', field: 'a' } },
+			{ source: { origin: 'range', field: 'a' } },
+			{ source: { origin: 'range', field: 'a', ranges: sparse(1, []) } },
+			{ source: { origin: 'range', field: 'a', ranges: [{}] } },
+			{ checks: [{}] },
+			{ transforms: [{}] },
+			{ bounds: null },
+		]) {
+			expect([part, isRunnableFactor({ ...sound, ...part })]).toEqual([part, false])
+		}
 	})
 })
 
 describe('isFactorResult', () => {
-	const sound = { id: 'factor', applied: true, value: 4 }
+	const sound = { id: 'factor', applied: true, value: 4, fallback: false }
 
 	it('accepts a class instance satisfying FactorResult', () => {
 		expect(isFactorResult(new ResultGuardFixture(sound))).toBe(true)
@@ -783,10 +924,11 @@ describe('isFactorResult', () => {
 		expect(isFactorResult(sound)).toBe(true)
 		expect(isFactorResult({ ...sound, note: 'richer' })).toBe(true)
 		expect(isFactorResult(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
-		expect(isFactorResult({ applied: true, value: 4 })).toBe(false)
-		expect(isFactorResult({ id: 'factor', value: 4 })).toBe(false)
-		expect(isFactorResult({ id: 'factor', applied: true })).toBe(false)
+		for (const member of Object.keys(sound)) {
+			expect(isFactorResult({ ...sound, [member]: undefined })).toBe(false)
+		}
 		expect(isFactorResult({ ...sound, id: 1 })).toBe(false)
+		expect(isFactorResult({ ...sound, fallback: 'no' })).toBe(false)
 		expect(isFactorResult({ ...sound, applied: 'yes' })).toBe(false)
 		expect(isFactorResult({ ...sound, value: '4' })).toBe(false)
 		expect(isFactorResult(Object.assign([], sound))).toBe(false)
@@ -804,7 +946,15 @@ describe('isFactorResult', () => {
 		expect(
 			isFactorResult({
 				...sound,
-				checks: [{ field: 'age', state: 'met', actual: 42, note: 'nested-extra' }],
+				actual: 42n,
+				checks: [
+					{
+						check: { field: 'age', operator: 'from', value: 18 },
+						state: 'met',
+						actual: 42,
+						note: 'nested-extra',
+					},
+				],
 			}),
 		).toBe(true)
 	})
@@ -815,7 +965,7 @@ describe('isGroupResult', () => {
 		id: 'group',
 		applied: true,
 		value: 4,
-		factors: [{ id: 'factor', applied: true, value: 4 }],
+		factors: [{ id: 'factor', applied: true, value: 4, fallback: false }],
 	}
 
 	it('accepts a class instance satisfying GroupResult', () => {
@@ -870,119 +1020,28 @@ describe('isRuleResult', () => {
 	})
 })
 
-describe('isProofNode', () => {
-	const sound = {
-		fact: 'goal',
-		depth: 0,
-		children: [{ fact: 'premise', deduction: 'rule', depth: 1 }],
-	}
+describe('isDeductiveStep', () => {
+	const fact = { id: 'c', predicate: 'bird', terms: ['tweety'] }
+	const sound = { fact, deduction: 'bird-rule', premises: [fact] }
 
-	it('accepts a class instance satisfying ProofNode', () => {
-		expect(isProofNode(new ResultGuardFixture(sound))).toBe(true)
+	it('accepts a class instance satisfying DeductiveStep, and open members', () => {
+		expect(isDeductiveStep(new ResultGuardFixture(sound))).toBe(true)
+		expect(isDeductiveStep({ ...sound, note: 'richer', premises: [] })).toBe(true)
 	})
 
-	it('accepts open recursive results and every optional-member posture', () => {
-		expect(isProofNode({ fact: 'goal', depth: 0 })).toBe(true)
-		expect(isProofNode(sound)).toBe(true)
-		expect(isProofNode({ fact: 'goal', depth: 0, deduction: undefined, children: undefined })).toBe(
-			true,
-		)
-		expect(
-			isProofNode({
-				...sound,
-				note: 'richer',
-				children: [{ ...sound.children[0], note: 'nested-extra' }],
-			}),
-		).toBe(true)
-		expect(isProofNode(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
-		expect(isProofNode({ depth: 0 })).toBe(false)
-		expect(isProofNode({ fact: 'goal' })).toBe(false)
-		expect(isProofNode({ ...sound, deduction: 1 })).toBe(false)
-		expect(isProofNode({ ...sound, children: [1] })).toBe(false)
-		expect(isProofNode(Object.assign([], sound))).toBe(false)
-	})
-
-	it('accepts every numeric depth and rejects cycles without recursion', () => {
-		for (const depth of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-			expect(isProofNode({ fact: 'goal', depth })).toBe(true)
+	it('refuses every required-member fault', () => {
+		for (const member of Object.keys(sound)) {
+			expect(isDeductiveStep({ ...sound, [member]: undefined })).toBe(false)
 		}
-		const cyclic: Record<string, unknown> = { fact: 'goal', depth: 0 }
-		cyclic.children = [cyclic]
-		expect(isProofNode(cyclic)).toBe(false)
-		expect(captureError(() => isProofNode(cyclic))).toBeUndefined()
-	})
-
-	it('accepts shared DAGs in linear work and still rejects a shared defective node', () => {
-		const nodeCount = 41
-		const wrapperCount = 20
-		const inspectionLimit = (nodeCount + wrapperCount) * 4
-		const inspections = new ReadCounter()
-		const shared = sequence(nodeCount)
-			.toReversed()
-			.reduce<object | undefined>((previous, depth) => {
-				const node: Record<string, unknown> = { fact: `node-${depth}`, depth }
-				if (previous !== undefined) node.children = [previous, previous]
-				return depth < nodeCount - 1 && depth % 2 === 0
-					? new Proxy(node, {
-							get(target, key, receiver) {
-								inspections.increment()
-								if (inspections.count > inspectionLimit)
-									throw new Error('proof traversal exceeded linear work')
-								return Reflect.get(target, key, receiver)
-							},
-						})
-					: node
-			}, undefined)
-		expect(isProofNode(shared)).toBe(true)
-		expect(inspections.count).toBeLessThanOrEqual(wrapperCount * 4)
-
-		const defective = sequence(nodeCount)
-			.toReversed()
-			.reduce<object | undefined>((previous, depth) => {
-				const node: Record<string, unknown> = {
-					fact: depth === 20 ? 20 : `node-${depth}`,
-					depth,
-				}
-				if (previous !== undefined) node.children = [previous, previous]
-				return node
-			}, undefined)
-		expect(isProofNode(defective)).toBe(false)
-	})
-
-	it('answers by the value, not the sibling order, at the depth bound', () => {
-		// A 511-node chain fits the bound on its own; the shared leaf overflows only when
-		// reached through it. A memo that skips the settled leaf on the deep re-reach would
-		// accept one sibling order and refuse the other for the same value.
-		const sharedLeaf = { fact: 'leaf', depth: 0 }
-		const chain = sequence(511).reduce<Record<string, unknown>>(
-			(child, index) => ({ fact: `chain-${index}`, depth: 0, children: [child] }),
-			sharedLeaf,
-		)
-		expect(isProofNode({ fact: 'root', depth: 0, children: [sharedLeaf, chain] })).toBe(false)
-		expect(isProofNode({ fact: 'root', depth: 0, children: [chain, sharedLeaf] })).toBe(false)
-		const okLeaf = { fact: 'leaf', depth: 0 }
-		const okChain = sequence(100).reduce<Record<string, unknown>>(
-			(child, index) => ({ fact: `ok-${index}`, depth: 0, children: [child] }),
-			okLeaf,
-		)
-		expect(isProofNode({ fact: 'root', depth: 0, children: [okLeaf, okChain] })).toBe(true)
-		expect(isProofNode({ fact: 'root', depth: 0, children: [okChain, okLeaf] })).toBe(true)
-	})
-
-	it('bounds a 10,001-node chain without a RangeError', () => {
-		const deep = sequence(10000)
-			.toReversed()
-			.reduce<Record<string, unknown>>(
-				(child, depth) => ({ fact: `node-${depth}`, depth, children: [child] }),
-				{ fact: 'leaf', depth: 10000 },
-			)
-		expect(isProofNode(deep)).toBe(false)
-		expect(captureError(() => isProofNode(deep))).toBeUndefined()
+		expect(isDeductiveStep({ ...sound, fact: 'c' })).toBe(false)
+		expect(isDeductiveStep({ ...sound, premises: ['c'] })).toBe(false)
+		expect(isDeductiveStep({ ...sound, premises: sparse(1, []) })).toBe(false)
+		expect(isDeductiveStep(Object.assign([], sound))).toBe(false)
 	})
 })
 
 describe('isQuantitativeResult', () => {
-	const soundFactor = { id: 'factor', applied: true, value: 4 }
+	const soundFactor = { id: 'factor', applied: true, value: 4, fallback: false }
 	const soundGroup = { id: 'group', applied: true, value: 4, factors: [soundFactor] }
 	const sound = {
 		reasoning: 'quantitative',
@@ -991,7 +1050,7 @@ describe('isQuantitativeResult', () => {
 		count: 1,
 		success: true,
 		trace: ['factor'],
-		errors: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -1037,7 +1096,7 @@ describe('isQuantitativeResult', () => {
 		expect(isQuantitativeResult({ ...sound, count: undefined })).toBe(false)
 		expect(isQuantitativeResult({ ...sound, success: undefined })).toBe(false)
 		expect(isQuantitativeResult({ ...sound, trace: undefined })).toBe(false)
-		expect(isQuantitativeResult({ ...sound, errors: undefined })).toBe(false)
+		expect(isQuantitativeResult({ ...sound, refusals: undefined })).toBe(false)
 		expect(isQuantitativeResult(Object.assign([], sound))).toBe(false)
 	})
 
@@ -1057,7 +1116,7 @@ describe('isLogicalResult', () => {
 		count: 1,
 		success: true,
 		trace: ['adult'],
-		errors: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -1098,7 +1157,7 @@ describe('isLogicalResult', () => {
 		expect(isLogicalResult({ ...sound, count: undefined })).toBe(false)
 		expect(isLogicalResult({ ...sound, success: undefined })).toBe(false)
 		expect(isLogicalResult({ ...sound, trace: undefined })).toBe(false)
-		expect(isLogicalResult({ ...sound, errors: undefined })).toBe(false)
+		expect(isLogicalResult({ ...sound, refusals: undefined })).toBe(false)
 		expect(isLogicalResult(Object.assign([], sound))).toBe(false)
 	})
 
@@ -1113,9 +1172,10 @@ describe('isSymbolicResult', () => {
 	const sound = {
 		reasoning: 'symbolic',
 		solutions: { x: 4 },
+		bindings: { y: 1 },
 		success: true,
 		trace: ['x'],
-		errors: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -1148,9 +1208,11 @@ describe('isSymbolicResult', () => {
 		expect(isSymbolicResult(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
 		expect(isSymbolicResult({ ...sound, reasoning: undefined })).toBe(false)
 		expect(isSymbolicResult({ ...sound, solutions: undefined })).toBe(false)
+		expect(isSymbolicResult({ ...sound, bindings: undefined })).toBe(false)
+		expect(isSymbolicResult({ ...sound, bindings: { y: '1' } })).toBe(false)
 		expect(isSymbolicResult({ ...sound, success: undefined })).toBe(false)
 		expect(isSymbolicResult({ ...sound, trace: undefined })).toBe(false)
-		expect(isSymbolicResult({ ...sound, errors: undefined })).toBe(false)
+		expect(isSymbolicResult({ ...sound, refusals: undefined })).toBe(false)
 		expect(isSymbolicResult({ ...sound, faults: undefined })).toBe(false)
 		expect(isSymbolicResult({ ...sound, solutions: { x: '4' } })).toBe(false)
 		expect(isSymbolicResult({ ...sound, solutions: Object.assign([], { x: 4 }) })).toBe(false)
@@ -1169,7 +1231,7 @@ describe('isDeductiveResult', () => {
 		derived: [{ id: 'f1', predicate: 'bird', terms: ['tweety'] }],
 		success: true,
 		trace: ['bird'],
-		errors: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -1179,7 +1241,7 @@ describe('isDeductiveResult', () => {
 		expect(isDeductiveResult(new ResultGuardFixture(sound))).toBe(true)
 	})
 
-	it('accepts a real engine result and proof tree', () => {
+	it('accepts a real engine result and its proof', () => {
 		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
 		const result = reason.reason(
 			{},
@@ -1199,7 +1261,7 @@ describe('isDeductiveResult', () => {
 		)
 		expect(isDeductiveResult(result)).toBe(true)
 		if (!isDeductiveResult(result)) throw new Error('expected deductive result')
-		expect(isProofNode(result.proof)).toBe(true)
+		expect(result.proof?.map((step) => isDeductiveStep(step))).toEqual([true])
 		reason.destroy()
 	})
 
@@ -1207,7 +1269,9 @@ describe('isDeductiveResult', () => {
 		expect(isDeductiveResult(sound)).toBe(true)
 		expect(isDeductiveResult({ ...sound, note: 'richer' })).toBe(true)
 		expect(isDeductiveResult(Object.assign(Object.create({ inherited: true }), sound))).toBe(true)
-		expect(isDeductiveResult({ ...sound, proof: { fact: 'goal', depth: 0 } })).toBe(true)
+		const step = { fact: sound.derived[0], deduction: 'bird-rule', premises: [] }
+		expect(isDeductiveResult({ ...sound, proof: [step] })).toBe(true)
+		expect(isDeductiveResult({ ...sound, proof: [] })).toBe(true)
 		expect(isDeductiveResult({ ...sound, proof: undefined })).toBe(true)
 		expect(isDeductiveResult({ ...sound, derived: [{ ...sound.derived[0], note: 'extra' }] })).toBe(
 			true,
@@ -1223,9 +1287,10 @@ describe('isDeductiveResult', () => {
 		expect(isDeductiveResult({ ...sound, derived: undefined })).toBe(false)
 		expect(isDeductiveResult({ ...sound, success: undefined })).toBe(false)
 		expect(isDeductiveResult({ ...sound, trace: undefined })).toBe(false)
-		expect(isDeductiveResult({ ...sound, errors: undefined })).toBe(false)
+		expect(isDeductiveResult({ ...sound, refusals: undefined })).toBe(false)
 		expect(isDeductiveResult({ ...sound, faults: undefined })).toBe(false)
-		expect(isDeductiveResult({ ...sound, proof: { fact: 'goal' } })).toBe(false)
+		expect(isDeductiveResult({ ...sound, proof: step })).toBe(false)
+		expect(isDeductiveResult({ ...sound, proof: [{ ...step, premises: undefined }] })).toBe(false)
 		expect(isDeductiveResult(Object.assign([], sound))).toBe(false)
 	})
 })
@@ -1237,9 +1302,10 @@ describe('isReasonResult', () => {
 				new ResultGuardFixture({
 					reasoning: 'symbolic',
 					solutions: {},
+					bindings: {},
 					success: true,
 					trace: [],
-					errors: [],
+					refusals: [],
 					faults: [],
 					repairs: [],
 					defaulted: [],
@@ -1257,7 +1323,7 @@ describe('isReasonResult', () => {
 				count: 0,
 				success: true,
 				trace: [],
-				errors: [],
+				refusals: [],
 				faults: [],
 				repairs: [],
 				defaulted: [],
@@ -1272,7 +1338,7 @@ describe('isReasonResult', () => {
 				count: 0,
 				success: true,
 				trace: [],
-				errors: [],
+				refusals: [],
 				faults: [],
 				repairs: [],
 				defaulted: [],
@@ -1282,9 +1348,10 @@ describe('isReasonResult', () => {
 			isReasonResult({
 				reasoning: 'symbolic',
 				solutions: {},
+				bindings: {},
 				success: true,
 				trace: [],
-				errors: [],
+				refusals: [],
 				faults: [],
 				repairs: [],
 				defaulted: [],
@@ -1296,7 +1363,7 @@ describe('isReasonResult', () => {
 				derived: [],
 				success: true,
 				trace: [],
-				errors: [],
+				refusals: [],
 				faults: [],
 				repairs: [],
 				defaulted: [],
@@ -1316,7 +1383,12 @@ describe('isReasonResult', () => {
 			isFactorResult,
 			isGroupResult,
 			isRuleResult,
-			isProofNode,
+			isReasonRefusal,
+			isDeductiveStep,
+			isRunnableCheck,
+			isRunnableExpression,
+			isRunnableSymbolicExpression,
+			isRunnableFactor,
 			isQuantitativeResult,
 			isLogicalResult,
 			isSymbolicResult,

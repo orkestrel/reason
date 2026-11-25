@@ -1,8 +1,9 @@
-import type { AuditFault } from '@orkestrel/contract'
+import type { AuditFault, Result } from '@orkestrel/contract'
 import type {
 	Definition,
 	Equation,
 	Reasoning,
+	ReasonRefusal,
 	ReasonResult,
 	ReasonValidationResult,
 	ReasonerInterface,
@@ -11,12 +12,18 @@ import type {
 	SymbolicReasonerOptions,
 } from '../types.js'
 import {
-	describeFaults,
+	attempt,
+	errorToMessage,
+	failure,
 	isArray,
-	isError,
 	isFiniteNumber,
+	isNumber,
 	isObject,
+	isString,
+	isSuccess,
+	preview,
 	resolveField,
+	success,
 } from '@orkestrel/contract'
 import {
 	applyOperation,
@@ -38,7 +45,12 @@ import { DEFAULT_PRECISION, INVERTIBLE_OPERATIONS, SYMBOLIC_ID } from '../consta
 import { ReasonError } from '../errors.js'
 import { SubjectDoor } from '../SubjectDoor.js'
 import { SymbolicState } from '../SymbolicState.js'
-import { isEquation, isSymbolicDefinition } from '../validators.js'
+import {
+	isEquation,
+	isMathOperation,
+	isRunnableSymbolicExpression,
+	isSymbolicDefinition,
+} from '../validators.js'
 
 /**
  * Solves algebraic equations by variable isolation.
@@ -50,10 +62,11 @@ import { isEquation, isSymbolicDefinition } from '../validators.js'
  * Equations solve strictly in order: when the `target` is unbound and appears
  * on exactly one side, it is isolated by peeling invertible operations (`add` /
  * `subtract` / `multiply` / `divide`); a non-invertible operation, a target on
- * both sides of an operation, or an unbound variable throws internally — the
- * throw is caught per equation and surfaced as a result error (`Equation
- * "<id>": <message>` plus a `FAILED` trace) while later equations still run.
- * Inversion or division by zero yields `NaN`, caught by the non-finite check.
+ * both sides of an operation, or a variable another equation has not yet solved
+ * refuses its equation (plus a `FAILED` trace) while later equations still run. A
+ * variable nothing binds is a fault. Inversion or division by zero yields `NaN`,
+ * caught by the non-finite check. `bindings` holds what was bound before any
+ * equation solved.
  * A solved value is rounded to `precision` before binding, so later equations
  * see the rounded value; `solutions` reads the settled bindings keyed by each
  * equation's target (a failed equation's target still appears when bound
@@ -162,16 +175,7 @@ export class SymbolicReasoner implements ReasonerInterface {
 		// Runtime never assumes validate() ran — a malformed shape is a failure
 		// result, not a throw.
 		if (!isArray(definition.equations)) {
-			return {
-				reasoning: 'symbolic',
-				solutions: {},
-				success: false,
-				trace: [],
-				errors: ['Definition must have an "equations" array'],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			}
+			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
 		}
 
 		const admission = this.#door.admit(subject, definition.shape)
@@ -179,203 +183,193 @@ export class SymbolicReasoner implements ReasonerInterface {
 		if (admitted === undefined) return buildRefusedResult(definition, admission)
 
 		const trace: string[] = []
-		const errors: string[] = []
+		const refusals: ReasonRefusal[] = []
 		const precision = definition.precision ?? DEFAULT_PRECISION
 
-		const state = new SymbolicState(definition.variables)
-		const bound = Object.keys(admitted).reduce((count, key) => {
-			if (key === 'id') return count
-			const value = admitted[key]
-			if (isFiniteNumber(value)) {
-				state.set(key, value)
-				trace.push(`Subject field "${key}" bound as ${key} = ${value}`)
-				return count + 1
-			}
-			return count
-		}, 0)
-		if (bound > 0) trace.push(`Bound ${bound} variable(s) from subject`)
-
-		if (definition.equations.length === 0) {
-			trace.push('No equations to solve')
-			return {
-				reasoning: 'symbolic',
-				solutions: {},
-				success: true,
-				trace,
-				errors,
-				faults: [],
-				repairs: admission.repairs,
-				defaulted: admission.defaulted,
-			}
-		}
-
-		const targets = new Set(
-			definition.equations.flatMap((equation) => (isObject(equation) ? [equation.target] : [])),
+		const seeds: ReadonlyArray<readonly [string, unknown]> = isObject(definition.variables)
+			? Object.entries(definition.variables)
+			: []
+		refusals.push(
+			...seeds.flatMap(([key, value]): readonly ReasonRefusal[] =>
+				isNumber(value) ? [] : [{ cause: 'definition', key }],
+			),
 		)
+		const state = new SymbolicState(
+			Object.fromEntries(
+				seeds.flatMap(([key, value]) => (isNumber(value) ? [[key, value] as const] : [])),
+			),
+		)
+		const fields = attempt(() => Object.entries(admitted))
+		if (!isSuccess(fields)) {
+			refusals.push({ cause: 'thrown', message: errorToMessage(fields.error) })
+		}
+		const bound = (isSuccess(fields) ? fields.value : []).flatMap(([key, value]) =>
+			key !== 'id' && isFiniteNumber(value) ? [[key, value] as const] : [],
+		)
+		for (const [key, value] of bound) {
+			state.set(key, value)
+			trace.push(`Subject field "${key}" bound as ${key} = ${value}`)
+		}
+		if (bound.length > 0) trace.push(`Bound ${bound.length} variable(s) from subject`)
+		const bindings = { ...state.values }
+
+		if (definition.equations.length === 0) trace.push('No equations to solve')
+
+		const equations = Array.from(definition.equations).flatMap((equation, index) => {
+			const selected = attempt(() => this.#selectEquation(equation))
+			if (!isSuccess(selected)) {
+				refusals.push({ cause: 'thrown', index, message: errorToMessage(selected.error) })
+				return []
+			}
+			if (isSuccess(selected.value)) return [selected.value.value]
+			const id = selected.value.error
+			refusals.push({ cause: 'definition', ...(id === undefined ? { index } : { equation: id }) })
+			return []
+		})
+		const targets = new Set(equations.map((equation) => equation.target))
 		const leaves: AuditFault[] = []
-		for (const [index, equation] of definition.equations.entries()) {
-			if (!isObject(equation)) {
-				errors.push(`Equation at index ${String(index)} is malformed`)
+		for (const equation of equations) {
+			const { id, target } = equation
+			// The backstop: an equation that passed its guard and still threw refuses alone.
+			const solved = attempt(() => this.#solve(equation, state.values, targets))
+			if (!isSuccess(solved)) {
+				const message = errorToMessage(solved.error)
+				trace.push(`Equation "${id}": FAILED — ${message}`)
+				refusals.push({ cause: 'thrown', equation: id, message })
 				continue
 			}
-			try {
-				const value = this.#solve(equation, state.values)
-				const rounded = roundTo(value, precision)
-				// The finite gate covers a non-finite solved value as well as a finite
-				// value that overflows during rounding (a huge constant scaled past the
-				// double range → ±Infinity) — the latter previously slipped past the
-				// pre-round check and bound Infinity with success:true. Describe whichever
-				// is non-finite: the pre-round value keeps its exact rendering (for example
-				// a non-numeric "[object Object]"), a round-overflow renders the ±Infinity.
-				if (!isFiniteNumber(value) || !isFiniteNumber(rounded)) {
-					const offender = isFiniteNumber(value) ? rounded : value
-					const description = Number.isNaN(offender) ? 'NaN' : `${offender}`
-					errors.push(`Equation "${equation.id}": produced non-finite value (${description})`)
-					trace.push(
-						`Equation "${equation.id}": FAILED — produced non-finite value (${description})`,
-					)
-					continue
-				}
-				// Rounded before binding — later equations see the rounded value.
-				state.set(equation.target, rounded)
-				trace.push(`Equation "${equation.id}": ${equation.target} = ${rounded}`)
-			} catch (error) {
-				const message = isError(error) ? error.message : String(error)
-				trace.push(`Equation "${equation.id}": FAILED — ${message}`)
+			if (!isSuccess(solved.value)) {
+				const refusal = solved.value.error
 				const unbound = [...collectVariables(equation.left), ...collectVariables(equation.right)]
 					.filter((name) => state.values[name] === undefined && !targets.has(name))
 					.map((name) => valueToFault(name, 'number', resolveField(admitted, name)))
+				trace.push(`Equation "${id}": FAILED — ${refusal?.cause ?? 'unbound variable'}`)
 				leaves.push(...unbound)
-				// A fault already says an unbound variable, and `errors` holds one string per fault.
-				if (unbound.length === 0 || !message.startsWith('Unbound variable:')) {
-					errors.push(`Equation "${equation.id}": ${message}`)
-				}
+				// An unbound variable no equation solves is a fault, and a fault is no refusal.
+				if (refusal !== undefined) refusals.push({ ...refusal, equation: id })
+				continue
 			}
+			const value = solved.value.value
+			const rounded = roundTo(value, precision)
+			// The finite gate covers a non-finite solved value as well as a finite value that
+			// overflows during rounding (a huge constant scaled past the double range).
+			if (!isFiniteNumber(value) || !isFiniteNumber(rounded)) {
+				const actual = isFiniteNumber(value) ? rounded : value
+				trace.push(`Equation "${id}": FAILED — produced non-finite value (${preview(actual)})`)
+				refusals.push({ cause: 'value', equation: id, key: target, actual })
+				continue
+			}
+			// Rounded before binding — later equations see the rounded value.
+			state.set(target, rounded)
+			trace.push(`Equation "${id}": ${target} = ${rounded}`)
 		}
-		const faults = filterUniqueFaults(leaves)
-		errors.push(...faults.map((fault) => describeFaults([fault])))
 
 		const solutions = new SymbolicState()
-		for (const equation of definition.equations) {
-			if (!isObject(equation)) continue
+		for (const equation of equations) {
 			const value = state.values[equation.target]
 			if (value !== undefined) solutions.set(equation.target, value)
 		}
 
+		const faults = filterUniqueFaults(leaves)
 		return {
 			reasoning: 'symbolic',
 			solutions: solutions.values,
-			success: errors.length === 0,
+			bindings,
+			success: refusals.length === 0 && faults.length === 0,
 			trace,
-			errors,
+			refusals,
 			faults,
 			repairs: admission.repairs,
 			defaulted: admission.defaulted,
 		}
 	}
 
+	// Reads an equation's members once, or fails with the id of one the engine cannot run, absent
+	// when it has none.
+	#selectEquation(equation: Equation): Result<Equation, string | undefined> {
+		if (!isObject(equation)) return failure(undefined)
+		const { id, name, left, right, target } = equation
+		if (!isString(id)) return failure(undefined)
+		const runnable =
+			isString(target) && isRunnableSymbolicExpression(left) && isRunnableSymbolicExpression(right)
+		return runnable ? success({ id, name, left, right, target }) : failure(id)
+	}
+
 	// Isolate around whichever side holds the unbound target; a pre-bound target
 	// (or one absent from both sides) re-evaluates the right side instead.
-	#solve(equation: Equation, bindings: Readonly<Record<string, number>>): number {
-		const target = equation.target
-		const leftHas = containsVariable(equation.left, target, bindings)
-		const rightHas = containsVariable(equation.right, target, bindings)
+	#solve(
+		equation: Equation,
+		bindings: Readonly<Record<string, number>>,
+		targets: ReadonlySet<string>,
+	): Result<number, ReasonRefusal | undefined> {
+		const { left, right, target } = equation
+		const leftHas = containsVariable(left, target, bindings)
+		const rightHas = containsVariable(right, target, bindings)
 
-		if (leftHas && rightHas) return this.#evaluate(equation.right, bindings)
-		if (leftHas) {
-			const rhs = this.#evaluate(equation.right, bindings)
-			return this.#isolate(equation.left, target, rhs, bindings)
+		if (leftHas !== rightHas) {
+			const value = this.#evaluate(leftHas ? right : left, bindings, targets)
+			if (!isSuccess(value)) return value
+			return this.#isolate(leftHas ? left : right, target, value.value, bindings, targets)
 		}
-		if (rightHas) {
-			const lhs = this.#evaluate(equation.left, bindings)
-			return this.#isolate(equation.right, target, lhs, bindings)
-		}
-		return this.#evaluate(equation.right, bindings)
+		return this.#evaluate(right, bindings, targets)
 	}
 
 	// Peel invertible operations off around the target until the bare variable
-	// remains; every unsolvable shape throws (caught per equation by `reason`).
+	// remains; every unsolvable shape refuses.
 	#isolate(
 		expression: SymbolicExpression,
 		target: string,
 		value: number,
 		bindings: Readonly<Record<string, number>>,
-	): number {
-		if (expression.form === 'variable' && expression.name === target) return value
-		if (expression.form !== 'operation') {
-			throw new Error(`Cannot isolate "${target}" — unexpected node form "${expression.form}"`)
-		}
+		targets: ReadonlySet<string>,
+	): Result<number, ReasonRefusal | undefined> {
+		if (expression.form === 'variable' && expression.name === target) return success(value)
+		if (expression.form !== 'operation') return failure({ cause: 'unsolved', key: target })
 
-		const operator = expression.operator
+		const { operator, left, right } = expression
+		if (!isMathOperation(operator)) return failure({ cause: 'operator', operator })
 		if (!INVERTIBLE_OPERATIONS.has(operator)) {
-			throw new Error(`Cannot isolate "${target}" through non-invertible operation "${operator}"`)
+			return failure({ cause: 'unsolved', key: target, operator })
 		}
+		if (right === undefined) return failure({ cause: 'definition', operator })
 
-		const leftHas = containsVariable(expression.left, target, bindings)
-		const rightExpression = expression.right
-		const rightHas = rightExpression ? containsVariable(rightExpression, target, bindings) : false
-
-		if (leftHas && rightHas) {
-			throw new Error(
-				`Cannot isolate "${target}" — variable appears on both sides of "${operator}"`,
-			)
+		const leftHas = containsVariable(left, target, bindings)
+		if (leftHas === containsVariable(right, target, bindings)) {
+			return failure({ cause: 'unsolved', key: target, operator })
 		}
-
-		if (leftHas) {
-			if (rightExpression === undefined) {
-				throw new Error(`Operation "${operator}" has no right side`)
-			}
-			const rightValue = this.#evaluate(rightExpression, bindings)
-			return this.#isolate(
-				expression.left,
-				target,
-				invertLeft(operator, value, rightValue),
-				bindings,
-			)
-		}
-
-		if (rightHas && rightExpression) {
-			const leftValue = this.#evaluate(expression.left, bindings)
-			return this.#isolate(
-				rightExpression,
-				target,
-				invertRight(operator, value, leftValue),
-				bindings,
-			)
-		}
-
-		throw new Error(`Cannot isolate "${target}" — variable not found in expression`)
+		const known = this.#evaluate(leftHas ? right : left, bindings, targets)
+		if (!isSuccess(known)) return known
+		const peeled = leftHas
+			? invertLeft(operator, value, known.value)
+			: invertRight(operator, value, known.value)
+		return this.#isolate(leftHas ? left : right, target, peeled, bindings, targets)
 	}
 
-	// Unary operations ignore `right`; a binary operation with no right operand and an
-	// unbound variable both throw (caught per equation).
-	#evaluate(expression: SymbolicExpression, bindings: Readonly<Record<string, number>>): number {
-		switch (expression.form) {
-			case 'constant':
-				return expression.value
-			case 'variable': {
-				const value = bindings[expression.name]
-				if (value === undefined) throw new Error(`Unbound variable: ${expression.name}`)
-				return value
-			}
-			case 'operation': {
-				const operator = expression.operator
-				const left = this.#evaluate(expression.left, bindings)
-				if (
-					operator === 'round' ||
-					operator === 'ceil' ||
-					operator === 'floor' ||
-					operator === 'abs'
-				) {
-					return applyOperation(operator, left, 0)
-				}
-				if (expression.right === undefined) {
-					throw new Error(`Operation "${operator}" has no right side`)
-				}
-				return applyOperation(operator, left, this.#evaluate(expression.right, bindings))
-			}
-			default:
-				throw new Error('Unknown expression form')
+	// Unary operations ignore `right`; a binary operation with no right operand and an unknown
+	// operation refuse. An unbound variable refuses only when an equation solves for it, because
+	// any other is a fault of the input.
+	#evaluate(
+		expression: SymbolicExpression,
+		bindings: Readonly<Record<string, number>>,
+		targets: ReadonlySet<string>,
+	): Result<number, ReasonRefusal | undefined> {
+		if (expression.form === 'constant') return success(expression.value)
+		if (expression.form === 'variable') {
+			const { name } = expression
+			const value = bindings[name]
+			if (value !== undefined) return success(value)
+			return failure(targets.has(name) ? { cause: 'unsolved', key: name } : undefined)
 		}
+		const { operator } = expression
+		const left = this.#evaluate(expression.left, bindings, targets)
+		if (!isSuccess(left)) return left
+		if (!isMathOperation(operator)) return failure({ cause: 'operator', operator })
+		if (operator === 'round' || operator === 'ceil' || operator === 'floor' || operator === 'abs') {
+			return success(applyOperation(operator, left.value, 0))
+		}
+		if (expression.right === undefined) return failure({ cause: 'definition', operator })
+		const right = this.#evaluate(expression.right, bindings, targets)
+		if (!isSuccess(right)) return right
+		return success(applyOperation(operator, left.value, right.value))
 	}
 }

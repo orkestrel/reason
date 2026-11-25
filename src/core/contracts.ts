@@ -6,6 +6,7 @@ import {
 	logicalResultShape,
 	quantitativeDefinitionShape,
 	quantitativeResultShape,
+	reasonRefusalShape,
 	resultShape,
 	symbolicResultShape,
 } from './shapers.js'
@@ -28,6 +29,9 @@ export const quantitativeDefinitionContract: ContractInterface<unknown> = create
  */
 export const deductiveDefinitionContract: ContractInterface<unknown> =
 	createContract(deductiveDefinitionShape)
+
+/** Publishes a `ReasonRefusal`'s JSON projection as a contract, read through `projectRefusal`. */
+export const reasonRefusalContract: ContractInterface<unknown> = createContract(reasonRefusalShape)
 
 /** Publishes any `ReasonResult`'s JSON projection as a contract, read through `projectResult`. */
 export const resultContract: ContractInterface<unknown> = createContract(resultShape)

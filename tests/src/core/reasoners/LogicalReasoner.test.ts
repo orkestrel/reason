@@ -15,11 +15,13 @@ import {
 	createNegatedFlag,
 	createScriptedEvaluator,
 	createShapedDefinition,
+	createOddRule,
 	SILENT_EVALUATOR,
 	THROWING_EVALUATOR,
 	EXTREME_NUMBERS,
 	expectLogical,
 	readAnswerLines,
+	readFaultTexts,
 	GENERATED_SUBJECTS,
 	generateRuleSet,
 	pickOne,
@@ -38,8 +40,10 @@ import {
 } from '@orkestrel/contract'
 import {
 	createAtom,
+	createCheck,
 	createCompound,
 	createDefinitionBuilder,
+	createEvaluator,
 	createLogicalDefinition,
 	createLogicalReasoner,
 	createQuantitativeDefinition,
@@ -347,7 +351,7 @@ describe('LogicalReasoner — forward chaining', () => {
 		expect(result.count).toBe(2)
 		expect(result.conclusion).toBe('unread')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Forward chaining did not settle within depth 1'])
+		expect(result.refusals).toEqual([{ cause: 'depth', depth: 1 }])
 	})
 
 	it('depth 0 derives nothing, so anything left to derive refuses', () => {
@@ -365,7 +369,7 @@ describe('LogicalReasoner — forward chaining', () => {
 		expect(truncated.trace).toEqual([])
 		expect(truncated.count).toBe(1)
 		expect(truncated.conclusion).toBe('unread')
-		expect(truncated.errors).toEqual(['Forward chaining did not settle within depth 0'])
+		expect(truncated.refusals).toEqual([{ cause: 'depth', depth: 0 }])
 
 		// A directly-satisfied rule still reads met, and its unwritten conclusion still refuses.
 		const direct = createLogicalDefinition('d', 'd', [derivationRule('ra', 'a', true, 'b')], {
@@ -451,7 +455,7 @@ describe('LogicalReasoner — forward chaining', () => {
 			id: 'r1',
 			state: 'met',
 			premises: ['met'],
-			checks: [{ field: 'a', state: 'met', actual: true }],
+			checks: [{ check: createCheck('a', 'equals', true), state: 'met', actual: true }],
 		})
 		expect(Object.hasOwn(requireValue(result.rules[0], 'missing rule result'), 'conclusion')).toBe(
 			false,
@@ -712,7 +716,7 @@ describe('LogicalReasoner — backward chaining', () => {
 		)
 		const result = expectLogical(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Rule "vac" has no premises'])
+		expect(result.refusals).toEqual([{ cause: 'definition', rule: 'vac' }])
 		expect(result.conclusion).toBe('unread')
 		expect(result.rules).toEqual([])
 	})
@@ -734,7 +738,7 @@ describe('LogicalReasoner — backward chaining', () => {
 			]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Rule "r1" has no premises'])
+		expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r1' }])
 		// The valid sibling still proves; the malformed rule is absent from results.
 		expect(result.rules.map((entry) => entry.id)).toEqual(['ok'])
 		expect(result.count).toBe(1)
@@ -748,7 +752,7 @@ describe('LogicalReasoner — degenerate rules & malformed shapes', () => {
 		])
 		const result = expectLogical(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('Rule "r1" has no premises')
+		expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r1' }])
 		expect(result.rules).toHaveLength(0)
 	})
 
@@ -760,7 +764,7 @@ describe('LogicalReasoner — degenerate rules & malformed shapes', () => {
 		const result = expectLogical(reasoner.reason({ a: true }, definition))
 		expect(result.rules.map((entry) => entry.state)).toEqual(['met'])
 		expect(result.count).toBe(1)
-		expect(result.errors).toEqual(['Rule "dup" has no premises'])
+		expect(result.refusals).toEqual([{ cause: 'definition', rule: 'dup' }])
 	})
 
 	it('a conclusion-less rule errors and is excluded (forward and backward)', () => {
@@ -776,7 +780,7 @@ describe('LogicalReasoner — degenerate rules & malformed shapes', () => {
 				{ ...malformed, strategy: 'forward' },
 			]),
 		)
-		expect(forward.errors).toContain('Rule "r1" has no conclusion')
+		expect(forward.refusals).toEqual([{ cause: 'definition', rule: 'r1' }])
 
 		const backward = expectLogical(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
@@ -784,7 +788,7 @@ describe('LogicalReasoner — degenerate rules & malformed shapes', () => {
 				{ ...malformed, strategy: 'backward' },
 			]),
 		)
-		expect(backward.errors).toContain('Rule "r1" has no conclusion')
+		expect(backward.refusals).toEqual([{ cause: 'definition', rule: 'r1' }])
 	})
 
 	it('MISMATCH: the wrong reasoning THROWS a coded ReasonError with context', () => {
@@ -805,7 +809,7 @@ describe('LogicalReasoner — degenerate rules & malformed shapes', () => {
 			]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Definition must have a "rules" array'])
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 })
 
@@ -821,7 +825,7 @@ describe('LogicalReasoner — forward depth-boundary sweep (6-hop chain)', () =>
 		// Final overlay {k0..k4} fires r1..r5; r6 (needs k5) reads unread.
 		expect(result.count).toBe(5)
 		expect(result.conclusion).toBe('unread')
-		expect(result.errors).toEqual(['Forward chaining did not settle within depth 4'])
+		expect(result.refusals).toEqual([{ cause: 'depth', depth: 4 }])
 	})
 
 	it('depth N-1 (5) refuses: r6 reads met off k5, but k6 was never derived', () => {
@@ -833,7 +837,7 @@ describe('LogicalReasoner — forward depth-boundary sweep (6-hop chain)', () =>
 		// …so although the final evaluation reads k5 and r6 reads met, the run has not settled.
 		expect(result.count).toBe(6)
 		expect(result.conclusion).toBe('unread')
-		expect(result.errors).toEqual(['Forward chaining did not settle within depth 5'])
+		expect(result.refusals).toEqual([{ cause: 'depth', depth: 5 }])
 	})
 
 	it('depth exactly N (6) derives the full chain and settles, since observing that costs no depth', () => {
@@ -868,7 +872,7 @@ describe('LogicalReasoner — two rules concluding different values', () => {
 		)
 		const result = expectLogical(reasoner.reason({ flag: true }, oscillating))
 		expect(result.trace.filter((entry) => entry.includes('derived: x=')).length).toBe(1)
-		expect(result.errors).toEqual(['Rule "setX2" concludes a second value for "x"'])
+		expect(result.refusals).toEqual([{ cause: 'conflict', rule: 'setX2', key: 'x', actual: 2 }])
 		expect(result.success).toBe(false)
 		expect(result.count).toBe(2)
 		expect(result.conclusion).toBe('unread')
@@ -934,7 +938,7 @@ describe('LogicalReasoner — empty premises read alike in both strategies', () 
 			reasoner.reason({}, createLogicalDefinition('d', 'd', [emptyRule])),
 		)
 		expect(forward.success).toBe(false)
-		expect(forward.errors).toEqual(['Rule "vac" has no premises'])
+		expect(forward.refusals).toEqual([{ cause: 'definition', rule: 'vac' }])
 		expect(forward.rules).toEqual([])
 		expect(forward.conclusion).toBe('unread')
 
@@ -942,7 +946,7 @@ describe('LogicalReasoner — empty premises read alike in both strategies', () 
 			reasoner.reason({}, createLogicalDefinition('d', 'd', [emptyRule], { strategy: 'backward' })),
 		)
 		expect(backward.success).toBe(false)
-		expect(backward.errors).toEqual(['Rule "vac" has no premises'])
+		expect(backward.refusals).toEqual([{ cause: 'definition', rule: 'vac' }])
 		expect(backward.conclusion).toBe('unread')
 		expect(backward.rules).toEqual([])
 	})
@@ -1076,8 +1080,7 @@ describe('LogicalReasoner — backward depth-cap enforcement (sub-goal proving)'
 		const result = expectLogical(reasoner.reason({ k0: true }, definition))
 		expect(result.conclusion).toBe('unread')
 		expect(result.success).toBe(false)
-		expect(result.errors.length).toBeGreaterThan(0)
-		expect(result.errors).toEqual(['Backward chaining did not settle within depth 3'])
+		expect(result.refusals).toEqual([{ cause: 'depth', depth: 3 }])
 		expect(result.trace).toContain('Proof: rule "r6" not established (depth 0)')
 		expect(result.trace).toContain('Proof: stopped at "k2", depth 3')
 		// r5 is proved once, under r6, so its one line carries the depth that proof reached.
@@ -1111,13 +1114,54 @@ describe('LogicalReasoner — sparse compound operands', () => {
 			const result = expectLogical(reasoner.reason({ a }, definition))
 			expect(result.conclusion).toBe('unread')
 			expect(result.count).toBe(0)
-			expect(result.errors).toEqual(['Rule "r1" has a malformed premise'])
+			expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r1' }])
 		}
 	})
 })
 
+describe('LogicalReasoner — a rule that cannot run refuses before any rule runs', () => {
+	const ok = createAtom('ok', 'equals', true)
+	const cycle: Record<string, unknown> = { form: 'compound', operator: 'and' }
+	cycle.operands = [cycle]
+
+	it.each<readonly [string, unknown, object]>([
+		['a null premise', { id: 'r', premises: [null], conclusion: ok }, { rule: 'r' }],
+		['premises that are no list', { id: 'r', premises: 'ab', conclusion: ok }, { rule: 'r' }],
+		[
+			'an atom with no check',
+			{ id: 'r', premises: [{ form: 'atom' }], conclusion: ok },
+			{ rule: 'r' },
+		],
+		['an unknown form', { id: 'r', premises: [{ form: 'odd' }], conclusion: ok }, { rule: 'r' }],
+		[
+			'a premise that reaches itself',
+			{ id: 'r', premises: [cycle], conclusion: ok },
+			{ rule: 'r' },
+		],
+		[
+			'a conclusion that reaches itself',
+			{ id: 'r', premises: [ok], conclusion: cycle },
+			{ rule: 'r' },
+		],
+		['no id', { premises: [ok], conclusion: ok }, { index: 0 }],
+	])('%s', (_label, rule, located) => {
+		const definition = {
+			reasoning: 'logical',
+			id: 'd',
+			name: 'd',
+			strategy: 'forward',
+			rules: [rule],
+		}
+		const result = expectLogical(
+			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{}, definition]),
+		)
+		expect(result.refusals).toEqual([{ cause: 'definition', ...located }])
+		expect(result.rules).toEqual([])
+	})
+})
+
 describe('LogicalReasoner — sparse / junk rules array', () => {
-	it('a sparse rules array forward-chains using only the present rules', () => {
+	it('a sparse rules array chains the present rules, and refuses', () => {
 		const sparseRules = sparse<Rule>(3, [
 			[0, derivationRule('r1', 'a', true, 'x1')],
 			[2, derivationRule('r2', 'b', true, 'x2')],
@@ -1126,7 +1170,8 @@ describe('LogicalReasoner — sparse / junk rules array', () => {
 
 		const result = expectLogical(reasoner.reason({ a: true, b: true }, definition))
 		expect(result.count).toBe(2)
-		expect(result.conclusion).toBe('met')
+		expect(result.conclusion).toBe('unread')
+		expect(result.refusals).toEqual([{ cause: 'definition', index: 1 }])
 	})
 
 	it('a rules array containing null does not throw — it evaluates from the usable rules', () => {
@@ -1147,7 +1192,7 @@ describe('LogicalReasoner — sparse / junk rules array', () => {
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{ a: true, b: true }, definition]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Rule at index 1 is malformed'])
+		expect(result.refusals).toEqual([{ cause: 'definition', index: 1 }])
 		expect(result.count).toBe(2)
 		expect(result.conclusion).toBe('unread')
 	})
@@ -1170,7 +1215,7 @@ describe('LogicalReasoner — sparse / junk rules array', () => {
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{ a: true, b: true }, definition]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Rule at index 1 is malformed'])
+		expect(result.refusals).toEqual([{ cause: 'definition', index: 1 }])
 		expect(result.count).toBe(2)
 		expect(result.conclusion).toBe('unread')
 	})
@@ -1264,7 +1309,7 @@ describe.each(['forward', 'backward'] as const)(
 			const result = reasonRules({ age: 15 }, rules, strategy)
 			expect(result.conclusion).toBe('unmet')
 			expect(result.success).toBe(true)
-			expect(result.errors).toEqual([])
+			expect(result.refusals).toEqual([])
 			expect(result.faults.map((fault) => fault.path)).toEqual([])
 		})
 
@@ -1282,7 +1327,8 @@ describe.each(['forward', 'backward'] as const)(
 			expect(result.conclusion).toBe('unread')
 			expect(result.success).toBe(false)
 			expect(result.count).toBe(0)
-			expect(result.errors).toEqual(['credit: missing; expected number'])
+			expect(result.refusals).toEqual([])
+			expect(readFaultTexts(result)).toEqual(['credit: missing; expected number'])
 			expect(result.faults.map((fault) => fault.path)).toEqual(['credit'])
 		})
 
@@ -1291,7 +1337,8 @@ describe.each(['forward', 'backward'] as const)(
 			const result = reasonRules({}, rules, strategy)
 			expect(result.conclusion).toBe('unread')
 			expect(result.success).toBe(false)
-			expect(result.errors).toEqual(['credit: missing; expected number'])
+			expect(result.refusals).toEqual([])
+			expect(readFaultTexts(result)).toEqual(['credit: missing; expected number'])
 			expect(result.faults.map((fault) => fault.path)).toEqual(['credit'])
 		})
 
@@ -1308,7 +1355,8 @@ describe.each(['forward', 'backward'] as const)(
 				createRule('b', [credit], createAtom('y', 'equals', true)),
 			]
 			const result = reasonRules({}, rules, strategy)
-			expect(result.errors).toEqual(['credit: missing; expected number'])
+			expect(result.refusals).toEqual([])
+			expect(readFaultTexts(result)).toEqual(['credit: missing; expected number'])
 			expect(result.faults.map((fault) => fault.path)).toEqual(['credit'])
 		})
 
@@ -1319,7 +1367,7 @@ describe.each(['forward', 'backward'] as const)(
 			]
 			const result = reasonRules({}, rules, strategy)
 			expect(result.conclusion).toBe('unread')
-			expect(result.errors).toEqual(['age: missing; expected number'])
+			expect(readFaultTexts(result)).toEqual(['age: missing; expected number'])
 			expect(result.faults.map((fault) => fault.path)).toEqual(['age'])
 		})
 
@@ -1329,7 +1377,7 @@ describe.each(['forward', 'backward'] as const)(
 			expect(result.conclusion).toBe('unread')
 			expect(result.success).toBe(false)
 			expect(result.rules).toEqual([])
-			expect(result.errors).toEqual(['Subject supplies conclusion "adult"'])
+			expect(result.refusals).toEqual([{ cause: 'supplied', key: 'adult' }])
 		})
 
 		it('a rule that holds with a wrong arity connective refuses as malformed', () => {
@@ -1347,7 +1395,7 @@ describe.each(['forward', 'backward'] as const)(
 			]
 			const result = reasonRules({ a: true, b: true }, rules, strategy)
 			expect(result.conclusion).toBe('unread')
-			expect(result.errors).toEqual(['Rule "r" has a malformed premise'])
+			expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r' }])
 		})
 	},
 )
@@ -1392,7 +1440,7 @@ describe.each(['forward', 'backward'] as const)(
 			]
 			const result = reasonRules({}, rules, strategy)
 			expect(result.conclusion).toBe('unread')
-			expect(result.errors).toEqual(['x: missing; expected number'])
+			expect(readFaultTexts(result)).toEqual(['x: missing; expected number'])
 			expect(result.faults.map((fault) => fault.path)).toEqual(['x'])
 		})
 
@@ -1411,7 +1459,7 @@ describe.each(['forward', 'backward'] as const)(
 			]
 			const result = reasonRules({}, rules, strategy)
 			expect(result.conclusion).toBe('unread')
-			expect(result.errors).toEqual(['x: missing; expected number'])
+			expect(readFaultTexts(result)).toEqual(['x: missing; expected number'])
 			expect(result.faults.map((fault) => fault.path)).toEqual(['x'])
 		})
 
@@ -1424,8 +1472,8 @@ describe.each(['forward', 'backward'] as const)(
 			expect(result.conclusion).toBe('unread')
 			expect(result.success).toBe(false)
 			expect(result.faults.map((fault) => fault.path)).toEqual([])
-			expect(result.errors).toEqual([
-				'Rule "r" reads conclusion "score" with "above", and no rule concluded a value',
+			expect(result.refusals).toEqual([
+				{ cause: 'comparison', rule: 'r', operator: 'above', key: 'score' },
 			])
 		})
 
@@ -1452,8 +1500,8 @@ describe.each(['forward', 'backward'] as const)(
 			]
 			const result = reasonRules({ age: 25 }, rules, strategy)
 			expect(result.rules.map((rule) => rule.checks)).toEqual([
-				[{ field: 'age', state: 'met', actual: 25 }],
-				[{ field: 'adult', state: 'met', actual: true }],
+				[{ check: createCheck('age', 'from', 18), state: 'met', actual: 25 }],
+				[{ check: createCheck('adult', 'equals', true), state: 'met', actual: true }],
 			])
 		})
 	},
@@ -1477,9 +1525,9 @@ describe('LogicalReasoner — a cycle through negation', () => {
 		const result = reasonRules({}, rules, 'forward')
 		expect(result.conclusion).toBe('unread')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual([
-			'Unstratified: rule "ra" concludes "a", which a fired rule read as closed',
-			'Unstratified: rule "rb" concludes "b", which a fired rule read as closed',
+		expect(result.refusals).toEqual([
+			{ cause: 'order', rule: 'ra', key: 'a' },
+			{ cause: 'order', rule: 'rb', key: 'b' },
 		])
 	})
 
@@ -1487,7 +1535,7 @@ describe('LogicalReasoner — a cycle through negation', () => {
 		const result = reasonRules({}, rules, 'backward')
 		expect(result.conclusion).toBe('unread')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(reasonRules({}, rules, 'forward').errors)
+		expect(result.refusals).toEqual(reasonRules({}, rules, 'forward').refusals)
 	})
 
 	it('validate leaves a positive cycle and a negation off any cycle alone', () => {
@@ -1723,7 +1771,7 @@ describe.each(['forward', 'backward'] as const)(
 			const result = reasonRules({}, rules, strategy)
 			const states = Object.fromEntries(result.rules.map((rule) => [rule.id, rule.state]))
 			expect(states).toEqual({ a: 'unmet', b: 'unmet', c: 'met', e: 'unmet' })
-			expect(result.errors).toEqual([])
+			expect(result.refusals).toEqual([])
 		})
 
 		it('a cycle waiting on a real leaf holds what stands on it, and derives nothing', () => {
@@ -1741,7 +1789,7 @@ describe.each(['forward', 'backward'] as const)(
 				'unread',
 			])
 			expect(result.count).toBe(0)
-			expect(result.errors).toEqual(['x: missing; expected number'])
+			expect(readFaultTexts(result)).toEqual(['x: missing; expected number'])
 		})
 	},
 )
@@ -1759,7 +1807,7 @@ describe.each(['forward', 'backward'] as const)(
 			const result = reasonRules({ x: 0 }, rules, strategy)
 			expect(result.rules.map((rule) => rule.state)).toEqual(['unmet', 'unread', 'unread'])
 			expect(result.count).toBe(0)
-			expect(result.errors).toEqual(['y: missing; expected number'])
+			expect(readFaultTexts(result)).toEqual(['y: missing; expected number'])
 		})
 
 		it('both unmet close it, so the negation reads met', () => {
@@ -1810,7 +1858,40 @@ describe('LogicalReasoner — an evaluator it was handed', () => {
 		])
 		const result = expectLogical(custom.reason({ a: 5 }, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Chaining failed: boom'])
+		expect(result.refusals).toEqual([{ cause: 'thrown', rule: 'r', message: 'boom' }])
+		expect(result.rules).toEqual([{ id: 'r', state: 'unread', premises: ['unread'], checks: [] }])
+	})
+
+	it('one that answers with no state is malformed, and the run names no input', () => {
+		const custom = invokeUnchecked<LogicalReasoner>(undefined, createLogicalReasoner, [
+			{ evaluator: SILENT_EVALUATOR },
+		])
+		const result = expectLogical(custom.reason({ a: 5 }, definition))
+		expect(result.faults).toEqual([])
+		expect(result.refusals).toEqual([
+			{ cause: 'malformed', rule: 'r', operator: 'above', field: 'a' },
+		])
+	})
+
+	it('a rule that throws refuses alone, and the rules beside it answer', () => {
+		const custom = createLogicalReasoner({
+			evaluator: {
+				id: 'half',
+				evaluate(check, subject) {
+					if (check.field === 'a') throw new Error('boom')
+					return createEvaluator().evaluate(check, subject)
+				},
+				batch: () => [],
+			},
+		})
+		const both = createLogicalDefinition('d', 'd', [
+			...definition.rules,
+			createRule('s', [createAtom('b', 'above', 1)], createAtom('done', 'equals', true)),
+		])
+		const result = expectLogical(custom.reason({ a: 5, b: 5 }, both))
+		expect(result.rules.map((entry) => entry.state)).toEqual(['unread', 'met'])
+		expect(result.refusals).toEqual([{ cause: 'thrown', rule: 'r', message: 'boom' }])
+		expect(result.conclusion).toBe('unread')
 	})
 })
 
@@ -1821,7 +1902,7 @@ describe('LogicalReasoner — a conclusion key named __proto__', () => {
 			createFlagRule('r', 'ok', [createFlagAtom('__proto__')]),
 		]
 		const result = reasonRules({ x: 5 }, rules)
-		expect(result.errors).toEqual([])
+		expect(result.refusals).toEqual([])
 		expect(result.conclusion).toBe('met')
 	})
 })
@@ -1833,7 +1914,7 @@ describe('LogicalReasoner — one key spelled two ways', () => {
 			createFlagRule('r', 'ok', [createFlagAtom(['a', 'b'])]),
 		]
 		const result = reasonRules({ x: 0, a: { b: true } }, rules)
-		expect(result.errors).toEqual(['Subject supplies conclusion "a.b"'])
+		expect(result.refusals).toEqual([{ cause: 'supplied', key: 'a.b' }])
 	})
 })
 
@@ -1886,7 +1967,8 @@ describe('LogicalReasoner — the fault channel', () => {
 		expect(result.faults).toEqual([
 			{ reason: 'type', path: 'credit', expected: 'number', received: '"700"' },
 		])
-		expect(result.errors).toEqual(['credit: type; expected number; received "700"'])
+		expect(result.refusals).toEqual([])
+		expect(readFaultTexts(result)).toEqual(['credit: type; expected number; received "700"'])
 	})
 
 	it('names the kind the expected value needs', () => {
@@ -1914,9 +1996,9 @@ describe('LogicalReasoner — the fault channel', () => {
 		])
 	})
 
-	it('holds one string per fault, and a settled run has neither', () => {
+	it('a settled run has no refusal and no fault', () => {
 		const result = reasonRules({ credit: 700 }, [rule])
-		expect(result).toMatchObject({ errors: [], faults: [], repairs: [], defaulted: [] })
+		expect(result).toMatchObject({ refusals: [], faults: [], repairs: [], defaulted: [] })
 	})
 
 	it('an array path stays the path the rule read', () => {
@@ -2047,8 +2129,13 @@ describe.each(['forward', 'backward'] as const)(
 			[createAtom('score', 'above', 18)],
 			createAtom('ok', 'equals', true),
 		)
-		const message =
-			'Rule "ok" reads conclusion "score" with "above", and its value cannot be read that way'
+		const refusal = {
+			cause: 'comparison',
+			rule: 'ok',
+			operator: 'above',
+			key: 'score',
+			actual: '30',
+		}
 
 		it('refuses, even with a later rule met', () => {
 			const done = createRule('done', [seed], createAtom('done', 'equals', true))
@@ -2056,13 +2143,13 @@ describe.each(['forward', 'backward'] as const)(
 			expect(result.rules.map((rule) => rule.state)).toEqual(['met', 'unread', 'met'])
 			expect(result.success).toBe(false)
 			expect(result.conclusion).toBe('unread')
-			expect(result.errors).toEqual([message])
+			expect(result.refusals).toEqual([refusal])
 		})
 
 		it('refuses when the unread rule is the last', () => {
 			const result = reasonRules({ seed: true }, [score, ok], strategy)
 			expect(result.success).toBe(false)
-			expect(result.errors).toEqual([message])
+			expect(result.refusals).toEqual([refusal])
 		})
 
 		it('names no input, because none is missing', () => {
@@ -2073,8 +2160,20 @@ describe.each(['forward', 'backward'] as const)(
 			const result = reasonRules({ seed: false }, [score, ok], strategy)
 			expect(result.success).toBe(false)
 			expect(result.rules.map((rule) => rule.state)).toEqual(['unmet', 'unread'])
-			expect(result.errors).toEqual([
-				'Rule "ok" reads conclusion "score" with "above", and no rule concluded a value',
+			expect(result.refusals).toEqual([
+				{ cause: 'comparison', rule: 'ok', operator: 'above', key: 'score' },
+			])
+		})
+
+		it('an operator the engine does not know is its own cause, on an input and on a conclusion', () => {
+			const input = reasonRules({ seed: true, a: 1 }, [score, createOddRule('a')], strategy)
+			expect(input.faults).toEqual([])
+			expect(input.refusals).toEqual([
+				{ cause: 'operator', rule: 'odd', operator: 'odd', field: 'a' },
+			])
+			const derived = reasonRules({ seed: true }, [score, createOddRule('score')], strategy)
+			expect(derived.refusals).toEqual([
+				{ cause: 'operator', rule: 'odd', operator: 'odd', key: 'score' },
 			])
 		})
 	},
@@ -2159,7 +2258,7 @@ describe('LogicalReasoner — one answer from either strategy', () => {
 			reasoner.reason({ seed: true }, { ...definition, strategy: 'backward' }),
 		)
 		expect(forward.count).toBe(count)
-		expect(backward.errors).toEqual([])
+		expect(backward.refusals).toEqual([])
 		expect(backward.success).toBe(true)
 		expect(backward.count).toBe(count)
 		expect(backward.rules).toEqual(forward.rules)
@@ -2193,7 +2292,7 @@ describe('LogicalReasoner — one answer from either strategy', () => {
 		expect(backward.success).toBe(forward.success)
 		expect(backward.rules).toEqual(forward.rules)
 		expect(backward.count).toBe(forward.count)
-		expect(backward.errors).toEqual(forward.errors)
+		expect(backward.refusals).toEqual(forward.refusals)
 		expect(readAnswerLines(backward.trace)).toEqual(readAnswerLines(forward.trace))
 		expect(backwardReads.reads.slice(0, forwardReads.reads.length)).toEqual(forwardReads.reads)
 	})
@@ -2220,11 +2319,9 @@ describe('LogicalReasoner — one answer from either strategy', () => {
 		)
 		const backward = reasonRules({}, [rule], 'backward')
 		expect(backward.rules.map((entry) => entry.state)).toEqual(['met'])
-		expect(backward.errors).toEqual([
-			'Unstratified: rule "a" concludes "a", which a fired rule read as closed',
-		])
+		expect(backward.refusals).toEqual([{ cause: 'order', rule: 'a', key: 'a' }])
 		expect(backward.trace).toContain('Proof: rule "a" not established (depth 0)')
-		expect(reasonRules({}, [rule], 'forward').errors).toEqual(backward.errors)
+		expect(reasonRules({}, [rule], 'forward').refusals).toEqual(backward.refusals)
 	})
 
 	it('validate accepts most of the generated rule sets, and the row below reads the rest too', () => {
@@ -2253,7 +2350,7 @@ describe('LogicalReasoner — one answer from either strategy', () => {
 				expect(backward.faults).toEqual(forward.faults)
 				expect(backward.success).toBe(forward.success)
 				expect(backward.count).toBe(forward.count)
-				expect(readAnswerLines(backward.errors)).toEqual(readAnswerLines(forward.errors))
+				expect(backward.refusals).toEqual(forward.refusals)
 				expect(readAnswerLines(backward.trace)).toEqual(readAnswerLines(forward.trace))
 				expect(forward.success && forward.rules.some((rule) => rule.state === 'unread')).toBe(false)
 				expect(forward.success && forward.conclusion === 'unread').toBe(false)

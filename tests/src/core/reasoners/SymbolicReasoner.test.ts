@@ -7,7 +7,9 @@ import {
 	deepAddition,
 	EXTREME_NUMBERS,
 	expectSymbolic,
+	HOSTILE_VALUE,
 	INTEGER_KEY_SUBJECT,
+	readFaultTexts,
 	sequence,
 	sparse,
 	TRICKY_KEYS,
@@ -166,7 +168,7 @@ describe('SymbolicReasoner — reason (evaluation)', () => {
 		])
 		const refused = expectSymbolic(reasoner.reason({ x: 7 }, bare))
 		expect(refused.success).toBe(false)
-		expect(refused.errors).toEqual(['Equation "e1": Operation "add" has no right side'])
+		expect(refused.refusals).toEqual([{ cause: 'definition', equation: 'e1', operator: 'add' }])
 		expect(refused.solutions).toEqual({})
 		expect(reasoner.validate(bare).errors).toEqual(['Operation "add" has no right side'])
 	})
@@ -300,7 +302,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 
 		const unbound = expectSymbolic(reasoner.reason({ x: 'hello' }, definition))
 		expect(unbound.success).toBe(false)
-		expect(unbound.errors).toEqual(['x: type; expected number; received "hello"'])
+		expect(readFaultTexts(unbound)).toEqual(['x: type; expected number; received "hello"'])
 		expect(unbound.faults.map((fault) => fault.path)).toEqual(['x'])
 	})
 
@@ -310,7 +312,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		])
 		const result = expectSymbolic(reasoner.reason({ x: Number.NaN }, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received NaN'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received NaN'])
 	})
 
 	it('the id subject field is traceability, not data — it never binds', () => {
@@ -319,7 +321,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		])
 		const result = expectSymbolic(reasoner.reason({ id: 5 }, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['id: type; expected number; received 5'])
+		expect(readFaultTexts(result)).toEqual(['id: type; expected number; received 5'])
 	})
 
 	it('only the SUBJECT id is skipped — definition.variables may carry an id key', () => {
@@ -358,7 +360,8 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": Unbound variable: x'])
+		expect(result.refusals).toEqual([{ cause: 'unsolved', equation: 'e1', key: 'x' }])
+		expect(result.faults).toEqual([])
 	})
 })
 
@@ -426,9 +429,9 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain(
-			'Equation "e1": Cannot isolate "x" through non-invertible operation "power"',
-		)
+		expect(result.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'power' },
+		])
 	})
 
 	it('a target on BOTH operands of one operation fails that equation', () => {
@@ -442,7 +445,9 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors[0]).toContain('variable appears on both sides of "add"')
+		expect(result.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'add' },
+		])
 	})
 
 	it('isolating through multiply-by-zero yields the non-finite error (x·0 = 5)', () => {
@@ -456,7 +461,9 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (NaN)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
 	})
 
 	it('inverting a divide-by-zero yields the non-finite error, not a bogus x = 0 (x / 0 = 5)', () => {
@@ -470,7 +477,9 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (NaN)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
 		expect('x' in result.solutions).toBe(false)
 	})
 })
@@ -482,9 +491,10 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: missing; expected number'])
+		expect(readFaultTexts(result)).toEqual(['x: missing; expected number'])
 		expect(result.faults.map((fault) => fault.path)).toEqual(['x'])
-		expect(result.trace).toContain('Equation "e1": FAILED — Unbound variable: x')
+		expect(result.refusals).toEqual([])
+		expect(result.trace).toContain('Equation "e1": FAILED — unbound variable')
 	})
 
 	it('division by zero is a non-finite error result, not Infinity', () => {
@@ -498,7 +508,9 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('Equation "e1": produced non-finite value (NaN)')
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
 		expect(result.trace).toContain('Equation "e1": FAILED — produced non-finite value (NaN)')
 	})
 
@@ -529,7 +541,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 			]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('Equation "e1": Unknown operator: modulo')
+		expect(result.refusals).toEqual([{ cause: 'operator', equation: 'e1', operator: 'modulo' }])
 	})
 
 	it('continues past a failed equation — later solutions are retained', () => {
@@ -557,7 +569,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		)
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['unbound: missing; expected number'])
+		expect(readFaultTexts(result)).toEqual(['unbound: missing; expected number'])
 		// The target was bound BEFORE the run — solutions read final bindings.
 		expect(result.solutions).toEqual({ a: 7 })
 	})
@@ -648,7 +660,7 @@ describe('SymbolicReasoner — mismatch vs malformed shape', () => {
 			]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Definition must have an "equations" array'])
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 })
 
@@ -837,7 +849,7 @@ describe('SymbolicReasoner — full-operator evaluation', () => {
 			])
 			const result = expectSymbolic(reasoner.reason({}, definition))
 			expect(result.success).toBe(false)
-			expect(result.errors).toEqual([`Equation "e1": Operation "${operator}" has no right side`])
+			expect(result.refusals).toEqual([{ cause: 'definition', equation: 'e1', operator }])
 			expect(result.solutions).toEqual({})
 		}
 	})
@@ -907,7 +919,9 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (Infinity)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.POSITIVE_INFINITY },
+		])
 		expect(result.trace).toContain('Equation "e1": FAILED — produced non-finite value (Infinity)')
 		expect('x' in result.solutions).toBe(false)
 	})
@@ -923,7 +937,9 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (Infinity)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.POSITIVE_INFINITY },
+		])
 	})
 
 	it('rounding overflow is a post-round non-finite error, not a bound Infinity (constant 1e308)', () => {
@@ -935,7 +951,9 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		// 1e308 is finite, but roundTo(1e308, 4) overflows to Infinity; the finite gate
 		// now runs AFTER rounding, so the equation fails instead of binding Infinity.
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (Infinity)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.POSITIVE_INFINITY },
+		])
 		expect(result.trace).toContain('Equation "e1": FAILED — produced non-finite value (Infinity)')
 		expect('x' in result.solutions).toBe(false)
 	})
@@ -1130,7 +1148,9 @@ describe('SymbolicReasoner — unicode & adversarial variable names', () => {
 		// no own key is created; reading `__proto__` yields Object.prototype — a non-number that
 		// trips the non-finite guard as "[object Object]". A prototype-key hazard; flagged, not fixed.
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value ([object Object])'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'y', actual: Object.prototype },
+		])
 	})
 })
 
@@ -1171,6 +1191,110 @@ describe('SymbolicReasoner — large equation list', () => {
 	})
 })
 
+describe('SymbolicReasoner — bindings, and the variables that stay unbound', () => {
+	it('bindings hold the seeds and the subject before any equation solved', () => {
+		const definition = createSymbolicDefinition(
+			'd',
+			'd',
+			[
+				createEquation('e1', createVariable('a'), createConstant(10), 'a'),
+				createEquation('e2', createVariable('y'), createVariable('b'), 'y'),
+			],
+			{ variables: { a: 1, b: 2 } },
+		)
+		const result = expectSymbolic(reasoner.reason({ id: 7, b: 3, c: 'no' }, definition))
+		expect(result.bindings).toEqual({ a: 1, b: 3 })
+		expect(result.solutions).toEqual({ a: 10, y: 3 })
+	})
+
+	it('a target no equation has solved yet refuses, beside a fault for the field that is missing', () => {
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createVariable('x'),
+				createOperation('add', createVariable('y'), createVariable('rate')),
+				'x',
+			),
+			createEquation('e2', createVariable('y'), createConstant(1), 'y'),
+		])
+		const result = expectSymbolic(reasoner.reason({}, definition))
+		expect(result.refusals).toEqual([{ cause: 'unsolved', equation: 'e1', key: 'y' }])
+		expect(readFaultTexts(result)).toEqual(['rate: missing; expected number'])
+	})
+
+	it('a seed that is no number is a malformed part, and binds nothing', () => {
+		const definition = {
+			...createSymbolicDefinition('d', 'd', [
+				createEquation('e1', createVariable('y'), createConstant(1), 'y'),
+			]),
+			variables: { a: 'x' },
+		}
+		const result = expectSymbolic(
+			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{}, definition]),
+		)
+		expect(result.refusals).toEqual([{ cause: 'definition', key: 'a' }])
+		expect(result.bindings).toEqual({})
+	})
+
+	it('a subject that throws on being read refuses as thrown', () => {
+		const definition = createSymbolicDefinition('d', 'd', [])
+		const result = expectSymbolic(reasoner.reason(HOSTILE_VALUE, definition))
+		expect(result.refusals).toEqual([{ cause: 'thrown', message: 'boom' }])
+	})
+})
+
+describe('SymbolicReasoner — an equation that cannot run refuses, and is never dropped', () => {
+	const side = createVariable('x')
+	const cycle: Record<string, unknown> = { form: 'operation', operator: 'abs' }
+	cycle.left = cycle
+
+	it.each<readonly [string, unknown, object]>([
+		['no left side', { id: 'e', target: 'x', right: side }, { equation: 'e' }],
+		['a null right side', { id: 'e', target: 'x', left: side, right: null }, { equation: 'e' }],
+		[
+			'an unknown form',
+			{ id: 'e', target: 'x', left: side, right: { form: 'odd' } },
+			{ equation: 'e' },
+		],
+		[
+			'a side that reaches itself',
+			{ id: 'e', target: 'x', left: side, right: cycle },
+			{ equation: 'e' },
+		],
+		['no target', { id: 'e', left: side, right: side }, { equation: 'e' }],
+		['no id', { target: 'x', left: side, right: side }, { index: 0 }],
+		['no record', null, { index: 0 }],
+	])('%s', (_label, equation, located) => {
+		const definition = {
+			reasoning: 'symbolic',
+			id: 'd',
+			name: 'd',
+			variables: {},
+			equations: [equation],
+		}
+		const result = expectSymbolic(
+			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{ x: 1 }, definition]),
+		)
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', ...located }])
+		expect(result.faults).toEqual([])
+	})
+
+	it('a tree too deep to evaluate passed its guard, and refuses as thrown', () => {
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e',
+				createVariable('y'),
+				deepAddition(100_000, createConstant(1), createConstant(1)),
+				'y',
+			),
+		])
+		const result = expectSymbolic(reasoner.reason({}, definition))
+		expect(result.refusals).toHaveLength(1)
+		expect(result.refusals[0]).toMatchObject({ cause: 'thrown', equation: 'e' })
+	})
+})
+
 describe('SymbolicReasoner — sparse equations array', () => {
 	it('a sparse equations array solves the present equations and refuses', () => {
 		const equations = sparse<Equation>(3, [
@@ -1181,7 +1305,7 @@ describe('SymbolicReasoner — sparse equations array', () => {
 			reasoner.reason({}, createSymbolicDefinition('d', 'd', equations)),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation at index 1 is malformed'])
+		expect(result.refusals).toEqual([{ cause: 'definition', index: 1 }])
 		expect(result.solutions).toEqual({ x: 5, y: 7 })
 	})
 })
@@ -1198,7 +1322,9 @@ describe('SymbolicReasoner — divide-by-zero inversion (zero guards)', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (NaN)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
 		// NaN is NEVER bound (the finite guard `continue`s before binding), so x is absent.
 		expect('x' in result.solutions).toBe(false)
 	})
@@ -1214,7 +1340,9 @@ describe('SymbolicReasoner — divide-by-zero inversion (zero guards)', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (NaN)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
 		expect('x' in result.solutions).toBe(false)
 	})
 })
@@ -1223,50 +1351,50 @@ describe('SymbolicReasoner — the binding site reads a finite number and nothin
 	it('exponential-notation string "1e3" never binds', () => {
 		const result = evaluateSubjectBinding('1e3')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received "1e3"'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "1e3"'])
 	})
 
 	it('hex-notation string "0x10" never binds', () => {
 		const result = evaluateSubjectBinding('0x10')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received "0x10"'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "0x10"'])
 	})
 
 	it('a numeric string with surrounding spaces never binds', () => {
 		const result = evaluateSubjectBinding(' 42 ')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received " 42 "'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received " 42 "'])
 	})
 
 	it('an empty string never binds', () => {
 		const result = evaluateSubjectBinding('')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received ""'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received ""'])
 	})
 
 	it('a whitespace-only string never binds', () => {
 		const result = evaluateSubjectBinding('   ')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received "   "'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "   "'])
 	})
 
 	it('the string "Infinity" never binds (finite guard rejects it)', () => {
 		const result = evaluateSubjectBinding('Infinity')
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received "Infinity"'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "Infinity"'])
 	})
 
 	it('a boolean true never binds — never coerced to 1', () => {
 		const result = evaluateSubjectBinding(true)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['x: type; expected number; received true'])
+		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received true'])
 	})
 
 	it('a bigint value never binds', () => {
 		const result = evaluateSubjectBinding(9007199254740993n)
 		expect(result.success).toBe(false)
 		expect(result.faults.map((fault) => fault.reason)).toEqual(['type'])
-		expect(result.errors).toHaveLength(1)
+		expect(result.refusals).toEqual([])
 	})
 })
 
@@ -1282,7 +1410,8 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": Unbound variable: x'])
+		expect(result.refusals).toEqual([{ cause: 'unsolved', equation: 'e1', key: 'x' }])
+		expect(result.faults).toEqual([])
 	})
 
 	it('a target on both operands of a single "multiply" fails with the exact appears-on-both-sides text', () => {
@@ -1296,8 +1425,8 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual([
-			'Equation "e1": Cannot isolate "x" — variable appears on both sides of "multiply"',
+		expect(result.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'multiply' },
 		])
 	})
 
@@ -1307,8 +1436,8 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual([
-			'Equation "e1": Cannot isolate "x" through non-invertible operation "abs"',
+		expect(result.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'abs' },
 		])
 	})
 
@@ -1328,7 +1457,9 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Equation "e1": produced non-finite value (NaN)'])
+		expect(result.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
 		expect('x' in result.solutions).toBe(false)
 	})
 })
@@ -1459,9 +1590,10 @@ describe('SymbolicReasoner — assignment before trace failure', () => {
 			),
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
-		expect(result.solutions).toEqual({ x: 5, y: 6 })
-		expect(result.errors).toEqual(['Equation "first": trace read failed'])
+		expect(result.solutions).toEqual({})
+		expect(result.refusals).toEqual([{ cause: 'thrown', index: 0, message: 'trace read failed' }])
+		expect(readFaultTexts(result)).toEqual(['x: missing; expected number'])
 		expect(result.success).toBe(false)
-		expect(reads.calls).toEqual([[], [], []])
+		expect(reads.calls).toEqual([[]])
 	})
 })

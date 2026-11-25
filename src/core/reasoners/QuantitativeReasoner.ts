@@ -1,6 +1,7 @@
 import type { AuditFault } from '@orkestrel/contract'
 import type {
 	AggregatorInterface,
+	CheckResult,
 	Definition,
 	EvaluatorInterface,
 	Factor,
@@ -9,6 +10,7 @@ import type {
 	GroupResult,
 	QuantitativeReasonerOptions,
 	Reasoning,
+	ReasonRefusal,
 	ReasonResult,
 	ReasonValidationResult,
 	ReasonerInterface,
@@ -16,12 +18,14 @@ import type {
 	CalculatorInterface,
 } from '../types.js'
 import {
-	describeFaults,
+	attempt,
+	errorToMessage,
 	isArray,
 	isFiniteNumber,
+	isNumber,
 	isObject,
-	preview,
-	resolveField,
+	isString,
+	isSuccess,
 } from '@orkestrel/contract'
 import {
 	buildRefusedResult,
@@ -45,7 +49,16 @@ import { SubjectDoor } from '../SubjectDoor.js'
 import { Evaluator } from '../operators/Evaluator.js'
 import { Calculator } from '../operators/Calculator.js'
 import { Aggregator } from '../operators/Aggregator.js'
-import { isFactorGroup, isLookupKey, isQuantitativeDefinition } from '../validators.js'
+import {
+	isAggregation,
+	isCheckState,
+	isComparison,
+	isFactorGroup,
+	isLookupKey,
+	isMathOperation,
+	isQuantitativeDefinition,
+	isRunnableFactor,
+} from '../validators.js'
 
 /**
  * Performs factor-based numeric scoring.
@@ -57,15 +70,15 @@ import { isFactorGroup, isLookupKey, isQuantitativeDefinition } from '../validat
  * order; a `strict` group is all-or-nothing; a group's value is its `base` plus
  * the weighted aggregation of its applied factors, clamped (never rounded); the
  * definition's value is its `base` plus the unweighted aggregation of the
- * applied groups' values, clamped, then rounded to `precision`. An unread field,
- * an unmet check on a `required` factor, or a non-finite value appends an error
- * (`success: false`) without aborting — the numeric `value` is still computed, and
- * is no answer then. An unread field also joins `faults`. The definition-level value
- * is finite-checked after rounding: a non-finite aggregate (a `minimum` / `maximum`
- * over zero applied groups) appends an error while the `NaN` stays visible in `value`.
- * A field or range source reads a finite number and nothing else. Lookup sources read
- * only the table's own keys. A definition with a `shape` admits its subject through the
- * door first. Nothing mutates its inputs; fully deterministic.
+ * applied groups' values, clamped, then rounded to `precision`. An unmet check on a
+ * `required` factor, a non-finite value, a part the engine cannot run, or an evaluator
+ * that contradicts its contract joins `refusals`, and an unread field joins `faults`. Either
+ * makes `success` false without aborting — the numeric `value` is still computed, and
+ * is no answer then. The definition-level value is finite-checked after rounding: a
+ * non-finite aggregate (a `minimum` / `maximum` over zero applied groups) refuses while the
+ * `NaN` stays visible in `value`. A field or range source reads a finite number and nothing
+ * else. Lookup sources read only the table's own keys. A definition with a `shape` admits
+ * its subject through the door first. Nothing mutates its inputs; fully deterministic.
  *
  * @example
  * ```ts
@@ -175,18 +188,7 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		// Runtime never assumes validate() ran — a malformed shape is a failure
 		// result, not a throw.
 		if (!isArray(definition.groups)) {
-			return {
-				reasoning: 'quantitative',
-				value: 0,
-				groups: [],
-				count: 0,
-				success: false,
-				trace: [],
-				errors: ['Definition must have a "groups" array'],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			}
+			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
 		}
 
 		const admission = this.#door.admit(subject, definition.shape)
@@ -194,56 +196,81 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		if (admitted === undefined) return buildRefusedResult(definition, admission)
 
 		const trace: string[] = []
-		const errors: string[] = []
+		const refusals: ReasonRefusal[] = []
 		const leaves: AuditFault[] = []
-		if (definition.groups.length === 0) errors.push('Definition must have at least one group')
-		const groupResults = definition.groups.flatMap((group, index) => {
-			if (!isObject(group)) {
-				errors.push(`Group at index ${String(index)} is malformed`)
-				return []
-			}
-			if (group.enabled === false) {
-				trace.push(`Skipped group "${group.id}" (disabled)`)
-				return []
-			}
-			return [this.#evaluateGroup(group, admitted, trace, errors, leaves)]
+		if (definition.groups.length === 0) refusals.push({ cause: 'definition' })
+		const groupResults = Array.from(definition.groups).flatMap((group, index) => {
+			// The backstop: a group that throws refuses alone.
+			const ran = attempt(() =>
+				this.#selectGroup(group, index, trace, refusals).map((entry) =>
+					this.#evaluateGroup(entry, admitted, trace, refusals, leaves),
+				),
+			)
+			if (isSuccess(ran)) return ran.value
+			refusals.push({ cause: 'thrown', index, message: errorToMessage(ran.error) })
+			return []
 		})
-		const faults = filterUniqueFaults(leaves)
-		errors.push(...faults.map((fault) => describeFaults([fault])))
 
 		const groupValues = groupResults.filter((group) => group.applied).map((group) => group.value)
 
 		const base = definition.base ?? DEFAULT_BASE
-		const raw = base + this.#aggregator.aggregate(groupValues, definition.aggregation)
+		const aggregated = attempt(() =>
+			this.#aggregator.aggregate(groupValues, definition.aggregation),
+		)
+		if (!isSuccess(aggregated)) {
+			refusals.push({ cause: 'thrown', message: errorToMessage(aggregated.error) })
+		}
+		const raw = base + (isSuccess(aggregated) ? aggregated.value : 0)
 		trace.push(
 			`Aggregated ${groupValues.length} groups with "${definition.aggregation}": base=${base}, raw=${raw}`,
 		)
 
 		const bounded = clamp(raw, definition.bounds)
-		const value = roundTo(bounded, definition.precision ?? DEFAULT_PRECISION)
+		const rounded: unknown = roundTo(bounded, definition.precision ?? DEFAULT_PRECISION)
+		const value = isNumber(rounded) ? rounded : Number.NaN
 
-		// Definition-level finite check (mirrors the factor-level formatter): a
-		// minimum / maximum over zero applied groups aggregates to NaN — that is
-		// the aggregator's deliberate "no data" signal, surfaced here as an error
-		// while the non-finite value stays visible.
+		// Definition-level finite check: a minimum / maximum over zero applied groups
+		// aggregates to NaN — that is the aggregator's deliberate "no data" signal, refused
+		// here while the non-finite value stays visible.
 		if (!isFiniteNumber(value)) {
-			const description = Number.isNaN(value) ? 'NaN' : String(value)
-			trace.push(`Definition "${definition.id}": produced non-finite value (${description})`)
-			errors.push(`Definition "${definition.id}" produced non-finite value: ${description}`)
+			trace.push(`Definition "${definition.id}": produced non-finite value (${String(value)})`)
+			refusals.push(
+				isAggregation(definition.aggregation)
+					? { cause: 'value', actual: value }
+					: { cause: 'operator', operator: String(definition.aggregation), actual: value },
+			)
 		}
 
+		const faults = filterUniqueFaults(leaves)
 		return {
 			reasoning: 'quantitative',
 			value,
 			groups: groupResults,
 			count: groupValues.length,
-			success: errors.length === 0,
+			success: refusals.length === 0 && faults.length === 0,
 			trace,
-			errors,
+			refusals,
 			faults,
 			repairs: admission.repairs,
 			defaulted: admission.defaulted,
 		}
+	}
+
+	// Keeps a group that can run: a disabled one is skipped and traced, and a malformed one
+	// refuses the run instead of quietly dropping what it would have scored.
+	#selectGroup(
+		group: FactorGroup,
+		index: number,
+		trace: string[],
+		refusals: ReasonRefusal[],
+	): readonly FactorGroup[] {
+		if (isObject(group) && group.enabled === false) {
+			trace.push(`Skipped group "${group.id}" (disabled)`)
+			return []
+		}
+		if (isObject(group) && isString(group.id)) return [group]
+		refusals.push({ cause: 'definition', index })
+		return []
 	}
 
 	// Group pipeline: stable priority sort → skip disabled → strict all-or-nothing
@@ -252,22 +279,29 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		group: FactorGroup,
 		subject: Subject,
 		trace: string[],
-		errors: string[],
+		refusals: ReasonRefusal[],
 		leaves: AuditFault[],
 	): GroupResult {
-		if (!group.factors || group.factors.length === 0) {
+		if (!isArray(group.factors) || group.factors.length === 0) {
 			trace.push(`Group "${group.id}": no factors defined`)
-			errors.push(`Group "${group.id}" has no factors`)
+			refusals.push({ cause: 'definition', group: group.id })
 			return { id: group.id, applied: false, value: group.base ?? DEFAULT_BASE, factors: [] }
 		}
 
-		const factorResults = Iterator.from(sortByPriority(group.factors))
+		const named = Iterator.from(group.factors.entries())
+			.flatMap(([index, factor]) => {
+				if (isObject(factor) && isString(factor.id)) return [factor]
+				refusals.push({ cause: 'definition', group: group.id, index })
+				return []
+			})
+			.toArray()
+		const factorResults = Iterator.from(sortByPriority(named))
 			.flatMap((factor) => {
 				if (factor.enabled === false) {
 					trace.push(`Skipped factor "${factor.id}" (disabled)`)
 					return []
 				}
-				return [this.#evaluateFactor(factor, subject, trace, errors, leaves)]
+				return [this.#containFactor(factor, group.id, subject, trace, refusals, leaves)]
 			})
 			.toArray()
 
@@ -289,22 +323,50 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		// the old `.find`) so the per-applied-factor lookup is O(1) instead of
 		// O(factors).
 		const weightById = new Map<string, number>()
-		for (const original of group.factors) {
-			if (!isObject(original)) continue
+		for (const original of named) {
 			if (!weightById.has(original.id))
 				weightById.set(original.id, original.weight ?? DEFAULT_WEIGHT)
 		}
 		const weights = appliedFactors.map((factor) => weightById.get(factor.id) ?? DEFAULT_WEIGHT)
 
 		const base = group.base ?? DEFAULT_BASE
-		const raw = base + this.#aggregator.aggregate(factorValues, group.aggregation, weights)
-		const value = clamp(raw, group.bounds)
+		const aggregated = attempt(() =>
+			this.#aggregator.aggregate(factorValues, group.aggregation, weights),
+		)
+		if (!isSuccess(aggregated)) {
+			const message = errorToMessage(aggregated.error)
+			refusals.push({ cause: 'thrown', group: group.id, message })
+			return { id: group.id, applied: false, value: base, factors: factorResults }
+		}
+		const clamped: unknown = clamp(base + aggregated.value, group.bounds)
+		const value = isNumber(clamped) ? clamped : Number.NaN
+		const applied = appliedFactors.length > 0
+		if (applied && !isFiniteNumber(value) && !isAggregation(group.aggregation)) {
+			const operator = String(group.aggregation)
+			refusals.push({ cause: 'operator', group: group.id, operator, actual: value })
+		}
 
 		trace.push(
 			`Group "${group.id}": ${appliedFactors.length}/${factorResults.length} factors applied, value=${value}`,
 		)
 
-		return { id: group.id, applied: appliedFactors.length > 0, value, factors: factorResults }
+		return { id: group.id, applied, value, factors: factorResults }
+	}
+
+	// The backstop: a factor that passed its guard and still threw refuses alone.
+	#containFactor(
+		factor: Factor,
+		group: string,
+		subject: Subject,
+		trace: string[],
+		refusals: ReasonRefusal[],
+		leaves: AuditFault[],
+	): FactorResult {
+		const ran = attempt(() => this.#evaluateFactor(factor, group, subject, trace, refusals, leaves))
+		if (isSuccess(ran)) return ran.value
+		const message = errorToMessage(ran.error)
+		refusals.push({ cause: 'thrown', group, factor: factor.id, message })
+		return { id: factor.id, applied: false, value: 0, fallback: false }
 	}
 
 	// Factor pipeline: checks gate → source resolve → finite check → transforms
@@ -314,77 +376,105 @@ export class QuantitativeReasoner implements ReasonerInterface {
 	// and an unread source refuse.
 	#evaluateFactor(
 		factor: Factor,
+		group: string,
 		subject: Subject,
 		trace: string[],
-		errors: string[],
+		refusals: ReasonRefusal[],
 		leaves: AuditFault[],
 	): FactorResult {
-		if (factor.checks && factor.checks.length > 0) {
-			const checkResults = this.#evaluator.batch(factor.checks, subject)
-			const gate = combineStates(
-				'and',
-				checkResults.map((result) => result.state),
-			)
-			if (gate !== 'met') {
-				trace.push(`Factor "${factor.id}": checks not met`)
-				if (gate === 'unmet' && factor.required) {
-					errors.push(`Required factor "${factor.id}" checks not met`)
+		const place = { group, factor: factor.id }
+		const unapplied = { id: factor.id, applied: false, value: 0, fallback: false }
+		if (!isRunnableFactor(factor)) {
+			refusals.push({ cause: 'definition', ...place })
+			return unapplied
+		}
+
+		const checks = this.#readChecks(factor, subject)
+		if (checks === undefined) {
+			refusals.push({ cause: 'malformed', ...place })
+			return unapplied
+		}
+		const checked = checks.length === 0 ? {} : { checks }
+		const gate =
+			checks.length === 0
+				? 'met'
+				: combineStates(
+						'and',
+						checks.map((result) => result.state),
+					)
+		if (gate !== 'met') {
+			trace.push(`Factor "${factor.id}": checks not met`)
+			if (gate === 'unmet' && factor.required) refusals.push({ cause: 'required', ...place })
+			for (const { check, state, actual } of gate === 'unread' ? checks : []) {
+				if (state !== 'unread') continue
+				if (isComparison(check.operator)) {
+					leaves.push(valueToFault(check.field, readExpectedKind(check), actual))
+				} else {
+					const operator: string = check.operator
+					refusals.push({ cause: 'operator', ...place, operator, field: check.field })
 				}
-				if (gate === 'unread') {
-					for (const [index, result] of checkResults.entries()) {
-						const check = factor.checks[index]
-						if (result.state !== 'unread' || check === undefined) continue
-						if (result.error === undefined) {
-							leaves.push(valueToFault(result.field, readExpectedKind(check), result.actual))
-						} else errors.push(`Factor "${factor.id}": ${result.error}`)
-					}
-				}
-				return { id: factor.id, applied: false, value: 0, checks: checkResults }
 			}
+			return { ...unapplied, ...checked }
 		}
 
 		const resolved = resolveSource(factor.source, subject, factor.fallback)
+		const read = factor.source.origin === 'static' ? {} : { actual: resolved.actual }
 		const raw = resolved.value
 		if (raw === undefined) {
 			trace.push(`Factor "${factor.id}": could not resolve source`)
-			if (factor.source && factor.source.origin !== 'static') {
-				const origin = factor.source.origin
-				const actual = resolveField(subject, factor.source.field)
+			if (factor.source.origin !== 'static') {
+				const { origin, field } = factor.source
+				const { actual } = resolved
 				// A readable value the table or bands miss, with no `fallback`, is no fault of the input.
 				if (origin === 'lookup' ? isLookupKey(actual) : isFiniteNumber(actual)) {
-					errors.push(`Factor "${factor.id}" has no value for ${preview(actual)}`)
-				} else {
-					leaves.push(
-						valueToFault(factor.source.field, origin === 'lookup' ? 'union' : 'number', actual),
-					)
-				}
-			} else errors.push(`Factor "${factor.id}" has no readable source`)
+					refusals.push({ cause: 'source', ...place, field, actual })
+				} else leaves.push(valueToFault(field, origin === 'lookup' ? 'union' : 'number', actual))
+			}
 			// `raw` is documented as absent when the source never resolved.
-			return { id: factor.id, applied: false, value: 0 }
+			return { ...unapplied, ...read, ...checked }
 		}
-		if (resolved.fallback) trace.push(`Factor "${factor.id}": took its fallback, ${raw}`)
+		const { fallback } = resolved
+		if (fallback) trace.push(`Factor "${factor.id}": took its fallback, ${raw}`)
 
 		if (!isFiniteNumber(raw)) {
-			const description = Number.isNaN(raw) ? 'NaN' : String(raw)
-			trace.push(`Factor "${factor.id}": source produced non-finite value (${description})`)
-			errors.push(`Factor "${factor.id}" produced non-finite value: ${description}`)
-			return { id: factor.id, applied: false, value: 0, raw }
+			trace.push(`Factor "${factor.id}": source produced non-finite value (${String(raw)})`)
+			refusals.push({ cause: 'value', ...place, actual: raw })
+			const held = isNumber(raw) ? { raw } : {}
+			return { ...unapplied, ...held, ...read, fallback, ...checked }
 		}
 
-		const transformed =
-			factor.transforms && factor.transforms.length > 0
-				? this.#calculator.chain(raw, factor.transforms)
-				: raw
+		const transforms = factor.transforms ?? []
+		const transformed = transforms.length > 0 ? this.#calculator.chain(raw, transforms) : raw
 		const value = clamp(transformed, factor.bounds)
 
 		if (!isFiniteNumber(value)) {
-			const description = Number.isNaN(value) ? 'NaN' : String(value)
-			trace.push(`Factor "${factor.id}": produced non-finite value (${description})`)
-			errors.push(`Factor "${factor.id}" produced non-finite value: ${description}`)
-			return { id: factor.id, applied: false, value: 0, raw }
+			trace.push(`Factor "${factor.id}": produced non-finite value (${String(value)})`)
+			const unknown = transforms.find((step) => !isMathOperation(step.operation))
+			refusals.push(
+				unknown === undefined
+					? { cause: 'value', ...place, actual: value }
+					: { cause: 'operator', ...place, operator: unknown.operation, actual: value },
+			)
+			return { ...unapplied, raw, ...read, fallback, ...checked }
 		}
 
 		trace.push(`Factor "${factor.id}": raw=${raw}, value=${value}`)
-		return { id: factor.id, applied: true, value, raw }
+		return { id: factor.id, applied: true, value, raw, ...read, fallback, ...checked }
+	}
+
+	// Reads the factor's checks as results this package owns, or `undefined` when the evaluator
+	// answered another count of results, or one with no state.
+	#readChecks(factor: Factor, subject: Subject): readonly CheckResult[] | undefined {
+		const checks = factor.checks ?? []
+		if (checks.length === 0) return []
+		const answers: unknown = this.#evaluator.batch(checks, subject)
+		if (!isArray<unknown>(answers) || answers.length !== checks.length) return undefined
+		const results = checks.flatMap((check, index): readonly CheckResult[] => {
+			const answer = answers[index]
+			if (!isObject(answer)) return []
+			const state = Reflect.get(answer, 'state')
+			return isCheckState(state) ? [{ check, state, actual: Reflect.get(answer, 'actual') }] : []
+		})
+		return results.length === checks.length ? results : undefined
 	}
 }

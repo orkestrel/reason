@@ -41,6 +41,15 @@ describe('LogicalState', () => {
 		expect(state.marked('ok')).toBe(true)
 	})
 
+	it('holds one refusal for a rule, by the rule itself', () => {
+		const rule = createRule('r', [createAtom('a', 'equals', 1)], createAtom('ok', 'equals', true))
+		const state = new LogicalState([rule])
+		expect(state.refusal(rule)).toBeUndefined()
+		state.refuse(rule, { cause: 'thrown', rule: 'r', message: 'boom' })
+		expect(state.refusal(rule)).toEqual({ cause: 'thrown', rule: 'r', message: 'boom' })
+		expect(state.refusal({ ...rule })).toBeUndefined()
+	})
+
 	it('holds a key literally named __proto__ as own data, inheriting nothing', () => {
 		const state = new LogicalState([])
 		const prototype = { inherited: true }

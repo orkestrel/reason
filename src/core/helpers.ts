@@ -16,6 +16,7 @@ import type {
 	Deduction,
 	DeductiveClearKey,
 	DeductiveDefinition,
+	DeductiveStep,
 	LogicalClearKey,
 	LogicalDefinition,
 	LogicalOperator,
@@ -23,6 +24,7 @@ import type {
 	PolarRead,
 	QuantitativeClearKey,
 	QuantitativeDefinition,
+	ReasonRefusal,
 	ReasonResult,
 	Rule,
 	ShapeRead,
@@ -59,7 +61,13 @@ import {
 	preview,
 	resolveField,
 } from '@orkestrel/contract'
-import { DEFAULT_CONFIDENCE, DEFAULT_PRIORITY, PROJECTION_NODE_LIMIT } from './constants.js'
+import {
+	DEFAULT_CONFIDENCE,
+	DEFAULT_PRIORITY,
+	PROJECTION_NODE_LIMIT,
+	SUBJECT_FACT_PREFIX,
+	SUBJECT_PREDICATE,
+} from './constants.js'
 import { ReasonError } from './errors.js'
 import {
 	isCheckState,
@@ -168,7 +176,7 @@ export function matchesBounds(value: unknown, range: unknown): boolean {
  * @remarks
  * The aggregator's "no data" answers: `sum` and `average` reduce to `0`,
  * `product` to `1`, and `minimum` / `maximum` to `NaN` — a deliberate signal
- * the quantitative reasoner surfaces as a non-finite-value error rather than a
+ * the quantitative reasoner surfaces as a non-finite-value refusal rather than a
  * silent success. An unknown aggregation from an untrusted definition is `NaN`
  * too, for the same reason.
  *
@@ -212,15 +220,15 @@ export function emptyAggregate(aggregation: Aggregation): number {
  * @param source - The factor source to resolve
  * @param subject - The subject to read from
  * @param fallback - The value an unknown key or a missing band takes
- * @returns The resolved value, absent when the source is unread, and whether `fallback` supplied it
+ * @returns The resolved value, absent when the source is unread, what its field held, and whether `fallback` supplied the value
  *
  * @example
  * ```ts
  * import { createFieldSource, createLookupSource, resolveSource } from '@src/core'
  *
- * resolveSource(createFieldSource('age'), { age: 30 })                      // { value: 30, fallback: false }
- * resolveSource(createFieldSource('age'), { age: '30' }, 1)                 // { fallback: false } — unread
- * resolveSource(createLookupSource('state', { CA: 5 }), { state: 'NY' }, 1) // { value: 1, fallback: true }
+ * resolveSource(createFieldSource('age'), { age: 30 })                      // { value: 30, actual: 30, fallback: false }
+ * resolveSource(createFieldSource('age'), { age: '30' }, 1)                 // { actual: '30', fallback: false } — unread
+ * resolveSource(createLookupSource('state', { CA: 5 }), { state: 'NY' }, 1) // { value: 1, actual: 'NY', fallback: true }
  * ```
  */
 export function resolveSource(
@@ -228,35 +236,32 @@ export function resolveSource(
 	subject: Subject,
 	fallback?: number,
 ): SourceResult {
-	const unread: SourceResult = { fallback: false }
-	const missed: SourceResult = fallback === undefined ? unread : { value: fallback, fallback: true }
 	// A malformed factor may carry no source at all — unread, not a crash.
-	if (!source) return unread
+	if (!source) return { fallback: false }
+	if (source.origin === 'static') return { value: source.value, fallback: false }
+	const actual = resolveField(subject, source.field)
+	const unread: SourceResult = { actual, fallback: false }
+	const missed: SourceResult =
+		fallback === undefined ? unread : { value: fallback, actual, fallback: true }
 	switch (source.origin) {
-		case 'static':
-			return { value: source.value, fallback: false }
-		case 'field': {
-			const value = resolveField(subject, source.field)
-			return isFiniteNumber(value) ? { value, fallback: false } : unread
-		}
+		case 'field':
+			return isFiniteNumber(actual) ? { value: actual, actual, fallback: false } : unread
 		case 'lookup': {
-			const resolved = resolveField(subject, source.field)
-			if (!isLookupKey(resolved)) return unread
-			const key = String(resolved)
+			if (!isLookupKey(actual)) return unread
+			const key = String(actual)
 			const value = Object.hasOwn(source.table, key) ? source.table[key] : undefined
-			return value === undefined ? missed : { value, fallback: false }
+			return value === undefined ? missed : { value, actual, fallback: false }
 		}
 		case 'range': {
-			const value = resolveField(subject, source.field)
-			if (!isFiniteNumber(value)) return unread
+			if (!isFiniteNumber(actual)) return unread
 			for (const range of source.ranges) {
 				if (!isObject(range)) continue
 				const limit = range.bounds
 				// A band without bounds is a catch-all; an absent side is open.
-				if (!limit) return { value: range.value, fallback: false }
-				const aboveMinimum = limit.minimum === undefined || value >= limit.minimum
-				const belowMaximum = limit.maximum === undefined || value <= limit.maximum
-				if (aboveMinimum && belowMaximum) return { value: range.value, fallback: false }
+				if (!limit) return { value: range.value, actual, fallback: false }
+				const aboveMinimum = limit.minimum === undefined || actual >= limit.minimum
+				const belowMaximum = limit.maximum === undefined || actual <= limit.maximum
+				if (aboveMinimum && belowMaximum) return { value: range.value, actual, fallback: false }
 			}
 			return missed
 		}
@@ -549,7 +554,7 @@ export function findDuplicates(items: ReadonlyArray<{ readonly id: string }>): r
  * Keys both stored facts and premise patterns (both are `Fact`-shaped) for
  * {@link indexByArity}: `matchFacts` already rejects an arity mismatch, so
  * narrowing a same-predicate bucket to one of the same predicate and arity only
- * excludes candidates that could never unify anyway. Only `predicate` — the
+ * excludes candidates that could never match anyway. Only `predicate` — the
  * one free-form, adversary-controlled part — is length-prefixed
  * (`length + ':' + predicate`), mirroring {@link factToKey}'s framing so a
  * predicate string embedding the `' '` delimiter can never be mistaken for a
@@ -577,7 +582,7 @@ export function factToArityKey(fact: Fact): string {
  *
  * @remarks
  * The index behind the deductive reasoner's same-predicate-and-arity join
- * scans (`#findAllBindings` / `#calculatePremiseConfidence`): `matchFacts`
+ * scans ({@link findPremiseFacts} and the premise join): `matchFacts`
  * already rejects a predicate or an arity mismatch, so restricting a premise's
  * search to its own predicate+arity bucket changes nothing but the cost — the
  * surviving matches and their append order are identical to a predicate-only
@@ -675,21 +680,23 @@ export function factToKey(fact: Fact, identities: Map<object, number>): string {
 }
 
 /**
- * Unifies a pattern fact positionally against a candidate fact — returning the
+ * Matches a pattern fact positionally against a candidate fact — returning the
  * variable bindings on success, `undefined` on mismatch.
  *
  * @remarks
- * The bidirectional unification of the deductive reasoner: a `'?'`-prefixed
- * string term on either side (pattern or candidate) is a variable that binds to
- * the opposite term (the `'?'` prefix is kept in the binding key), while
- * consistency is enforced within the match — a variable seen twice must bind the
- * same value (raw `!==`) or the whole match fails. A predicate mismatch or an
- * arity (term-count) mismatch fails immediately; non-variable terms must be
- * strictly (`===`) equal.
+ * The one-way matching of the deductive reasoner: a `'?'`-prefixed string term of
+ * the pattern is a variable that binds to the candidate's term (the `'?'` prefix is
+ * kept in the binding key), and the same string in the candidate is a constant.
+ * Consistency is enforced within the match and against the `bindings` it starts from
+ * — a bound variable's term must equal its value or the whole match fails. A
+ * predicate mismatch or an arity (term-count) mismatch fails immediately. Terms
+ * compare by {@link equalValues}, the equality dedupe uses, so a `NaN` term matches
+ * itself.
  *
  * @param pattern - The pattern fact (may carry `'?'` variables)
- * @param candidate - The candidate fact to unify against (may also carry `'?'` variables)
- * @returns A fresh bindings record, or `undefined` when they do not unify
+ * @param candidate - The candidate fact, whose every term is a constant
+ * @param bindings - The bindings the match starts from
+ * @returns A fresh record of those bindings extended, or `undefined` when they do not match
  *
  * @example
  * ```ts
@@ -697,35 +704,34 @@ export function factToKey(fact: Fact, identities: Map<object, number>): string {
  *
  * matchFacts(createFact('p', 'parent', ['?x', 'bob']), createFact('f', 'parent', ['alice', 'bob'])) // { '?x': 'alice' }
  * matchFacts(createFact('p', 'parent', ['?x']), createFact('f', 'human', ['x']))                    // undefined — predicate
+ * matchFacts(createFact('p', 'human', ['?x']), createFact('f', 'human', ['ada']), { '?x': 'bob' })  // undefined — bound
  * ```
  */
-export function matchFacts(pattern: Fact, candidate: Fact): Record<string, unknown> | undefined {
+export function matchFacts(
+	pattern: Fact,
+	candidate: Fact,
+	bindings?: Readonly<Record<string, unknown>>,
+): Record<string, unknown> | undefined {
 	if (pattern.predicate !== candidate.predicate) return undefined
 	if (pattern.terms.length !== candidate.terms.length) return undefined
 
-	const bindings = new Map<string, unknown>()
+	const found = new Map<string, unknown>()
 
 	for (const [index, patternTerm] of pattern.terms.entries()) {
 		const factTerm = candidate.terms[index]
 
-		if (isString(patternTerm) && patternTerm.startsWith('?')) {
-			if (bindings.has(patternTerm)) {
-				if (bindings.get(patternTerm) !== factTerm) return undefined
-			} else {
-				bindings.set(patternTerm, factTerm)
-			}
-		} else if (isString(factTerm) && factTerm.startsWith('?')) {
-			if (bindings.has(factTerm)) {
-				if (bindings.get(factTerm) !== patternTerm) return undefined
-			} else {
-				bindings.set(factTerm, patternTerm)
-			}
-		} else if (patternTerm !== factTerm) {
-			return undefined
+		if (!isString(patternTerm) || !patternTerm.startsWith('?')) {
+			if (!equalValues(patternTerm, factTerm)) return undefined
+		} else if (bindings !== undefined && Object.hasOwn(bindings, patternTerm)) {
+			if (!equalValues(bindings[patternTerm], factTerm)) return undefined
+		} else if (found.has(patternTerm)) {
+			if (!equalValues(found.get(patternTerm), factTerm)) return undefined
+		} else {
+			found.set(patternTerm, factTerm)
 		}
 	}
 
-	return Object.fromEntries(bindings)
+	return { ...bindings, ...Object.fromEntries(found) }
 }
 
 /**
@@ -761,46 +767,101 @@ export function instantiateFact(fact: Fact, bindings: Record<string, unknown>): 
 }
 
 /**
- * Computes the confidence a set of matched premises contributes to a derived
- * fact — the product of each premise's first matching fact's confidence.
+ * Finds the earliest known fact each premise matches under a set of bindings.
  *
  * @remarks
- * The confidence half of the deductive reasoner's forward derivation: each
- * premise is instantiated under `bindings`, then matched against its own
- * predicate+arity bucket of `index` (see {@link indexByArity}) and the first
- * match's `confidence ?? DEFAULT_CONFIDENCE` multiplies into the running
- * product. A premise with no match contributes nothing, so an empty premise set
- * yields `1`. Bucket append order is preserved, so the first bucket match is
- * the same fact a full linear scan would find. The deduction's own
- * `confidence` is applied by the caller, not here.
+ * Each premise is matched against its own predicate+arity bucket of `index` (see
+ * {@link indexByArity}), whose append order is preserved, so the first bucket match is
+ * the same fact a full linear scan would find. A premise with no match gives no fact.
  *
- * @param premises - The premise patterns to score
+ * @param premises - The premise patterns, in order
  * @param index - The live predicate+arity fact index to match against
- * @param bindings - The variable bindings the premises are instantiated under
- * @returns The product of the matched premise facts' confidences
+ * @param bindings - The variable bindings the premises are matched under
+ * @returns The matched facts, in premise order
  *
  * @example
  * ```ts
- * import { computePremiseConfidence, createFact, indexByArity } from '@src/core'
+ * import { createFact, findPremiseFacts, indexByArity } from '@src/core'
  *
- * const index = indexByArity([createFact('f1', 'human', ['socrates'], 0.5)])
- * computePremiseConfidence([createFact('p1', 'human', ['?x'])], index, {}) // 0.5
+ * const index = indexByArity([createFact('f1', 'human', ['ada']), createFact('f2', 'human', ['bob'])])
+ * findPremiseFacts([createFact('p1', 'human', ['?x'])], index, { '?x': 'bob' })[0]?.id // 'f2'
  * ```
  */
-export function computePremiseConfidence(
+export function findPremiseFacts(
 	premises: readonly Fact[],
 	index: ReadonlyMap<string, readonly Fact[]>,
-	bindings: Record<string, unknown>,
-): number {
-	return Iterator.from(premises).reduce((confidence, premise) => {
-		const instantiated = instantiateFact(premise, bindings)
-		for (const candidate of index.get(factToArityKey(premise)) ?? []) {
-			if (matchFacts(instantiated, candidate)) {
-				return confidence * (candidate.confidence ?? DEFAULT_CONFIDENCE)
-			}
-		}
-		return confidence
-	}, 1)
+	bindings: Readonly<Record<string, unknown>>,
+): readonly Fact[] {
+	return Iterator.from(premises)
+		.flatMap((premise) =>
+			Iterator.from(index.get(factToArityKey(premise)) ?? [])
+				.filter((fact) => matchFacts(premise, fact, bindings) !== undefined)
+				.take(1),
+		)
+		.toArray()
+}
+
+/**
+ * Computes the confidence a set of matched premise facts contributes to a derived
+ * fact — the product of their confidences.
+ *
+ * @remarks
+ * A fact with no `confidence` contributes `DEFAULT_CONFIDENCE`, and an empty list yields
+ * `1`. The deduction's own `confidence` is applied by the caller, not here.
+ *
+ * @param facts - The facts the premises matched, as {@link findPremiseFacts} gives them
+ * @returns The product of the facts' confidences
+ *
+ * @example
+ * ```ts
+ * import { computePremiseConfidence, createFact } from '@src/core'
+ *
+ * computePremiseConfidence([createFact('f1', 'human', ['socrates'], 0.5)]) // 0.5
+ * ```
+ */
+export function computePremiseConfidence(facts: readonly Fact[]): number {
+	return facts.reduce((confidence, fact) => confidence * (fact.confidence ?? DEFAULT_CONFIDENCE), 1)
+}
+
+/**
+ * Collects a goal's step and each step it rests on from a derivation's log.
+ *
+ * @remarks
+ * One backward pass over the log: a step is kept when a step already kept rests on its
+ * fact, so no step is kept twice and nothing recurses. A premise no step derives is a
+ * stated or subject fact.
+ *
+ * @param goal - The goal's step, an entry of `log`
+ * @param log - The derivation's steps, in derivation order
+ * @param identities - The reference-identity ledger the derivation deduped under (see {@link termToKey})
+ * @returns The kept steps, in derivation order, the goal last
+ *
+ * @example
+ * ```ts
+ * import { collectProofSteps, createFact } from '@src/core'
+ *
+ * const stated = createFact('f', 'p', ['a'])
+ * const first = { fact: createFact('c1', 'q', ['a']), deduction: 'd1', premises: [stated] }
+ * const aside = { fact: createFact('c2', 'r', ['a']), deduction: 'd2', premises: [stated] }
+ * const goal = { fact: createFact('c3', 's', ['a']), deduction: 'd3', premises: [first.fact] }
+ * collectProofSteps(goal, [first, aside, goal], new Map()) // [first, goal]
+ * ```
+ */
+export function collectProofSteps(
+	goal: DeductiveStep,
+	log: readonly DeductiveStep[],
+	identities: Map<object, number>,
+): readonly DeductiveStep[] {
+	const needed = new Set([factToKey(goal.fact, identities)])
+	return log
+		.slice(0, log.indexOf(goal) + 1)
+		.toReversed()
+		.filter((step) => {
+			if (!needed.has(factToKey(step.fact, identities))) return false
+			for (const premise of step.premises) needed.add(factToKey(premise, identities))
+			return true
+		})
+		.toReversed()
 }
 
 /**
@@ -835,8 +896,8 @@ export function subjectToFacts(subject: Subject): {
 		if (isObject(value)) return []
 
 		const fact: Fact = {
-			id: `subject:${key}`,
-			predicate: 'has',
+			id: `${SUBJECT_FACT_PREFIX}${key}`,
+			predicate: SUBJECT_PREDICATE,
 			terms: [key, value],
 			confidence: DEFAULT_CONFIDENCE,
 		}
@@ -857,10 +918,9 @@ export function subjectToFacts(subject: Subject): {
  * @remarks
  * The unbound names are the `'?'`-prefixed variables a deduction's conclusion
  * introduces that no premise binds. The authoring-time footgun probe behind
- * `DeductiveReasoner.validate`'s unbound-variable warning: backward proving
- * establishes each premise independently with no cross-premise binding
- * consistency, so a conclusion term that no premise's `terms` ever names stays
- * uninstantiated in the derived fact. Gathers the `?`-prefixed string terms of
+ * `DeductiveReasoner.validate`'s unbound-variable warning: a conclusion term that no
+ * premise's `terms` ever names stays uninstantiated in the derived fact, where it is a
+ * constant like any other. Gathers the `?`-prefixed string terms of
  * `conclusion.terms`, subtracts every `?`-prefixed string term appearing in any
  * premise's `terms`, and returns the remainder once each, in the conclusion's
  * authored order.
@@ -1118,7 +1178,7 @@ export function resolveOperand(operation: MathOperation, operand?: number): numb
 	return operation === 'multiply' || operation === 'divide' || operation === 'power' ? 1 : 0
 }
 
-// === Logical conclusion extraction & error results
+// === Logical conclusion extraction & refused results
 
 /**
  * Returns every atom leaf of an expression tree, depth-first, left-to-right.
@@ -1200,99 +1260,68 @@ export function extractConclusions(expression: Expression): Record<string, unkno
  * definition's reasoning.
  *
  * @remarks
- * The `bail: false` fallback of the `Reason` orchestrator: when a reasoner
- * throws and bail is off, the throw becomes an empty failure result carrying the
- * message as its sole `errors` entry. Each reasoning gets its own zero-valued
- * shape (`quantitative` → `value: 0` / empty `groups`; `logical` → `conclusion:
- * 'unread'` / empty `rules`; `symbolic` → empty `solutions`; `deductive` → empty
- * `derived`), always with `success: false` and an empty `trace`.
+ * The result of a run that refused before any part ran: a subject the door refused, a
+ * definition with no list to run, and a reasoner's throw under `bail: false`. Each reasoning
+ * gets its own zero-valued shape (`quantitative` → `value: 0` / empty `groups`; `logical` →
+ * `conclusion: 'unread'` / empty `rules`; `symbolic` → empty `solutions` / `bindings`;
+ * `deductive` → empty `derived`), always with `success: false` and an empty `trace`.
  *
  * @param definition - The definition whose reasoning selects the result shape
- * @param message - The error message to carry as the result's sole `errors` entry
+ * @param refusal - The refusals and the faults the result carries
  * @returns A fresh failure result of the matching reasoning
- *
- * @example
- * ```ts
- * import { buildErrorResult, createLogicalDefinition } from '@src/core'
- *
- * const result = buildErrorResult(createLogicalDefinition('e', 'E', []), 'boom')
- * // { reasoning: 'logical', state: 'unread', rules: [], count: 0, success: false, trace: [], errors: ['boom'], unread: [] }
- * ```
- */
-export function buildErrorResult(definition: Definition, message: string): ReasonResult {
-	switch (definition.reasoning) {
-		case 'quantitative':
-			return {
-				reasoning: 'quantitative',
-				value: 0,
-				groups: [],
-				count: 0,
-				success: false,
-				trace: [],
-				errors: [message],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			}
-		case 'logical':
-			return {
-				reasoning: 'logical',
-				conclusion: 'unread',
-				rules: [],
-				count: 0,
-				success: false,
-				trace: [],
-				errors: [message],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			}
-		case 'symbolic':
-			return {
-				reasoning: 'symbolic',
-				solutions: {},
-				success: false,
-				trace: [],
-				errors: [message],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			}
-		case 'deductive':
-			return {
-				reasoning: 'deductive',
-				derived: [],
-				success: false,
-				trace: [],
-				errors: [message],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			}
-	}
-}
-
-/**
- * Builds the empty failure result for a subject the door refused.
- *
- * @param definition - The definition whose reasoning shapes the result
- * @param admission - The refusal
- * @returns A failure result carrying the refusal's errors and faults
  *
  * @example
  * ```ts
  * import { buildRefusedResult, createLogicalDefinition } from '@src/core'
  *
- * const refusal = { faults: [], repairs: [], defaulted: [], errors: ['no'] }
- * buildRefusedResult(createLogicalDefinition('d', 'd', []), refusal).errors // ['no']
+ * const refusal = { refusals: [{ cause: 'thrown', message: 'no' }], faults: [] } as const
+ * buildRefusedResult(createLogicalDefinition('d', 'd', []), refusal).refusals // [{ cause: 'thrown', message: 'no' }]
  * ```
  */
 export function buildRefusedResult(
 	definition: Definition,
-	admission: SubjectAdmission,
+	refusal: Pick<SubjectAdmission, 'faults' | 'refusals'>,
 ): ReasonResult {
-	const { faults, errors } = admission
-	return { ...buildErrorResult(definition, ''), faults, errors }
+	const refused = {
+		success: false,
+		trace: [],
+		refusals: refusal.refusals,
+		faults: refusal.faults,
+		repairs: [],
+		defaulted: [],
+	}
+	switch (definition.reasoning) {
+		case 'quantitative':
+			return { reasoning: 'quantitative', value: 0, groups: [], count: 0, ...refused }
+		case 'logical':
+			return { reasoning: 'logical', conclusion: 'unread', rules: [], count: 0, ...refused }
+		case 'symbolic':
+			return { reasoning: 'symbolic', solutions: {}, bindings: {}, ...refused }
+		case 'deductive':
+			return { reasoning: 'deductive', derived: [], ...refused }
+	}
+}
+
+/**
+ * Copies refusals with one enclosing part's id opening each one's `path`.
+ *
+ * @param refusals - The refusals of the enclosed part
+ * @param part - The enclosing part's id
+ * @returns Fresh refusals, in order, each located under `part`
+ *
+ * @example
+ * ```ts
+ * import { nestRefusals } from '@src/core'
+ *
+ * nestRefusals([{ cause: 'depth', depth: 10 }], 'tier')         // [{ cause: 'depth', depth: 10, path: ['tier'] }]
+ * nestRefusals([{ cause: 'required', path: ['auto'] }], 'fees') // [{ cause: 'required', path: ['fees', 'auto'] }]
+ * ```
+ */
+export function nestRefusals(
+	refusals: readonly ReasonRefusal[],
+	part: string,
+): readonly ReasonRefusal[] {
+	return refusals.map((refusal) => ({ ...refusal, path: [part, ...(refusal.path ?? [])] }))
 }
 
 /**
@@ -1662,13 +1691,16 @@ export function projectValue(
  * ```
  */
 export function projectResult(result: ReasonResult): JSONValue | undefined {
-	// Each `actual` spends its own budget, so one huge value cannot starve the result around it.
+	// Each authored or read value spends its own budget, so one huge value cannot starve the
+	// result around it, and neither can a long list of facts.
 	const unlimited = { left: Number.POSITIVE_INFINITY }
+	const refusals = result.refusals.map((refusal) => projectRefusal(refusal))
 	switch (result.reasoning) {
 		case 'logical':
 			return projectValue(
 				{
 					...result,
+					refusals,
 					rules: result.rules.map((rule) => ({
 						...rule,
 						checks: rule.checks.map((check) => projectCheck(check)),
@@ -1681,10 +1713,12 @@ export function projectResult(result: ReasonResult): JSONValue | undefined {
 			return projectValue(
 				{
 					...result,
+					refusals,
 					groups: result.groups.map((group) => ({
 						...group,
 						factors: group.factors.map((factor) => ({
 							...factor,
+							actual: projectValue(factor.actual),
 							...(factor.checks === undefined
 								? {}
 								: { checks: factor.checks.map((check) => projectCheck(check)) }),
@@ -1694,29 +1728,112 @@ export function projectResult(result: ReasonResult): JSONValue | undefined {
 				new Set(),
 				unlimited,
 			)
-		default:
-			return projectValue(result)
+		case 'symbolic':
+			return projectValue({ ...result, refusals }, new Set(), unlimited)
+		case 'deductive':
+			return projectValue(
+				{
+					...result,
+					refusals,
+					derived: result.derived.map((fact) => projectFact(fact)),
+					...(result.proof === undefined
+						? {}
+						: { proof: result.proof.map((step) => projectStep(step)) }),
+				},
+				new Set(),
+				unlimited,
+			)
 	}
 }
 
 /**
- * Projects a check's `actual` on its own budget, omitting it when it has no JSON form.
+ * Projects a check's `actual` and expected value, each on its own budget, omitting one that has
+ * no JSON form.
  *
  * @param check - The check result
- * @returns The check result, its `actual` now JSON or absent
+ * @returns The check result, its `actual` and its check's `value` now JSON or absent
  *
  * @example
  * ```ts
- * import { projectCheck } from '@src/core'
+ * import { createCheck, projectCheck } from '@src/core'
  *
- * projectCheck({ field: 'a', state: 'unread', actual: Number.NaN }).actual // null
- * projectCheck({ field: 'a', state: 'unread', actual: undefined }).actual  // undefined
+ * const check = createCheck('a', 'above', 1)
+ * projectCheck({ check, state: 'unread', actual: Number.NaN }).actual // null
+ * projectCheck({ check, state: 'unread', actual: undefined }).actual  // undefined
  * ```
  */
 export function projectCheck(check: CheckResult): CheckResult {
-	const { actual, ...rest } = check
+	const { field, operator, value } = check.check
+	return {
+		check: { field, operator, value: projectValue(value) },
+		state: check.state,
+		actual: projectValue(check.actual),
+	}
+}
+
+/**
+ * Projects a refusal's `actual` on its own budget, omitting it when it has no JSON form.
+ *
+ * @param refusal - The refusal
+ * @returns The refusal, its `actual` now JSON or absent
+ *
+ * @example
+ * ```ts
+ * import { projectRefusal } from '@src/core'
+ *
+ * projectRefusal({ cause: 'value', factor: 'f', actual: Number.NaN }) // { cause: 'value', factor: 'f', actual: null }
+ * projectRefusal({ cause: 'depth', depth: 10 })                       // { cause: 'depth', depth: 10 }
+ * ```
+ */
+export function projectRefusal(refusal: ReasonRefusal): ReasonRefusal {
+	const { actual, ...rest } = refusal
 	const projected = projectValue(actual)
-	return projected === undefined ? { ...rest, actual: undefined } : { ...rest, actual: projected }
+	return projected === undefined ? rest : { ...rest, actual: projected }
+}
+
+/**
+ * Projects a fact's terms to JSON on their own budget, a term that has no JSON form as `null`.
+ *
+ * @param fact - The fact
+ * @returns The fact's published members, its terms now JSON
+ *
+ * @example
+ * ```ts
+ * import { createFact, projectFact } from '@src/core'
+ *
+ * projectFact(createFact('f', 'p', ['a', Number.NaN])).terms // ['a', null]
+ * ```
+ */
+export function projectFact(fact: Fact): Fact {
+	const terms = projectValue(fact.terms)
+	return {
+		id: fact.id,
+		predicate: fact.predicate,
+		terms: isArray(terms) ? terms : [],
+		...(fact.confidence === undefined ? {} : { confidence: fact.confidence }),
+	}
+}
+
+/**
+ * Projects a deductive step's facts to JSON, each on its own budget.
+ *
+ * @param step - The step
+ * @returns The step, its fact and its premises now JSON
+ *
+ * @example
+ * ```ts
+ * import { createFact, projectStep } from '@src/core'
+ *
+ * const fact = createFact('c', 'q', [undefined])
+ * projectStep({ fact, deduction: 'd', premises: [] }).fact.terms // [null]
+ * ```
+ */
+export function projectStep(step: DeductiveStep): DeductiveStep {
+	return {
+		fact: projectFact(step.fact),
+		deduction: step.deduction,
+		premises: step.premises.map((premise) => projectFact(premise)),
+	}
 }
 
 // === The door's rules
@@ -3086,8 +3203,8 @@ export function removeFact(definition: DeductiveDefinition, id: string): Deducti
  * dedup-then-insert at the end, or immediately after `target`.
  *
  * @remarks
- * Order is load-bearing: backward proving iterates in declaration order and
- * returns on first success.
+ * Order is load-bearing: the backward strategy answers with the earliest declared
+ * deduction that derived a fact.
  *
  * @param definition - The definition to insert into
  * @param deduction - The deduction to insert

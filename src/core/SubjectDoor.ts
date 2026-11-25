@@ -1,11 +1,9 @@
 import type { AuditFault, ContractInterface, ContractShape } from '@orkestrel/contract'
-import type { Subject, SubjectAdmission, SubjectDoorInterface } from './types.js'
+import type { ReasonRefusal, Subject, SubjectAdmission, SubjectDoorInterface } from './types.js'
 import {
-	describeFaults,
 	attempt,
 	createContract,
 	errorToMessage,
-	FAULT_LIMIT,
 	isRecord,
 	isSuccess,
 	repairValue,
@@ -30,40 +28,38 @@ import { findFilledPaths } from './helpers.js'
  * const shape = objectShape({ age: numberShape() })
  * door.admit({ age: '30' }, shape).subject // { age: 30 }
  * door.admit({ age: '30.0' }, shape).subject // undefined — the repair would lose the text
- * door.admit({ age: 30, agee: 1 }, shape).errors // ['agee: extra; this key is not declared, remove it']
+ * door.admit({ age: 30, agee: 1 }, shape).faults // [{ reason: 'extra', path: ['agee'] }]
  * ```
  */
 export class SubjectDoor implements SubjectDoorInterface {
 	readonly #contracts = new WeakMap<ContractShape, ContractInterface<unknown>>()
 
 	admit(subject: Subject, shape?: ContractShape): SubjectAdmission {
-		if (shape === undefined) return { subject, faults: [], repairs: [], defaulted: [], errors: [] }
+		if (shape === undefined) {
+			return { subject, faults: [], repairs: [], defaulted: [], refusals: [] }
+		}
 		const outcome = attempt(() => this.#read(subject, shape))
 		if (isSuccess(outcome)) return outcome.value
-		const message = errorToMessage(outcome.error)
-		return { faults: [], repairs: [], defaulted: [], errors: [`Subject refused: ${message}`] }
+		return this.#refuse([], [{ cause: 'thrown', message: errorToMessage(outcome.error) }])
 	}
 
 	#read(subject: Subject, shape: ContractShape): SubjectAdmission {
 		const contract = this.#compile(shape)
 		const admitted = repairValue(contract, subject)
 		if (!isSuccess(admitted)) {
-			if (admitted.error.cause !== undefined) throw admitted.error.cause
-			return this.#refuse(
-				admitted.error.faults,
-				admitted.error.faults.length >= FAULT_LIMIT
-					? [`Subject has ${String(FAULT_LIMIT)} faults or more`]
-					: [],
-			)
+			const { cause, faults } = admitted.error
+			if (cause !== undefined) throw cause
+			return this.#refuse(faults, faults.length > 0 ? [] : [{ cause: 'definition' }])
 		}
 		const { value: parsed, repairs } = admitted.value
-		if (!isRecord(parsed)) return this.#refuse([], ['Shape does not describe a record'])
+		// A shape that does not describe a record.
+		if (!isRecord(parsed)) return this.#refuse([], [{ cause: 'definition' }])
 		return {
 			subject: parsed,
 			faults: [],
 			repairs,
 			defaulted: findFilledPaths(subject, parsed),
-			errors: [],
+			refusals: [],
 		}
 	}
 
@@ -75,12 +71,7 @@ export class SubjectDoor implements SubjectDoorInterface {
 		return contract
 	}
 
-	#refuse(faults: readonly AuditFault[], errors: readonly string[] = []): SubjectAdmission {
-		return {
-			faults,
-			repairs: [],
-			defaulted: [],
-			errors: [...faults.map((fault) => describeFaults([fault])), ...errors],
-		}
+	#refuse(faults: readonly AuditFault[], refusals: readonly ReasonRefusal[]): SubjectAdmission {
+		return { faults, repairs: [], defaulted: [], refusals }
 	}
 }

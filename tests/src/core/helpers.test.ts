@@ -20,7 +20,7 @@ import {
 	sequence,
 	sparse,
 } from '../../setup.js'
-import type { CheckState, Comparison, MathOperation, Subject } from '@src/core'
+import type { Check, CheckState, Comparison, MathOperation, Subject } from '@src/core'
 import {
 	PROJECTION_NODE_LIMIT,
 	addVariable,
@@ -33,7 +33,19 @@ import {
 	appendRule,
 	applyOperation,
 	assignField,
-	buildErrorResult,
+	collectProofSteps,
+	createDeductiveReasoner,
+	createQuantitativeReasoner,
+	deductiveResultContract,
+	findPremiseFacts,
+	isReasonResult,
+	nestRefusals,
+	projectCheck,
+	projectFact,
+	projectRefusal,
+	projectResult,
+	projectStep,
+	quantitativeResultContract,
 	clamp,
 	collectConcluders,
 	collectPolarReads,
@@ -742,7 +754,7 @@ describe('factToKey — canonical fact dedup key', () => {
 	})
 })
 
-describe('matchFacts — positional unification', () => {
+describe('matchFacts — one-way positional matching', () => {
 	it('binds a pattern variable to the candidate term', () => {
 		expect(
 			matchFacts(
@@ -754,12 +766,43 @@ describe('matchFacts — positional unification', () => {
 		})
 	})
 
-	it("a '?'-variable binds from EITHER side", () => {
-		expect(
-			matchFacts(createFact('p', 'parent', ['alice']), createFact('f', 'parent', ['?y'])),
-		).toEqual({
-			'?y': 'alice',
+	it("a '?' string in the candidate is a constant, matched by the same string or a variable", () => {
+		const candidate = createFact('f', 'parent', ['?y'])
+		expect(matchFacts(createFact('p', 'parent', ['alice']), candidate)).toBeUndefined()
+		expect(matchFacts(createFact('p', 'parent', ['?x']), candidate)).toEqual({ '?x': '?y' })
+		expect(matchFacts(createFact('p', 'parent', ['?x']), candidate, { '?x': '?y' })).toEqual({
+			'?x': '?y',
 		})
+		expect(
+			matchFacts(createFact('p', 'parent', ['?x']), candidate, { '?x': 'alice' }),
+		).toBeUndefined()
+	})
+
+	it('extends the bindings it starts from, and leaves them as they were', () => {
+		const bindings = { '?x': 'alice' }
+		const pattern = createFact('p', 'parent', ['?x', '?y'])
+		expect(matchFacts(pattern, createFact('f', 'parent', ['alice', 'bob']), bindings)).toEqual({
+			'?x': 'alice',
+			'?y': 'bob',
+		})
+		expect(
+			matchFacts(pattern, createFact('f', 'parent', ['carol', 'bob']), bindings),
+		).toBeUndefined()
+		expect(bindings).toEqual({ '?x': 'alice' })
+	})
+
+	it('compares by SameValueZero, so NaN matches itself and the zeros match', () => {
+		const nan = createFact('f', 'p', [Number.NaN, 0])
+		expect(matchFacts(createFact('p', 'p', [Number.NaN, -0]), nan)).toEqual({})
+		expect(matchFacts(createFact('p', 'p', ['?x', 0]), nan, { '?x': Number.NaN })).toEqual({
+			'?x': Number.NaN,
+		})
+		expect(
+			matchFacts(
+				createFact('p', 'p', ['?x', '?x']),
+				createFact('f', 'p', [Number.NaN, Number.NaN]),
+			),
+		).toEqual({ '?x': Number.NaN })
 	})
 
 	it('a constant mismatch fails to unify', () => {
@@ -1060,29 +1103,42 @@ describe('resolveSource — one factor source against a subject', () => {
 	})
 
 	it('reads a field source as a finite number and nothing else, whatever the fallback', () => {
-		const unread = { fallback: false }
 		expect(resolveSource(createFieldSource('age'), { age: 30 })).toEqual({
 			value: 30,
+			actual: 30,
 			fallback: false,
 		})
-		expect(resolveSource(createFieldSource('age'), { age: 'old' }, 7)).toEqual(unread)
-		expect(resolveSource(createFieldSource('age'), { age: '30' }, 7)).toEqual(unread)
-		expect(resolveSource(createFieldSource('age'), { age: Number.NaN }, 7)).toEqual(unread)
-		expect(resolveSource(createFieldSource('age'), {}, 7)).toEqual(unread)
+		for (const age of ['old', '30', Number.NaN, undefined]) {
+			expect(resolveSource(createFieldSource('age'), { age }, 7)).toEqual({
+				actual: age,
+				fallback: false,
+			})
+		}
+		expect(resolveSource(createFieldSource('age'), {}, 7)).toEqual({ fallback: false })
 	})
 
 	it('reads only OWN lookup table keys, and takes the fallback only on a readable miss', () => {
 		const source = createLookupSource('state', { CA: 5 })
-		const unread = { fallback: false }
-		expect(resolveSource(source, { state: 'CA' })).toEqual({ value: 5, fallback: false })
-		expect(resolveSource(source, { state: 'NY' }, 1)).toEqual({ value: 1, fallback: true })
-		expect(resolveSource(source, { state: 'NY' })).toEqual(unread)
-		expect(resolveSource(source, { state: 'toString' }, 1)).toEqual({ value: 1, fallback: true })
-		expect(resolveSource(source, { state: null }, 1)).toEqual(unread)
-		expect(resolveSource(source, {}, 1)).toEqual(unread)
-		expect(resolveSource(source, { state: ['CA'] }, 1)).toEqual(unread)
-		expect(resolveSource(source, { state: {} }, 1)).toEqual(unread)
-		expect(resolveSource(source, { state: Number.NaN }, 1)).toEqual(unread)
+		expect(resolveSource(source, { state: 'CA' })).toEqual({
+			value: 5,
+			actual: 'CA',
+			fallback: false,
+		})
+		expect(resolveSource(source, { state: 'NY' }, 1)).toEqual({
+			value: 1,
+			actual: 'NY',
+			fallback: true,
+		})
+		expect(resolveSource(source, { state: 'NY' })).toEqual({ actual: 'NY', fallback: false })
+		expect(resolveSource(source, { state: 'toString' }, 1)).toEqual({
+			value: 1,
+			actual: 'toString',
+			fallback: true,
+		})
+		expect(resolveSource(source, {}, 1)).toEqual({ fallback: false })
+		for (const state of [null, ['CA'], {}, Number.NaN]) {
+			expect(resolveSource(source, { state }, 1)).toEqual({ actual: state, fallback: false })
+		}
 	})
 
 	it('scans range bands in order and takes the first match', () => {
@@ -1091,14 +1147,14 @@ describe('resolveSource — one factor source against a subject', () => {
 			{ bounds: createBounds(25, 64), value: 15 },
 			{ value: 1 },
 		])
-		expect(resolveSource(source, { age: 20 })).toEqual({ value: 30, fallback: false })
-		expect(resolveSource(source, { age: 40 })).toEqual({ value: 15, fallback: false })
-		expect(resolveSource(source, { age: 90 })).toEqual({ value: 1, fallback: false })
+		expect(resolveSource(source, { age: 20 })).toEqual({ value: 30, actual: 20, fallback: false })
+		expect(resolveSource(source, { age: 40 })).toEqual({ value: 15, actual: 40, fallback: false })
+		expect(resolveSource(source, { age: 90 })).toEqual({ value: 1, actual: 90, fallback: false })
 		expect(resolveSource(source, {}, 0)).toEqual({ fallback: false })
-		expect(resolveSource(source, { age: '20' }, 0)).toEqual({ fallback: false })
+		expect(resolveSource(source, { age: '20' }, 0)).toEqual({ actual: '20', fallback: false })
 		const gapped = createRangeSource('age', [{ bounds: createBounds(0, 10), value: 2 }])
-		expect(resolveSource(gapped, { age: 50 }, 9)).toEqual({ value: 9, fallback: true })
-		expect(resolveSource(gapped, { age: 50 })).toEqual({ fallback: false })
+		expect(resolveSource(gapped, { age: 50 }, 9)).toEqual({ value: 9, actual: 50, fallback: true })
+		expect(resolveSource(gapped, { age: 50 })).toEqual({ actual: 50, fallback: false })
 	})
 
 	it('reads a factor carrying no source at all as unread', () => {
@@ -1108,29 +1164,75 @@ describe('resolveSource — one factor source against a subject', () => {
 	})
 })
 
-describe("computePremiseConfidence — the matched premises' confidence product", () => {
-	it("multiplies the FIRST matching fact's confidence per premise", () => {
-		const index = indexByArity([
-			createFact('f1', 'human', ['socrates'], 0.5),
-			createFact('f2', 'wise', ['socrates'], 0.4),
-		])
-		const premises = [createFact('p1', 'human', ['?x']), createFact('p2', 'wise', ['?x'])]
-		expect(computePremiseConfidence(premises, index, {})).toBeCloseTo(0.2, 10)
+describe('findPremiseFacts — the earliest fact each premise matches', () => {
+	const socrates = createFact('f1', 'human', ['socrates'], 0.5)
+	const plato = createFact('f2', 'human', ['plato'], 0.25)
+	const again = createFact('f3', 'human', ['plato'], 0.1)
+	const index = indexByArity([socrates, plato, again, createFact('f4', 'wise', ['plato'])])
+	const human = createFact('p1', 'human', ['?x'])
+
+	it('gives the earliest match under the bindings, in premise order', () => {
+		expect(findPremiseFacts([human], index, {})).toEqual([socrates])
+		expect(findPremiseFacts([human], index, { '?x': 'plato' })).toEqual([plato])
+		expect(
+			findPremiseFacts([createFact('p2', 'wise', ['?x']), human], index, { '?x': 'plato' }).map(
+				(fact) => fact.id,
+			),
+		).toEqual(['f4', 'f2'])
 	})
 
-	it('contributes nothing for a premise with no match, and yields 1 for none', () => {
-		const index = indexByArity([createFact('f1', 'human', ['socrates'], 0.5)])
-		expect(computePremiseConfidence([createFact('p1', 'alive', ['?x'])], index, {})).toBe(1)
-		expect(computePremiseConfidence([], index, {})).toBe(1)
+	it('gives no fact for a premise with no match, and none for no premise', () => {
+		expect(findPremiseFacts([createFact('p', 'alive', ['?x']), human], index, {})).toEqual([
+			socrates,
+		])
+		expect(findPremiseFacts([human], index, { '?x': 'zeno' })).toEqual([])
+		expect(findPremiseFacts([], index, {})).toEqual([])
+	})
+})
+
+describe("computePremiseConfidence — the matched facts' confidence product", () => {
+	it("multiplies each fact's confidence, and reads an absent one as 1", () => {
+		expect(
+			computePremiseConfidence([
+				createFact('f1', 'human', ['socrates'], 0.5),
+				{ id: 'f2', predicate: 'wise', terms: ['socrates'] },
+				createFact('f3', 'old', ['socrates'], 0.4),
+			]),
+		).toBeCloseTo(0.2, 10)
+		expect(computePremiseConfidence([])).toBe(1)
+	})
+})
+
+describe('collectProofSteps — what a goal rests on', () => {
+	const stated = createFact('f', 'p', ['a'])
+	const low = { fact: createFact('c1', 'q', ['a']), deduction: 'd1', premises: [stated] }
+	const aside = { fact: createFact('c2', 'r', ['a']), deduction: 'd2', premises: [stated] }
+	const left = { fact: createFact('c3', 's', ['a']), deduction: 'd3', premises: [low.fact] }
+	const goal = {
+		fact: createFact('c4', 't', ['a']),
+		deduction: 'd4',
+		premises: [left.fact, low.fact],
+	}
+	const after = { fact: createFact('c5', 'u', ['a']), deduction: 'd5', premises: [goal.fact] }
+
+	it('keeps each step once, in derivation order, the goal last', () => {
+		const log = [low, aside, left, goal, after]
+		expect(collectProofSteps(goal, log, new Map())).toEqual([low, left, goal])
+		expect(collectProofSteps(low, log, new Map())).toEqual([low])
+		expect(log).toEqual([low, aside, left, goal, after])
 	})
 
-	it('instantiates each premise under the supplied bindings', () => {
-		const index = indexByArity([
-			createFact('f1', 'human', ['socrates'], 0.5),
-			createFact('f2', 'human', ['plato'], 0.25),
-		])
-		const premises = [createFact('p1', 'human', ['?x'])]
-		expect(computePremiseConfidence(premises, index, { '?x': 'plato' })).toBe(0.25)
+	it('reads an object term by its identity, under the ledger the derivation used', () => {
+		const term = { deep: 1 }
+		const twin = { deep: 1 }
+		const first = { fact: createFact('c1', 'q', [term]), deduction: 'd1', premises: [] }
+		const other = { fact: createFact('c2', 'q', [twin]), deduction: 'd2', premises: [] }
+		const top = {
+			fact: createFact('c3', 'r', []),
+			deduction: 'd3',
+			premises: [createFact('c1', 'q', [term])],
+		}
+		expect(collectProofSteps(top, [first, other, top], new Map())).toEqual([first, top])
 	})
 })
 
@@ -1232,61 +1334,51 @@ describe('extractConclusions — flatten a logical conclusion', () => {
 	})
 })
 
-describe('buildErrorResult — empty type-shaped failure result', () => {
-	it('builds the quantitative failure shape', () => {
-		expect(buildErrorResult(createQuantitativeDefinition('q', 'Q', []), 'boom')).toEqual({
-			reasoning: 'quantitative',
-			value: 0,
-			groups: [],
-			count: 0,
-			success: false,
-			trace: [],
-			errors: ['boom'],
-			faults: [],
-			repairs: [],
-			defaulted: [],
-		})
-	})
+describe('buildRefusedResult — empty type-shaped failure result', () => {
+	const fault = { reason: 'extra', path: 'x' } as const
+	const refusals = [{ cause: 'thrown', message: 'boom' }] as const
+	const rest = {
+		success: false,
+		trace: [],
+		refusals,
+		faults: [fault],
+		repairs: [],
+		defaulted: [],
+	}
 
-	it('builds the logical failure shape', () => {
-		expect(buildErrorResult(createLogicalDefinition('l', 'L', []), 'boom')).toEqual({
-			reasoning: 'logical',
-			conclusion: 'unread',
-			rules: [],
-			count: 0,
-			success: false,
-			trace: [],
-			errors: ['boom'],
-			faults: [],
-			repairs: [],
-			defaulted: [],
-		})
+	it.each([
+		[
+			createQuantitativeDefinition('q', 'Q', []),
+			{ reasoning: 'quantitative', value: 0, groups: [], count: 0 },
+		],
+		[
+			createLogicalDefinition('l', 'L', []),
+			{ reasoning: 'logical', conclusion: 'unread', rules: [], count: 0 },
+		],
+		[
+			createSymbolicDefinition('s', 'S', []),
+			{ reasoning: 'symbolic', solutions: {}, bindings: {} },
+		],
+		[createDeductiveDefinition('i', 'I', [], []), { reasoning: 'deductive', derived: [] }],
+	])('carries the refusals and the faults on the empty result of %o', (definition, shape) => {
+		const result = buildRefusedResult(definition, { refusals, faults: [fault] })
+		expect(result).toEqual({ ...shape, ...rest })
+		expect(isReasonResult(result)).toBe(true)
 	})
+})
 
-	it('builds the symbolic failure shape', () => {
-		expect(buildErrorResult(createSymbolicDefinition('s', 'S', []), 'boom')).toEqual({
-			reasoning: 'symbolic',
-			solutions: {},
-			success: false,
-			trace: [],
-			errors: ['boom'],
-			faults: [],
-			repairs: [],
-			defaulted: [],
-		})
-	})
-
-	it('builds the deductive failure shape', () => {
-		expect(buildErrorResult(createDeductiveDefinition('i', 'I', [], []), 'boom')).toEqual({
-			reasoning: 'deductive',
-			derived: [],
-			success: false,
-			trace: [],
-			errors: ['boom'],
-			faults: [],
-			repairs: [],
-			defaulted: [],
-		})
+describe('nestRefusals — the path of a composed run', () => {
+	it('opens each path with the part, and copies the rest', () => {
+		const refusals = [
+			{ cause: 'depth', depth: 10 },
+			{ cause: 'required', group: 'g', factor: 'f', path: ['auto'] },
+		] as const
+		expect(nestRefusals(refusals, 'fees')).toEqual([
+			{ cause: 'depth', depth: 10, path: ['fees'] },
+			{ cause: 'required', group: 'g', factor: 'f', path: ['fees', 'auto'] },
+		])
+		expect(nestRefusals([], 'fees')).toEqual([])
+		expect(refusals[1].path).toEqual(['auto'])
 	})
 })
 
@@ -2726,18 +2818,65 @@ describe('filterUniqueFields', () => {
 	})
 })
 
-describe('buildRefusedResult', () => {
-	it('carries the refusal on the empty result of the definition', () => {
-		const fault = { reason: 'extra', path: 'x' } as const
-		const refusal = { faults: [fault], repairs: [], defaulted: [], errors: ['no'] }
-		const result = buildRefusedResult(createLogicalDefinition('d', 'd', []), refusal)
-		expect(result).toMatchObject({
-			reasoning: 'logical',
-			conclusion: 'unread',
-			success: false,
-			errors: ['no'],
-			faults: [fault],
+describe('projectCheck, projectRefusal, projectFact, projectStep', () => {
+	it('a check keeps its state, and its value and what it read become JSON or go', () => {
+		const check = invokeUnchecked<Check>(undefined, createCheck, ['a', 'odd', Number.NaN])
+		expect(projectCheck({ check, state: 'unread', actual: 1n })).toEqual({
+			check: { field: 'a', operator: 'odd', value: null },
+			state: 'unread',
 		})
+	})
+
+	it('a refusal keeps every member but an actual JSON cannot hold', () => {
+		const refusal = { cause: 'value', group: 'g', factor: 'f', index: 2, path: ['p'] } as const
+		expect(projectRefusal({ ...refusal, actual: Number.NaN })).toEqual({
+			...refusal,
+			actual: null,
+		})
+		expect(Object.keys(projectRefusal({ ...refusal, actual: 1n }))).not.toContain('actual')
+		expect(projectRefusal(refusal)).toEqual(refusal)
+	})
+
+	it('a fact keeps its arity, a term JSON cannot hold as null', () => {
+		const fact = { ...createFact('f', 'p', [Symbol('s'), Number.NaN, { a: 1 }], 0.5), extra: 1 }
+		expect(projectFact(fact)).toEqual({
+			id: 'f',
+			predicate: 'p',
+			terms: [null, null, { a: 1 }],
+			confidence: 0.5,
+		})
+		const bare = { id: 'f', predicate: 'p', terms: [] }
+		expect(projectStep({ fact, deduction: 'd', premises: [bare] })).toEqual({
+			fact: projectFact(fact),
+			deduction: 'd',
+			premises: [bare],
+		})
+	})
+
+	it('each value spends its own budget, so one wide value leaves the next whole', () => {
+		const wide = buildSharedNest(14)
+		const definition = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g', 'sum', [
+				createLookupFactor('a', 'wide', {}),
+				createLookupFactor('b', 'code', { x: 1 }),
+			]),
+		])
+		const result = createQuantitativeReasoner().reason({ wide, code: 'x' }, definition)
+		expect(projectResult(result)).toMatchObject({
+			groups: [{ factors: [{ id: 'a' }, { id: 'b', actual: 'x' }] }],
+		})
+		expect(quantitativeResultContract.is(projectResult(result))).toBe(true)
+	})
+
+	it('a deductive result of many facts survives its projection', () => {
+		const facts = sequence(6000).map((index) => createFact(`f${index}`, 'p', [index]))
+		const result = createDeductiveReasoner().reason(
+			{},
+			createDeductiveDefinition('d', 'd', facts, [
+				createDeduction('i', [createFact('p', 'p', ['?x'])], createFact('c', 'q', ['?x'])),
+			]),
+		)
+		expect(deductiveResultContract.is(projectResult(result))).toBe(true)
 	})
 })
 

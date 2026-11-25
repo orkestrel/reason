@@ -327,11 +327,12 @@ describe('Evaluator — outside (pure negation of between)', () => {
 })
 
 describe('Evaluator — missing fields & field paths', () => {
-	it('a missing field yields an undefined actual, reads unread, and echoes the field', () => {
-		const result = evaluator.evaluate(createCheck('missing', 'equals', 'x'), BASIC_SUBJECT)
+	it('a missing field yields an undefined actual, reads unread, and carries its check', () => {
+		const check = createCheck('missing', 'equals', 'x')
+		const result = evaluator.evaluate(check, BASIC_SUBJECT)
 		expect(result.state).toBe('unread')
 		expect(result.actual).toBeUndefined()
-		expect(result.field).toBe('missing')
+		expect(result.check).toBe(check)
 	})
 
 	it('an ARRAY field path descends into nested objects', () => {
@@ -567,19 +568,19 @@ describe('Evaluator — every comparison reads an unreadable input alike', () =>
 })
 
 describe('Evaluator — error handling', () => {
-	it('a SUCCESSFUL CheckResult omits the error key entirely', () => {
+	it('a CheckResult is its check, its state, and what it read', () => {
 		const result = evaluator.evaluate(ageFrom18, BASIC_SUBJECT)
-		expect(Object.keys(result)).toEqual(['field', 'state', 'actual'])
+		expect(Object.keys(result)).toEqual(['check', 'state', 'actual'])
 	})
 
-	it('an unknown operator is caught: state unread, error names the operator', () => {
+	it('an unknown operator reads unread, and its check names the operator', () => {
 		const result = invokeUnchecked<CheckResult>(evaluator, evaluator.evaluate, [
 			{ field: 'age', operator: 'invalid', value: 1 },
 			BASIC_SUBJECT,
 		])
 		expect(result.state).toBe('unread')
-		expect(result.error).toContain('Unknown comparison operator')
-		expect(result.error).toContain('invalid')
+		expect(result.actual).toBe(30)
+		expect(result.check.operator).toBe('invalid')
 	})
 })
 
@@ -607,14 +608,14 @@ describe('Evaluator — batch', () => {
 		expect(results.filter((result) => result.state === 'met')).toHaveLength(30)
 	})
 
-	it('preserves order — results[i].field matches checks[i].field', () => {
+	it('preserves order — results[i].check is checks[i]', () => {
 		const checks = [
 			createCheck('age', 'from', 18),
 			createCheck('name', 'equals', 'Alice'),
 			scoreAbove50,
 		]
 		const results = evaluator.batch(checks, BASIC_SUBJECT)
-		expect(results.map((result) => result.field)).toEqual(['age', 'name', 'score'])
+		expect(results.map((result) => result.check)).toEqual(checks)
 	})
 
 	it('isolates an invalid-operator item — siblings are unaffected', () => {
@@ -628,7 +629,7 @@ describe('Evaluator — batch', () => {
 		])
 		expect(results[0]?.state).toBe('met')
 		expect(results[1]?.state).toBe('unread')
-		expect(results[1]?.error).toContain('Unknown comparison operator')
+		expect(results[1]?.check.operator).toBe('bogus')
 		expect(results[2]?.state).toBe('met')
 	})
 })

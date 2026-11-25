@@ -208,7 +208,7 @@ describe('Reason — options (validate / bail)', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()], validate: false })
 		const result = expectQuantitative(reason.reason({}, invalid))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Definition must have at least one group'])
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 
 	it('a definition holding a null rule refuses as INVALID, never a raw TypeError', () => {
@@ -237,7 +237,7 @@ describe('Reason — options (validate / bail)', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner('boom')], bail: false })
 		const result = expectQuantitative(reason.reason({}, buildStaticDefinition()))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['boom'])
+		expect(result.refusals).toEqual([{ cause: 'thrown', message: 'boom' }])
 		expect(result.value).toBe(0)
 		expect(result.groups).toEqual([])
 		expect(result.count).toBe(0)
@@ -256,7 +256,7 @@ describe('Reason — options (validate / bail)', () => {
 			count: 0,
 			success: false,
 			trace: [],
-			errors: ['boom'],
+			refusals: [{ cause: 'thrown', message: 'boom' }],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -269,9 +269,10 @@ describe('Reason — options (validate / bail)', () => {
 		expect(symbolic.reason({}, createSymbolicDefinition('d', 'd', []))).toEqual({
 			reasoning: 'symbolic',
 			solutions: {},
+			bindings: {},
 			success: false,
 			trace: [],
-			errors: ['boom'],
+			refusals: [{ cause: 'thrown', message: 'boom' }],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -287,7 +288,7 @@ describe('Reason — options (validate / bail)', () => {
 			derived: [],
 			success: false,
 			trace: [],
-			errors: ['boom'],
+			refusals: [{ cause: 'thrown', message: 'boom' }],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -301,7 +302,7 @@ describe('Reason — options (validate / bail)', () => {
 		const reason = createReason({ reasoners: [thrower], bail: false })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const result = expectQuantitative(reason.reason({}, buildStaticDefinition()))
-		expect(result.errors).toEqual(['string-throw'])
+		expect(result.refusals).toEqual([{ cause: 'thrown', message: 'string-throw' }])
 		expect(events.error.calls[0]?.[0]).toBe('string-throw')
 	})
 
@@ -546,7 +547,7 @@ describe('Reason — large-batch orchestration & event ordering at scale', () =>
 
 		expect(results).toHaveLength(300)
 		// Positional correctness at scale: a failing slot is the type-shaped empty
-		// failure (value 0, errors ['fail']); a passing slot doubles its `n`.
+		// failure (value 0, thrown 'fail'); a passing slot doubles its `n`.
 		expect(
 			results.every((result, n) => {
 				const quantitative = expectQuantitative(result)
@@ -555,7 +556,7 @@ describe('Reason — large-batch orchestration & event ordering at scale', () =>
 							quantitative.value === 0 &&
 							quantitative.count === 0 &&
 							quantitative.groups.length === 0 &&
-							quantitative.errors[0] === 'fail'
+							quantitative.refusals[0]?.message === 'fail'
 					: quantitative.success && quantitative.value === n * 2
 			}),
 		).toBe(true)
@@ -606,7 +607,7 @@ describe('Reason — event semantics (post-guide-correction pins)', () => {
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const result = expectQuantitative(reason.reason({}, buildStaticDefinition()))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['boom'])
+		expect(result.refusals).toEqual([{ cause: 'thrown', message: 'boom' }])
 		expect(events.error.count).toBe(1)
 		expect(events.error.calls[0]?.[0]).toBeInstanceOf(Error)
 		expect(events.reason.count).toBe(0)

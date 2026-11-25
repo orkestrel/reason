@@ -9,14 +9,22 @@ import {
 	TIER_DEFINITION,
 	RATE_CHAIN,
 	CLASSIFY,
+	createAdultDefinition,
+	createFamilyDefinition,
 	createThrowingReasoner,
 	deepFreeze,
 	expectDeductive,
 	expectLogical,
 	expectQuantitative,
 	expectSymbolic,
+	CAUSED_RUNS,
+	PASSED_RUNS,
+	REFUSED_RUNS,
+	scanOwnedTexts,
+	scanProof,
 	sequence,
 } from '../../setup.js'
+import * as barrel from '@src/core'
 import {
 	createAggregator,
 	createAtom,
@@ -55,13 +63,20 @@ import {
 	isExpression,
 	isFact,
 	isReasonError,
+	isReasonRefusal,
+	isReasonResult,
 	isSource,
 	isSymbolicExpression,
 	isTransform,
+	projectRefusal,
+	projectResult,
+	REASON_REFUSAL_CAUSES,
 	ReasonError,
+	reasonRefusalContract,
+	resultContract,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { captureError } from '@orkestrel/test'
+import { captureError, requireValue } from '@orkestrel/test'
 
 // Cross-module composition of the reasons layer (a cross-cutting
 // "integration" test, exempt from the 1:1 source mirror): the
@@ -159,15 +174,16 @@ describe('reasons — deductive forward + backward through the orchestrator', ()
 		reason.destroy()
 	})
 
-	it('proves backward with a proof tree naming the deduction and conclusion fact', () => {
+	it('proves backward with a step naming the deduction and the fact it derived', () => {
 		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
 		const definition = createDeductiveDefinition('birds', 'Birds', baseFacts, [birdRule], {
 			strategy: 'backward',
 			depth: 5,
 		})
 		const result = expectDeductive(reason.reason({}, definition))
-		expect(result.proof?.deduction).toBe('bird-rule')
-		expect(result.proof?.fact).toBe('c1')
+		expect(result.proof).toEqual([
+			{ fact: result.derived[0], deduction: 'bird-rule', premises: baseFacts },
+		])
 		reason.destroy()
 	})
 })
@@ -248,14 +264,101 @@ describe('reasons — factory-created operator injection', () => {
 	})
 })
 
+describe('reasons — every refused run names a cause (B3, B4)', () => {
+	it('names the emitter of every cause', () => {
+		const emitted = CAUSED_RUNS.map(([cause]) => cause)
+		expect(Object.keys(REFUSED_RUNS)).toEqual([...REASON_REFUSAL_CAUSES])
+		expect(REASON_REFUSAL_CAUSES.filter((cause) => !emitted.includes(cause))).toEqual([
+			'unread',
+			'silent',
+		])
+	})
+
+	it.each(CAUSED_RUNS)('%s', (cause, run) => {
+		const { result } = run()
+		expect(result.success).toBe(false)
+		expect(result.refusals.map((refusal) => refusal.cause)).toContain(cause)
+		expect(isReasonResult(result)).toBe(true)
+		expect(resultContract.is(projectResult(result))).toBe(true)
+		for (const refusal of result.refusals) {
+			expect(reasonRefusalContract.is(projectRefusal(refusal))).toBe(true)
+		}
+	})
+
+	it('a depth that is no finite number refuses as a definition, so no refusal holds one', () => {
+		const family = createFamilyDefinition('backward', Number.NaN)
+		const tier = { ...createAdultDefinition('equals', true), depth: Number.NEGATIVE_INFINITY }
+		const runs = [
+			createDeductiveReasoner().reason({ rank: 'first' }, family),
+			createLogicalReasoner().reason({ age: 30 }, tier),
+		]
+		for (const { refusals } of runs) expect(refusals).toEqual([{ cause: 'definition' }])
+	})
+
+	it('the guard, the shape, and the projection of a refusal agree', () => {
+		const finite = { cause: 'depth', depth: 10, index: 0, actual: Number.NaN } as const
+		expect(isReasonRefusal(finite)).toBe(true)
+		expect(isReasonRefusal(projectRefusal(finite))).toBe(true)
+		expect(reasonRefusalContract.is(projectRefusal(finite))).toBe(true)
+		for (const member of ['depth', 'index']) {
+			for (const count of [Number.NaN, Number.POSITIVE_INFINITY, null]) {
+				const refusal = { ...finite, actual: null, [member]: count }
+				expect(isReasonRefusal(refusal)).toBe(false)
+				expect(reasonRefusalContract.is(refusal)).toBe(false)
+			}
+		}
+	})
+
+	it('no reasoner gives a cause twice for one part, or repeats a fault', () => {
+		for (const { result } of CAUSED_RUNS.map(([, run]) => run())) {
+			const texts = result.refusals.map((refusal) => JSON.stringify(refusal))
+			expect(new Set(texts).size).toBe(texts.length)
+			for (const fault of result.faults) {
+				expect(result.refusals.map((refusal) => refusal.field)).not.toContain(fault.path)
+			}
+		}
+	})
+})
+
+describe('reasons — the ownership proof: a result holds no sentence of this package', () => {
+	it('every text of a passing run is one it read', () => {
+		for (const run of PASSED_RUNS) {
+			const passed = run()
+			expect(passed.result.success).toBe(true)
+			expect(scanOwnedTexts(passed)).toEqual([])
+		}
+	})
+
+	it.each(CAUSED_RUNS)('every text of a run refused as %s is one it read', (_cause, run) => {
+		const refused = run()
+		expect(scanOwnedTexts(refused)).toEqual([])
+		const messages = refused.result.refusals.flatMap((refusal) => refusal.message ?? [])
+		expect(new Set(messages)).toEqual(new Set(refused.thrown === undefined ? [] : [refused.thrown]))
+	})
+
+	it('the scan can fail: a pushed sentence is found', () => {
+		const run = requireValue(PASSED_RUNS[0])()
+		const refusals = [{ cause: 'definition', message: 'Group "drivers" has no factors' }] as const
+		expect(scanOwnedTexts({ ...run, result: { ...run.result, refusals } })).toEqual([
+			'Group "drivers" has no factors',
+		])
+	})
+
+	it('the barrel exports no name that renders or interpolates', () => {
+		const names = Object.keys(barrel)
+		expect(names).toContain('createReason')
+		expect(names.filter((name) => /^(?:render|interpolate)/.test(name))).toEqual([])
+	})
+})
+
 describe('reasons — error surface', () => {
-	it('bail false converts a reasoner throw into an error result', () => {
+	it('bail false converts a reasoner throw into a refused result', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner('boom')], bail: false })
 		const result = expectQuantitative(
 			reason.reason({}, createQuantitativeDefinition('any', 'Any', [])),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('boom')
+		expect(result.refusals).toEqual([{ cause: 'thrown', message: 'boom' }])
 		reason.destroy()
 	})
 
@@ -433,10 +536,9 @@ describe('reasons — mixed pipeline failure-recovery', () => {
 })
 
 describe('reasons — deep transitive deductive proof', () => {
-	it('proves a 5-hop backward chain with a fully nested proof tree', () => {
+	it('proves a 5-hop backward chain, one step each, the goal last', () => {
 		const reason = createReason({ reasoners: [createDeductiveReasoner()] })
-		// f ⇐ e ⇐ d ⇐ c ⇐ b ⇐ a(socrates): the top goal (declared first) drives a
-		// deep recursive proof; backward returns on the first provable conclusion.
+		// f ⇐ e ⇐ d ⇐ c ⇐ b ⇐ a(socrates): the top goal is declared first.
 		const definition = createDeductiveDefinition(
 			'chain',
 			'Chain',
@@ -455,22 +557,9 @@ describe('reasons — deep transitive deductive proof', () => {
 		expect(result.derived).toHaveLength(1)
 		expect(result.derived[0]?.predicate).toBe('f')
 
-		// The proof nests one deduction per hop, bottoming out at the base fact leaf.
-		const root = result.proof
-		expect(root?.deduction).toBe('i_top')
-		expect(root?.depth).toBe(0)
-		const hop1 = root?.children?.[0]
-		expect(hop1?.deduction).toBe('i2')
-		const hop2 = hop1?.children?.[0]
-		expect(hop2?.deduction).toBe('i3')
-		const hop3 = hop2?.children?.[0]
-		expect(hop3?.deduction).toBe('i4')
-		const hop4 = hop3?.children?.[0]
-		expect(hop4?.deduction).toBe('i5')
-		const leaf = hop4?.children?.[0]
-		expect(leaf?.fact).toBe('fa')
-		expect(leaf?.deduction).toBeUndefined()
-		expect(leaf?.depth).toBe(5)
+		expect(result.proof?.map((step) => step.deduction)).toEqual(['i5', 'i4', 'i3', 'i2', 'i_top'])
+		expect(result.proof?.[0]?.premises).toEqual(definition.facts)
+		expect(scanProof(definition, {}, result)).toEqual([])
 
 		reason.destroy()
 	})

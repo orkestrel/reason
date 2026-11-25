@@ -22,15 +22,17 @@ import type {
 	DeductiveClearKey,
 	DeductiveDefinition,
 	DeductiveResult,
+	DeductiveStep,
 	LogicalClearKey,
 	LogicalDefinition,
 	LogicalOperator,
 	LogicalResult,
 	MathOperation,
-	ProofNode,
 	QuantitativeClearKey,
 	QuantitativeDefinition,
 	QuantitativeResult,
+	ReasonRefusal,
+	ReasonRefusalCause,
 	ReasonResult,
 	ReasonValidationResult,
 	Reasoning,
@@ -46,7 +48,6 @@ import type {
 import {
 	arrayOf,
 	attempt,
-	GUARD_DEPTH_LIMIT,
 	holds,
 	isArray,
 	isBoolean,
@@ -63,7 +64,6 @@ import {
 	lazyOf,
 	literalOf,
 	orOf,
-	readArrayEntries,
 	recordOf,
 	tupleOf,
 	unionOf,
@@ -78,6 +78,7 @@ import {
 	DEFINITION_BUILDER_BRAND,
 	LOGICAL_OPERATORS,
 	MATH_OPERATIONS,
+	REASON_REFUSAL_CAUSES,
 	REASONINGS,
 	SUBJECT_BUILDER_BRAND,
 } from './constants.js'
@@ -87,9 +88,8 @@ import {
 // guards compose the contracts combinators; result guards use bespoke open
 // member checks, with the combinators retained for nested values. Among the
 // recursive shapes, `isExpression` and `isSymbolicExpression` recurse
-// through `lazyOf`, while `isProofNode` uses a depth-bounded iterative
-// worklist. Each sanctioned mechanism contains pathologically deep or cyclic
-// input as a non-match.
+// through `lazyOf`, which contains pathologically deep or cyclic input as a
+// non-match, and the runtime's own guards walk an iterative worklist.
 // Input record guards are exact (`recordOf`): an extra key fails, so a
 // definition that drifted from its declared shape is rejected loudly. Result
 // guards are open: exactness follows who produces the value, not who declares
@@ -697,7 +697,7 @@ export function isEquation(value: unknown): value is Equation {
  *
  * @remarks
  * `terms` elements are unconstrained (`unknown`) — a `'?'`-prefixed string term
- * is a unification variable, anything else a constant.
+ * is a variable in a pattern, anything else a constant.
  *
  * @param value - The value to test
  * @returns True if `value` is a well-formed fact; false otherwise
@@ -976,6 +976,203 @@ export const isDeductiveClearKey: Guard<DeductiveClearKey> = literalOf(
 	'shape',
 )
 
+// The runtime's own guards: what a reasoner dereferences and no more, so a part that only
+// `validate` refuses still runs, and an unknown operator reaches the cause that names it.
+
+/**
+ * Determines whether a value can run as a {@link Check} — a field path and an operator.
+ *
+ * @param value - The value to test
+ * @returns True if the engine can read the check; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isRunnableCheck } from '@src/core'
+ *
+ * isRunnableCheck({ field: 'age', operator: 'odd' }) // true — an unknown operator has its own cause
+ * isRunnableCheck({ operator: 'above', value: 1 })   // false — no field
+ * ```
+ */
+export function isRunnableCheck(value: unknown): boolean {
+	return holds(
+		() =>
+			isObject(value) &&
+			isFieldPath(Reflect.get(value, 'field')) &&
+			isString(Reflect.get(value, 'operator')),
+	)
+}
+
+/**
+ * Determines whether a value is a tree whose every node one reader can read.
+ *
+ * @remarks
+ * Iterative, and each node is read once, so a deep tree is answered rather than walked without
+ * end. A cycle refuses, because the engine's own walks would not end on it; a node two parents
+ * share does not.
+ *
+ * @param value - The tree's root
+ * @param read - Returns a node's children, or `undefined` when the node is malformed
+ * @returns True if every reachable node is an object the reader reads and no node reaches itself; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isArray } from '@orkestrel/contract'
+ * import { isRunnableTree } from '@src/core'
+ *
+ * isRunnableTree([[], []], (node) => (isArray(node) ? node : undefined)) // true
+ * isRunnableTree([1], (node) => (isArray(node) ? node : undefined))      // false
+ * ```
+ */
+export function isRunnableTree(
+	value: unknown,
+	read: (node: object) => readonly unknown[] | undefined,
+): boolean {
+	return holds(() => {
+		const worklist: Array<readonly [unknown, boolean]> = [[value, false]]
+		const active = new Set<object>()
+		const settled = new Set<object>()
+		while (worklist.length > 0) {
+			const frame = worklist.pop()
+			if (frame === undefined) continue
+			const [node, done] = frame
+			if (!isObject(node)) return false
+			if (done) {
+				active.delete(node)
+				settled.add(node)
+				continue
+			}
+			if (active.has(node)) return false
+			if (settled.has(node)) continue
+			const children = read(node)
+			if (children === undefined) return false
+			active.add(node)
+			worklist.push([node, true])
+			for (const child of children) worklist.push([child, false])
+		}
+		return true
+	})
+}
+
+/**
+ * Determines whether a value can run as an {@link Expression} tree.
+ *
+ * @remarks
+ * A cyclic tree cannot run. An unknown connective runs, and reads `unread`.
+ *
+ * @param value - The value to test
+ * @returns True if every node is an atom over a runnable check or a compound over runnable operands; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createAtom, isRunnableExpression } from '@src/core'
+ *
+ * isRunnableExpression(createAtom('age', 'from', 18))                            // true
+ * isRunnableExpression({ form: 'compound', operator: 'and', operands: [null] }) // false
+ * ```
+ */
+export function isRunnableExpression(value: unknown): boolean {
+	return isRunnableTree(value, (node) => {
+		const form = Reflect.get(node, 'form')
+		if (form === 'atom') return isRunnableCheck(Reflect.get(node, 'check')) ? [] : undefined
+		const operands = Reflect.get(node, 'operands')
+		if (form !== 'compound' || !isString(Reflect.get(node, 'operator'))) return undefined
+		return isArray<unknown>(operands) ? operands : undefined
+	})
+}
+
+/**
+ * Determines whether a value can run as a {@link SymbolicExpression} tree.
+ *
+ * @remarks
+ * A cyclic tree cannot run. A constant runs whatever it holds, because a value that is no
+ * finite number has a cause of its own, and so does an unknown operator.
+ *
+ * @param value - The value to test
+ * @returns True if every node is a named variable, a constant, or an operation over runnable sides; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createVariable, isRunnableSymbolicExpression } from '@src/core'
+ *
+ * isRunnableSymbolicExpression(createVariable('x'))                     // true
+ * isRunnableSymbolicExpression({ form: 'operation', operator: 'add' }) // false — no left side
+ * ```
+ */
+export function isRunnableSymbolicExpression(value: unknown): boolean {
+	return isRunnableTree(value, (node) => {
+		const form = Reflect.get(node, 'form')
+		if (form === 'constant') return []
+		if (form === 'variable') return isString(Reflect.get(node, 'name')) ? [] : undefined
+		if (form !== 'operation' || !isString(Reflect.get(node, 'operator'))) return undefined
+		const right = Reflect.get(node, 'right')
+		return [Reflect.get(node, 'left'), ...(right === undefined ? [] : [right])]
+	})
+}
+
+/**
+ * Determines whether a value can run as a {@link Factor} — an id and a source, checks, and
+ * transforms the engine can read.
+ *
+ * @param value - The value to test
+ * @returns True if the engine can run the factor; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createStaticFactor, isRunnableFactor } from '@src/core'
+ *
+ * isRunnableFactor(createStaticFactor('base', 1))                              // true
+ * isRunnableFactor({ id: 'rate', source: { origin: 'lookup', field: 'code' } }) // false — no table
+ * ```
+ */
+export function isRunnableFactor(value: unknown): boolean {
+	return holds(() => {
+		if (!isObject(value) || !isString(Reflect.get(value, 'id'))) return false
+		const source = Reflect.get(value, 'source')
+		if (!isObject(source)) return false
+		const origin = Reflect.get(source, 'origin')
+		const ranges = Reflect.get(source, 'ranges')
+		const checks = Reflect.get(value, 'checks')
+		const transforms = Reflect.get(value, 'transforms')
+		const bounds = Reflect.get(value, 'bounds')
+		return (
+			(origin === 'static'
+				? Reflect.get(source, 'value') !== undefined
+				: isFieldPath(Reflect.get(source, 'field')) &&
+					(origin === 'field' ||
+						(origin === 'lookup' && isObject(Reflect.get(source, 'table'))) ||
+						(origin === 'range' &&
+							isArray(ranges) &&
+							Iterator.from(ranges).every(
+								(range) => isObject(range) && Reflect.get(range, 'value') !== undefined,
+							)))) &&
+			(checks === undefined ||
+				(isArray(checks) && Iterator.from(checks).every((check) => isRunnableCheck(check)))) &&
+			(transforms === undefined ||
+				(isArray(transforms) &&
+					Iterator.from(transforms).every(
+						(step) => isObject(step) && isString(Reflect.get(step, 'operation')),
+					))) &&
+			(bounds === undefined || isObject(bounds))
+		)
+	})
+}
+
+/**
+ * Determines whether a value is a {@link ReasonRefusalCause} literal.
+ *
+ * @param value - The value to test
+ * @returns True if `value` names a refusal cause; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReasonRefusalCause } from '@src/core'
+ *
+ * isReasonRefusalCause('depth') // true
+ * isReasonRefusalCause('tired') // false
+ * ```
+ */
+export const isReasonRefusalCause: Guard<ReasonRefusalCause> = literalOf(...REASON_REFUSAL_CAUSES)
+
 /**
  * Determines whether a value is a result-side {@link Fact}.
  *
@@ -1014,28 +1211,74 @@ export function isResultFact(value: unknown): value is Fact {
  * `actual` must be present and may hold anything, including `undefined` — the
  * guard reads its presence, never its value. A result whose `actual` is
  * `undefined` therefore does not survive a JSON round trip: `JSON.stringify`
- * drops the key, and the parsed record is refused here.
+ * drops the key, and the parsed record is refused here. The check's `operator` may be any
+ * string, because a run that refuses an unknown operator carries it as authored.
  *
  * @param value - The value to test
  * @returns True if every published check-result member is valid; false otherwise
  *
  * @example
  * ```ts
- * import { isCheckResult } from '@src/core'
+ * import { createCheck, isCheckResult } from '@src/core'
  *
- * isCheckResult({ field: 'age', state: 'met', actual: 30 }) // true
- * isCheckResult({ field: 'age', state: true, actual: 30 })  // false
+ * isCheckResult({ check: createCheck('age', 'from', 18), state: 'met', actual: 30 }) // true
+ * isCheckResult({ check: createCheck('age', 'from', 18), state: true, actual: 30 })  // false
  * ```
  */
 export function isCheckResult(value: unknown): value is CheckResult {
 	return whereOf(isObject, (result): result is CheckResult => {
 		if (isArray(result)) return false
-		const error = Reflect.get(result, 'error')
+		const check = Reflect.get(result, 'check')
 		return (
-			isFieldPath(Reflect.get(result, 'field')) &&
+			isObject(check) &&
+			!isArray(check) &&
+			isFieldPath(Reflect.get(check, 'field')) &&
+			isString(Reflect.get(check, 'operator')) &&
 			isCheckState(Reflect.get(result, 'state')) &&
-			Reflect.has(result, 'actual') &&
-			(error === undefined || isString(error))
+			Reflect.has(result, 'actual')
+		)
+	})(value)
+}
+
+/**
+ * Determines whether a value is a {@link ReasonRefusal}.
+ *
+ * @remarks
+ * Every optional member is absent-or-valid: an absent key passes, a present key is checked in
+ * full. `index` and `depth` are finite, so a refusal this guard admits is one its JSON projection
+ * keeps. `actual` may hold anything.
+ *
+ * @param value - The value to test
+ * @returns True if every published refusal member is valid; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { isReasonRefusal } from '@src/core'
+ *
+ * isReasonRefusal({ cause: 'depth', depth: 10 })   // true
+ * isReasonRefusal({ cause: 'depth', depth: '10' }) // false
+ * isReasonRefusal({ cause: 'tired' })              // false
+ * ```
+ */
+export function isReasonRefusal(value: unknown): value is ReasonRefusal {
+	return whereOf(isObject, (refusal): refusal is ReasonRefusal => {
+		if (isArray(refusal)) return false
+		const path = Reflect.get(refusal, 'path')
+		const field = Reflect.get(refusal, 'field')
+		return (
+			isReasonRefusalCause(Reflect.get(refusal, 'cause')) &&
+			(path === undefined || arrayOf(isString)(path)) &&
+			(field === undefined || isFieldPath(field)) &&
+			['rule', 'group', 'factor', 'equation', 'deduction', 'key', 'operator', 'message'].every(
+				(member) => {
+					const text = Reflect.get(refusal, member)
+					return text === undefined || isString(text)
+				},
+			) &&
+			['index', 'depth'].every((member) => {
+				const count = Reflect.get(refusal, member)
+				return count === undefined || isFiniteNumber(count)
+			})
 		)
 	})(value)
 }
@@ -1045,7 +1288,7 @@ export function isCheckResult(value: unknown): value is CheckResult {
  *
  * @remarks
  * The optional `raw` and `checks` members are absent-or-valid: an absent key
- * passes, a present key is checked in full.
+ * passes, a present key is checked in full. `actual` may hold anything.
  *
  * @param value - The value to test
  * @returns True if every published factor-result member is valid; false otherwise
@@ -1054,8 +1297,8 @@ export function isCheckResult(value: unknown): value is CheckResult {
  * ```ts
  * import { isFactorResult } from '@src/core'
  *
- * isFactorResult({ id: 'age', applied: true, value: 5 })   // true
- * isFactorResult({ id: 'age', applied: true, value: '5' }) // false
+ * isFactorResult({ id: 'age', applied: true, value: 5, fallback: false })   // true
+ * isFactorResult({ id: 'age', applied: true, value: '5', fallback: false }) // false
  * ```
  */
 export function isFactorResult(value: unknown): value is FactorResult {
@@ -1067,6 +1310,7 @@ export function isFactorResult(value: unknown): value is FactorResult {
 			isString(Reflect.get(result, 'id')) &&
 			isBoolean(Reflect.get(result, 'applied')) &&
 			isNumber(Reflect.get(result, 'value')) &&
+			isBoolean(Reflect.get(result, 'fallback')) &&
 			(raw === undefined || isNumber(raw)) &&
 			(checks === undefined || arrayOf(isCheckResult)(checks))
 		)
@@ -1126,69 +1370,30 @@ export function isRuleResult(value: unknown): value is RuleResult {
 }
 
 /**
- * Determines whether a value is a depth-bounded, acyclic {@link ProofNode} tree.
- *
- * @remarks
- * Traversal is iterative and reuses `GUARD_DEPTH_LIMIT`. Active ancestors refuse cycles, and a
- * settled-depth record prevents repeated validation of shared subtrees while keeping the bound
- * exact: a node revisited no deeper than its validated depth is skipped, and one reached deeper
- * is walked again. The traversal accepts an acyclic graph only when every reachable node is
- * valid and every root-to-node path contains at most `GUARD_DEPTH_LIMIT` nodes; shared aliases
- * and sibling order do not affect the verdict.
+ * Determines whether a value is a {@link DeductiveStep}.
  *
  * @param value - The value to test
- * @returns True if every proof node is valid within the runtime guard bound; false otherwise
+ * @returns True if every published step member is valid; false otherwise
  *
  * @example
  * ```ts
- * import { isProofNode } from '@src/core'
+ * import { createFact, isDeductiveStep } from '@src/core'
  *
- * isProofNode({ fact: 'bird', depth: 0, children: [{ fact: 'feathers', depth: 1 }] }) // true
- * isProofNode({ fact: 'bird', children: [] })                                         // false
+ * const fact = createFact('c', 'mortal', ['socrates'])
+ * const premises = [createFact('f', 'human', ['socrates'])]
+ * isDeductiveStep({ fact, deduction: 'mortal', premises }) // true
+ * isDeductiveStep({ fact, deduction: 'mortal' })           // false
  * ```
  */
-export function isProofNode(value: unknown): value is ProofNode {
-	return holds(() => {
-		if (!isObject(value) || isArray(value)) return false
-		const active = new WeakSet<object>()
-		const settled = new WeakMap<object, number>()
-		const worklist: Array<[object, number, boolean]> = [[value, 1, false]]
-		while (worklist.length > 0) {
-			const frame = worklist.pop()
-			if (frame === undefined) continue
-			const node = frame[0]
-			const depth = frame[1]
-			if (frame[2]) {
-				active.delete(node)
-				const known = settled.get(node)
-				settled.set(node, known === undefined || depth > known ? depth : known)
-				continue
-			}
-			if (depth > GUARD_DEPTH_LIMIT || active.has(node)) return false
-			const known = settled.get(node)
-			if (known !== undefined && depth <= known) continue
-			active.add(node)
-			worklist.push([node, depth, true])
-			const deduction = Reflect.get(node, 'deduction')
-			const children = Reflect.get(node, 'children')
-			if (
-				!isString(Reflect.get(node, 'fact')) ||
-				!isNumber(Reflect.get(node, 'depth')) ||
-				(deduction !== undefined && !isString(deduction))
-			) {
-				return false
-			}
-			if (children === undefined) continue
-			if (!isArray(children)) return false
-			const entries = readArrayEntries(children)
-			if (!entries.success || !entries.value.dense) return false
-			for (const child of entries.value.entries.toReversed()) {
-				if (!isObject(child) || isArray(child)) return false
-				worklist.push([child, depth + 1, false])
-			}
-		}
-		return true
-	})
+export function isDeductiveStep(value: unknown): value is DeductiveStep {
+	return whereOf(isObject, (step): step is DeductiveStep => {
+		return (
+			!isArray(step) &&
+			isResultFact(Reflect.get(step, 'fact')) &&
+			isString(Reflect.get(step, 'deduction')) &&
+			arrayOf(isResultFact)(Reflect.get(step, 'premises'))
+		)
+	})(value)
 }
 
 /**
@@ -1201,8 +1406,9 @@ export function isProofNode(value: unknown): value is ProofNode {
  * ```ts
  * import { isQuantitativeResult } from '@src/core'
  *
- * isQuantitativeResult({ reasoning: 'quantitative', value: 0, groups: [], count: 0, success: true, trace: [], errors: [], unread: [], defaulted: [] }) // true
- * isQuantitativeResult({ reasoning: 'quantitative' })                                                                                                  // false
+ * const rest = { success: true, trace: [], refusals: [], faults: [], repairs: [], defaulted: [] }
+ * isQuantitativeResult({ reasoning: 'quantitative', value: 0, groups: [], count: 0, ...rest }) // true
+ * isQuantitativeResult({ reasoning: 'quantitative' })                                          // false
  * ```
  */
 export function isQuantitativeResult(value: unknown): value is QuantitativeResult {
@@ -1215,7 +1421,7 @@ export function isQuantitativeResult(value: unknown): value is QuantitativeResul
 			isNumber(Reflect.get(result, 'count')) &&
 			isBoolean(Reflect.get(result, 'success')) &&
 			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isString)(Reflect.get(result, 'errors')) &&
+			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
 			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
@@ -1233,8 +1439,9 @@ export function isQuantitativeResult(value: unknown): value is QuantitativeResul
  * ```ts
  * import { isLogicalResult } from '@src/core'
  *
- * isLogicalResult({ reasoning: 'logical', state: 'unmet', rules: [], count: 0, success: true, trace: [], errors: [], unread: [], defaulted: [] }) // true
- * isLogicalResult({ reasoning: 'logical', rules: [] })                                                                                             // false
+ * const rest = { success: true, trace: [], refusals: [], faults: [], repairs: [], defaulted: [] }
+ * isLogicalResult({ reasoning: 'logical', conclusion: 'unmet', rules: [], count: 0, ...rest }) // true
+ * isLogicalResult({ reasoning: 'logical', rules: [] })                                         // false
  * ```
  */
 export function isLogicalResult(value: unknown): value is LogicalResult {
@@ -1247,7 +1454,7 @@ export function isLogicalResult(value: unknown): value is LogicalResult {
 			isNumber(Reflect.get(result, 'count')) &&
 			isBoolean(Reflect.get(result, 'success')) &&
 			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isString)(Reflect.get(result, 'errors')) &&
+			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
 			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
@@ -1259,8 +1466,8 @@ export function isLogicalResult(value: unknown): value is LogicalResult {
  * Determines whether a value is a {@link SymbolicResult}.
  *
  * @remarks
- * `solutions` is checked across its own string-named members, enumerable or
- * not. Inherited members are deliberately unread: they belong to the
+ * `solutions` and `bindings` are each checked across their own string-named members,
+ * enumerable or not. Inherited members are deliberately unread: they belong to the
  * accepted-prototype property, not to the record this guard certifies.
  *
  * @param value - The value to test
@@ -1270,8 +1477,9 @@ export function isLogicalResult(value: unknown): value is LogicalResult {
  * ```ts
  * import { isSymbolicResult } from '@src/core'
  *
- * isSymbolicResult({ reasoning: 'symbolic', solutions: { x: 4 }, success: true, trace: [], errors: [], unread: [], defaulted: [] })   // true
- * isSymbolicResult({ reasoning: 'symbolic', solutions: { x: '4' }, success: true, trace: [], errors: [], unread: [], defaulted: [] }) // false
+ * const rest = { success: true, trace: [], refusals: [], faults: [], repairs: [], defaulted: [] }
+ * isSymbolicResult({ reasoning: 'symbolic', solutions: { x: 4 }, bindings: {}, ...rest })   // true
+ * isSymbolicResult({ reasoning: 'symbolic', solutions: { x: '4' }, bindings: {}, ...rest }) // false
  * ```
  */
 export function isSymbolicResult(value: unknown): value is SymbolicResult {
@@ -1279,17 +1487,17 @@ export function isSymbolicResult(value: unknown): value is SymbolicResult {
 		return (
 			!isArray(result) &&
 			Reflect.get(result, 'reasoning') === 'symbolic' &&
-			whereOf(
-				isObject,
-				(solutions) =>
-					!isArray(solutions) &&
-					Object.getOwnPropertyNames(solutions).every((key) =>
-						isNumber(Reflect.get(solutions, key)),
-					),
-			)(Reflect.get(result, 'solutions')) &&
+			['solutions', 'bindings'].every((member) =>
+				whereOf(
+					isObject,
+					(values) =>
+						!isArray(values) &&
+						Object.getOwnPropertyNames(values).every((key) => isNumber(Reflect.get(values, key))),
+				)(Reflect.get(result, member)),
+			) &&
 			isBoolean(Reflect.get(result, 'success')) &&
 			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isString)(Reflect.get(result, 'errors')) &&
+			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
 			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
@@ -1307,8 +1515,9 @@ export function isSymbolicResult(value: unknown): value is SymbolicResult {
  * ```ts
  * import { isDeductiveResult } from '@src/core'
  *
- * isDeductiveResult({ reasoning: 'deductive', derived: [], success: true, trace: [], errors: [], unread: [], defaulted: [] })     // true
- * isDeductiveResult({ reasoning: 'deductive', derived: [null], success: true, trace: [], errors: [], unread: [], defaulted: [] }) // false
+ * const rest = { success: true, trace: [], refusals: [], faults: [], repairs: [], defaulted: [] }
+ * isDeductiveResult({ reasoning: 'deductive', derived: [], ...rest })     // true
+ * isDeductiveResult({ reasoning: 'deductive', derived: [null], ...rest }) // false
  * ```
  */
 export function isDeductiveResult(value: unknown): value is DeductiveResult {
@@ -1318,10 +1527,10 @@ export function isDeductiveResult(value: unknown): value is DeductiveResult {
 		return (
 			Reflect.get(result, 'reasoning') === 'deductive' &&
 			arrayOf(isResultFact)(Reflect.get(result, 'derived')) &&
-			(proof === undefined || isProofNode(proof)) &&
+			(proof === undefined || arrayOf(isDeductiveStep)(proof)) &&
 			isBoolean(Reflect.get(result, 'success')) &&
 			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isString)(Reflect.get(result, 'errors')) &&
+			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
 			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
 			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
@@ -1339,8 +1548,9 @@ export function isDeductiveResult(value: unknown): value is DeductiveResult {
  * ```ts
  * import { isReasonResult } from '@src/core'
  *
- * isReasonResult({ reasoning: 'symbolic', solutions: {}, success: true, trace: [], errors: [] }) // true
- * isReasonResult({ reasoning: 'unknown' })                                                       // false
+ * const rest = { success: true, trace: [], refusals: [], faults: [], repairs: [], defaulted: [] }
+ * isReasonResult({ reasoning: 'symbolic', solutions: {}, bindings: {}, ...rest }) // true
+ * isReasonResult({ reasoning: 'unknown' })                                        // false
  * ```
  */
 export function isReasonResult(value: unknown): value is ReasonResult {

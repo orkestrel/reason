@@ -22,6 +22,19 @@ describe('DeductionJoin', () => {
 		expect(join.resolve([createFact('missing', 'missing', ['?person'])])).toEqual([])
 	})
 
+	it('a ? string a variable bound stays a constant for the premises after it', () => {
+		const join = new DeductionJoin(
+			indexByArity([
+				createFact('role', 'has', ['role', '?x']),
+				createFact('allowed', 'allowed', ['admin']),
+			]),
+		)
+		const role = createFact('p1', 'has', ['role', '?r'])
+		expect(join.resolve([role])).toEqual([{ '?r': '?x' }])
+		expect(join.resolve([role, createFact('p2', 'allowed', ['?r'])])).toEqual([])
+		expect(join.resolve([createFact('p1', 'has', ['role', 'admin'])])).toEqual([])
+	})
+
 	it('closes the caller iterator on an empty stage without reading another premise', () => {
 		const closed = createRecorder<[]>()
 		const premises = Object.defineProperty(

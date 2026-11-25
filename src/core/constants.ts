@@ -21,8 +21,8 @@ export const DEFAULT_REASON_BAIL = true
 export const DEFAULT_VALIDATE = true
 
 /**
- * Holds the default `depth` for chaining definitions — the forward-iteration /
- * backward-recursion cap of the logical and deductive reasoners. Default: `10`.
+ * Holds the default `depth` for chaining definitions — the cap on the passes of the logical
+ * and deductive reasoners. Default: `10`.
  */
 export const DEFAULT_DEPTH = 10
 
@@ -66,7 +66,7 @@ export const CONFIDENCE_PRECISION = 4
 /**
  * Lists the math operations the symbolic reasoner can invert while isolating a
  * target variable — anything else (a `power`, an `abs`) fails the equation
- * with a non-invertible error.
+ * as `unsolved`.
  */
 export const INVERTIBLE_OPERATIONS: ReadonlySet<MathOperation> = Object.freeze(
 	new Set<MathOperation>(['add', 'subtract', 'multiply', 'divide']),
@@ -77,6 +77,31 @@ export const CHECK_STATES = ['met', 'unmet', 'unread'] as const
 
 /** Lists the reasoning strategies. */
 export const REASONINGS = ['quantitative', 'logical', 'symbolic', 'deductive'] as const
+
+/** Names the predicate of the fact a deductive run injects for a subject field. */
+export const SUBJECT_PREDICATE = 'has'
+
+/** Names what opens the id of the fact a deductive run injects for a subject field. */
+export const SUBJECT_FACT_PREFIX = 'subject:'
+
+/** Lists why a part of a run refuses. */
+export const REASON_REFUSAL_CAUSES = [
+	'definition',
+	'required',
+	'source',
+	'value',
+	'operator',
+	'supplied',
+	'conflict',
+	'order',
+	'comparison',
+	'depth',
+	'unsolved',
+	'thrown',
+	'malformed',
+	'unread',
+	'silent',
+] as const
 
 /** Lists how a chaining reasoner walks its rules. */
 export const CHAIN_STRATEGIES = ['forward', 'backward'] as const

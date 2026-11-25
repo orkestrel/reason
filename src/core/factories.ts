@@ -93,11 +93,10 @@ import { DeductionManager } from './builders/managers/DeductionManager.js'
  *
  * @example
  * ```ts
- * import { createEvaluator } from '@src/core'
+ * import { createCheck, createEvaluator } from '@src/core'
  *
- * const evaluator = createEvaluator()
- * evaluator.evaluate({ field: 'age', operator: 'above', value: 18 }, { age: 25 })
- * // { field: 'age', state: 'met', actual: 25 }
+ * const check = createCheck('age', 'above', 18)
+ * createEvaluator().evaluate(check, { age: 25 }) // { check, state: 'met', actual: 25 }
  * ```
  */
 export function createEvaluator(options?: EvaluatorOptions): EvaluatorInterface {
@@ -308,8 +307,7 @@ export function createSymbolicReasoner(options?: SymbolicReasonerOptions): Reaso
 }
 
 /**
- * Creates the deductive reasoner — fact derivation with unification variables
- * and proof trees.
+ * Creates the deductive reasoner — fact derivation with pattern variables and proofs.
  *
  * @remarks
  * `id` — the reasoner's identity string. Default: `'deductive'`.
@@ -872,7 +870,7 @@ export function createEquation(
  *
  * @remarks
  * `confidence`. Default: `1` (the key is always set). A string term starting
- * with `?` is a unification variable.
+ * with `?` is a variable in a premise or a conclusion, and a constant in a stated fact.
  *
  * @param id - The fact id
  * @param predicate - The predicate name
@@ -905,7 +903,7 @@ export function createFact(
  * `enabled` through `overrides`.
  *
  * @param id - The deduction id
- * @param premises - The fact patterns that must all unify
+ * @param premises - The fact patterns that must all match
  * @param conclusion - The fact pattern derived when they do
  * @param overrides - Optional {@link Deduction} fields merged over the defaults
  * @returns A fresh deduction

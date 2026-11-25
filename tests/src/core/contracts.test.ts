@@ -63,6 +63,7 @@ import {
 	buildCompoundNest,
 	buildOperationNest,
 	buildSharedNest,
+	requireVerdict,
 	sequence,
 	sparse,
 	buildReasonContractCases,
@@ -139,7 +140,7 @@ describe('standing guard contract table', () => {
 				),
 			]) {
 				const outcome = row.reasoner.reason(subject, row.definition)
-				expect(outcome.success).toBe(outcome.errors.length === 0)
+				expect(requireVerdict(outcome)).toBe(outcome)
 				for (const pair of [row, table.union]) {
 					const projected = pair.project(outcome)
 					expect(pair.guard(outcome)).toBe(true)
@@ -153,7 +154,8 @@ describe('standing guard contract table', () => {
 				{ ...row.definition, shape: objectShape({ required: stringShape() }) },
 			)
 			expect(refusal.success).toBe(false)
-			expect(refusal.errors.length).toBeGreaterThan(0)
+			expect(refusal.faults.length).toBeGreaterThan(0)
+			expect(refusal.refusals).toEqual([])
 			expect(row.wire.is(row.project(refusal))).toBe(true)
 			expect(table.union.wire.is(table.union.project(refusal))).toBe(true)
 		},

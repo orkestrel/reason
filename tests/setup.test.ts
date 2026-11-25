@@ -12,7 +12,18 @@ import {
 	BASIC_SUBJECT,
 	buildStaticDefinition,
 	buildSubjects,
+	collectTexts,
+	createFamilyDefinition,
 	createThrowingReasoner,
+	deductiveReasoner,
+	deriveReference,
+	expectDeductive,
+	PASSED_RUNS,
+	QUANTITATIVE_RESULT,
+	readFaultTexts,
+	requireVerdict,
+	scanOwnedTexts,
+	scanProof,
 	deepAddition,
 	deepCompound,
 	deepFreeze,
@@ -75,6 +86,105 @@ describe('result narrowers', () => {
 	})
 })
 
+describe('requireVerdict', () => {
+	const refused = { ...QUANTITATIVE_RESULT, success: false }
+	const fault = { reason: 'missing', path: 'a', expected: 'number' } as const
+
+	it('returns a result whose success says what it holds', () => {
+		expect(requireVerdict(QUANTITATIVE_RESULT)).toBe(QUANTITATIVE_RESULT)
+		const faulted = { ...refused, faults: [fault] }
+		expect(requireVerdict(faulted)).toBe(faulted)
+		const named = { ...refused, refusals: [{ cause: 'silent' }] } as const
+		expect(requireVerdict(named)).toBe(named)
+	})
+
+	it('refuses a failure that names nothing, and a success beside a refusal or a fault', () => {
+		expect(() => requireVerdict(refused)).toThrow('success is false beside 0 refusals and 0 faults')
+		expect(() => requireVerdict({ ...QUANTITATIVE_RESULT, faults: [fault] })).toThrow(
+			'success is true beside 0 refusals and 1 faults',
+		)
+		expect(() =>
+			requireVerdict({ ...QUANTITATIVE_RESULT, refusals: [{ cause: 'silent' }] }),
+		).toThrow('success is true beside 1 refusals and 0 faults')
+	})
+})
+
+describe('readFaultTexts', () => {
+	it('reads one line for each fault, and none for a refusal', () => {
+		const fault = { reason: 'missing', path: 'a', expected: 'number' } as const
+		expect(readFaultTexts({ faults: [fault, fault] })).toEqual([
+			'a: missing; expected number',
+			'a: missing; expected number',
+		])
+		expect(readFaultTexts({ faults: [] })).toEqual([])
+	})
+})
+
+describe('scanProof', () => {
+	const definition = createFamilyDefinition('backward')
+	const subject = { rank: 'first' }
+	const result = expectDeductive(deductiveReasoner.reason(subject, definition))
+	const proof = result.proof ?? []
+
+	it('finds nothing in a sound proof', () => {
+		expect(proof.map((step) => step.deduction)).toEqual(['grand', 'elder'])
+		expect(scanProof(definition, subject, result)).toEqual([])
+	})
+
+	it('finds swapped premises, a step left out, a step too many, and a goal that is not last', () => {
+		const [grand, elder] = proof
+		if (grand === undefined || elder === undefined) throw new Error('expected two steps')
+		const swapped = { ...grand, premises: grand.premises.toReversed() }
+		expect(scanProof(definition, subject, { ...result, proof: [swapped, elder] })).toContain(
+			'0: a premise does not match',
+		)
+		expect(scanProof(definition, subject, { ...result, proof: [elder] })).toEqual([
+			'0: a premise is neither stated nor derived before it',
+		])
+		expect(scanProof(definition, subject, { ...result, proof: [grand, grand, elder] })).toEqual([])
+		expect(scanProof(definition, subject, { ...result, proof: [elder, grand] })).toContain(
+			'goal is not last',
+		)
+		const aside = { ...grand, fact: { ...grand.fact, terms: ['x', 'y'] } }
+		expect(scanProof(definition, subject, { ...result, proof: [aside, grand, elder] })).toEqual([
+			'0: the fact does not follow',
+			'0: no later step rests on it',
+		])
+		const doubted = { ...grand, fact: { ...grand.fact, confidence: 0.5 } }
+		expect(scanProof(definition, subject, { ...result, proof: [doubted, elder] })).toContain(
+			'0: confidence',
+		)
+	})
+})
+
+describe('deriveReference', () => {
+	it('derives a join by its own matching, a ? string in a fact a constant', () => {
+		const definition = createFamilyDefinition('forward')
+		expect(deriveReference(definition, { rank: '?r' })).toEqual([
+			{ id: 'c1', predicate: 'grand', terms: ['alice', 'carol'], confidence: 0.9 },
+			{ id: 'c2', predicate: 'elder', terms: ['alice', '?r'], confidence: 0.9 },
+		])
+		expect(deriveReference(definition, {}).map((fact) => fact.predicate)).toEqual(['grand'])
+	})
+})
+
+describe('scanOwnedTexts', () => {
+	it('finds a text nothing the run read holds, and leaves the trace out', () => {
+		const run = requireValue(PASSED_RUNS.at(-1))()
+		expect(run.result.trace.length).toBeGreaterThan(0)
+		expect(scanOwnedTexts(run)).toEqual([])
+		const refusals = [{ cause: 'thrown', message: 'boom' }] as const
+		const pushed = { ...run, result: { ...run.result, refusals } }
+		expect(scanOwnedTexts(pushed)).toEqual(['boom'])
+		expect(scanOwnedTexts({ ...pushed, thrown: 'boom' })).toEqual([])
+	})
+
+	it('collectTexts reads the keys of records only when asked', () => {
+		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, true)).toEqual(['a', 'b', 'c', 'd', 'e'])
+		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, false)).toEqual(['b', 'e'])
+	})
+})
+
 describe('buildCountedNest', () => {
 	it('shares its child by identity and counts each own-key read without eager traversal', () => {
 		const counter = new ReadCounter()
@@ -95,12 +205,10 @@ describe('readAnswerLines', () => {
 				'Proof: rule "r" established (depth 0)',
 				'Rule "r" derived: a=true (iteration 1)',
 				'Backward chaining converged at iteration 2',
-				'Backward chaining did not settle within depth 3',
 			]),
 		).toEqual([
 			'Rule "r" derived: a=true (iteration 1)',
 			'Forward chaining converged at iteration 2',
-			'Forward chaining did not settle within depth 3',
 		])
 	})
 

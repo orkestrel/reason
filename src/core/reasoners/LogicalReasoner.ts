@@ -9,6 +9,7 @@ import type {
 	LogicalDefinition,
 	LogicalReasonerOptions,
 	Reasoning,
+	ReasonRefusal,
 	ReasonResult,
 	ReasonValidationResult,
 	ReasonerInterface,
@@ -18,11 +19,12 @@ import type {
 	SubjectAdmission,
 } from '../types.js'
 import {
-	describeFaults,
 	attempt,
 	errorToMessage,
 	isArray,
+	isFiniteNumber,
 	isObject,
+	isString,
 	isSuccess,
 } from '@orkestrel/contract'
 import {
@@ -55,7 +57,13 @@ import { LogicalState } from '../LogicalState.js'
 import { ReasonError } from '../errors.js'
 import { SubjectDoor } from '../SubjectDoor.js'
 import { Evaluator } from '../operators/Evaluator.js'
-import { isLogicalDefinition, isRule } from '../validators.js'
+import {
+	isCheckState,
+	isComparison,
+	isLogicalDefinition,
+	isRule,
+	isRunnableExpression,
+} from '../validators.js'
 
 /**
  * Deduces states from rules with forward or backward chaining, refusing what it cannot read.
@@ -83,10 +91,12 @@ import { isLogicalDefinition, isRule } from '../validators.js'
  * past `depth` stops and says so, and a proof that fails outright stops and leaves the answer alone.
  *
  * A subject may not supply a conclusion key, because that would assert what a rule has to derive.
- * Any rule left `unread` refuses the run: `success` is false, `errors` holds one entry per input
- * field, and `faults` lists those fields. A derived value a rule's read cannot use, a string under
- * `above` for one, refuses too, as an error and not a fault, because no input is missing. A definition with a `shape` admits its subject through
- * the door first. Nothing mutates its inputs; fully deterministic.
+ * Any rule left `unread` refuses the run: `success` is false and `faults` lists the input fields
+ * that were not read. A derived value a rule's read cannot use, a string under `above` for one,
+ * refuses too, as a refusal and not a fault, because no input is missing. A rule the engine
+ * cannot run refuses before any rule runs, and one that throws refuses alone. A definition with a
+ * `shape` admits its subject through the door first. Nothing mutates its inputs; fully
+ * deterministic.
  *
  * @example
  * ```ts
@@ -192,18 +202,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		// Runtime never assumes validate() ran — a malformed shape is a failure
 		// result, not a throw.
 		if (!isArray(definition.rules)) {
-			return {
-				reasoning: 'logical',
-				conclusion: 'unread',
-				rules: [],
-				count: 0,
-				success: false,
-				trace: [],
-				errors: ['Definition must have a "rules" array'],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			}
+			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
 		}
 
 		const admission = this.#door.admit(subject, definition.shape)
@@ -211,77 +210,88 @@ export class LogicalReasoner implements ReasonerInterface {
 		if (admitted === undefined) return buildRefusedResult(definition, admission)
 
 		const trace: string[] = []
-		const errors: string[] = []
+		const refusals: ReasonRefusal[] = []
 		if (definition.rules.length === 0) trace.push('No rules defined')
-		const rules = this.#selectRules(definition.rules, trace, errors)
-		const state = new LogicalState(rules)
-		const supplied = findSuppliedConclusions(rules, admitted)
-		errors.push(...supplied.map((key) => `Subject supplies conclusion "${key}"`))
-		if (supplied.length > 0) return this.#buildResult([], [], trace, errors, admission)
+		const rules = this.#selectRules(definition.rules, trace, refusals)
 
-		// A chain of thousands of rules at a raised `depth` can exhaust the stack, and an injected
-		// evaluator can throw. Each is a refusal like any other, because a reasoner's single throw
-		// is `MISMATCH`.
+		// A chain of thousands of rules at a raised `depth` can exhaust the stack. That is a refusal
+		// like any other, because a reasoner's single throw is `MISMATCH`.
 		const chained = attempt(() => {
-			this.#chain(definition, rules, admitted, state, trace, errors)
-			const faults = this.#collectFaults(rules, admitted, state, errors)
+			const state = new LogicalState(rules)
+			const supplied = findSuppliedConclusions(rules, admitted)
+			refusals.push(...supplied.map((key): ReasonRefusal => ({ cause: 'supplied', key })))
+			if (supplied.length > 0) return undefined
+			this.#chain(definition, rules, admitted, state, trace, refusals)
+			const faults = this.#collectFaults(rules, admitted, state, refusals)
 			const results = rules.map((rule) => this.#buildRuleResult(rule, admitted, state))
 			return { faults, results }
 		})
-		if (isSuccess(chained)) {
-			// Last, so what a proof reads cannot change what the answer read.
-			if (definition.strategy === 'backward') this.#prove(definition, rules, admitted, trace)
-			return this.#buildResult(
-				chained.value.results,
-				chained.value.faults,
-				trace,
-				errors,
-				admission,
-			)
+		if (!isSuccess(chained)) {
+			refusals.push({ cause: 'thrown', message: errorToMessage(chained.error) })
+			return this.#buildResult([], [], trace, refusals, admission)
 		}
-		errors.push(`Chaining failed: ${errorToMessage(chained.error)}`)
-		return this.#buildResult([], [], trace, errors, admission)
+		if (chained.value === undefined) return this.#buildResult([], [], trace, refusals, admission)
+		// Last, so what a proof reads cannot change what the answer read.
+		if (definition.strategy === 'backward') this.#prove(definition, rules, admitted, trace)
+		const { results, faults } = chained.value
+		return this.#buildResult(results, faults, trace, refusals, admission)
 	}
 
 	// Keeps the rules that can run, in authored order: a disabled rule is skipped and traced, and
 	// a malformed one refuses the run instead of quietly dropping what it would have decided.
-	#selectRules(rules: readonly Rule[], trace: string[], errors: string[]): readonly Rule[] {
-		return rules.flatMap((rule, index) => {
-			if (!isObject(rule)) {
-				errors.push(`Rule at index ${String(index)} is malformed`)
-				return []
-			}
-			if (rule.enabled === false) {
-				trace.push(`Skipped rule "${rule.id}" (disabled)`)
-				return []
-			}
-			if (!isArray(rule.premises) || rule.premises.length === 0) {
-				errors.push(`Rule "${rule.id}" has no premises`)
-				return []
-			}
-			if (!rule.conclusion) {
-				errors.push(`Rule "${rule.id}" has no conclusion`)
-				return []
-			}
-			return [rule]
+	#selectRules(
+		rules: readonly Rule[],
+		trace: string[],
+		refusals: ReasonRefusal[],
+	): readonly Rule[] {
+		return Array.from(rules).flatMap((rule, index) => {
+			const selected = attempt(() => this.#selectRule(rule, index, trace, refusals))
+			if (isSuccess(selected)) return selected.value
+			refusals.push({ cause: 'thrown', index, message: errorToMessage(selected.error) })
+			return []
 		})
+	}
+
+	#selectRule(
+		rule: Rule,
+		index: number,
+		trace: string[],
+		refusals: ReasonRefusal[],
+	): readonly Rule[] {
+		if (isObject(rule) && rule.enabled === false) {
+			trace.push(`Skipped rule "${rule.id}" (disabled)`)
+			return []
+		}
+		if (!isObject(rule) || !isString(rule.id)) {
+			refusals.push({ cause: 'definition', index })
+			return []
+		}
+		const runnable =
+			isArray(rule.premises) &&
+			rule.premises.length > 0 &&
+			Iterator.from(rule.premises).every((premise) => isRunnableExpression(premise)) &&
+			isRunnableExpression(rule.conclusion)
+		if (runnable) return [rule]
+		refusals.push({ cause: 'definition', rule: rule.id })
+		return []
 	}
 
 	#buildResult(
 		rules: readonly RuleResult[],
 		faults: readonly AuditFault[],
 		trace: readonly string[],
-		errors: readonly string[],
+		refusals: readonly ReasonRefusal[],
 		admission: SubjectAdmission,
 	): ReasonResult {
+		const success = refusals.length === 0 && faults.length === 0
 		return {
 			reasoning: 'logical',
-			conclusion: errors.length > 0 ? 'unread' : (rules.at(-1)?.state ?? 'unmet'),
+			conclusion: success ? (rules.at(-1)?.state ?? 'unmet') : 'unread',
 			rules,
 			count: rules.filter((rule) => rule.state === 'met').length,
-			success: errors.length === 0,
+			success,
 			trace,
-			errors,
+			refusals,
 			faults,
 			repairs: admission.repairs,
 			defaulted: admission.defaulted,
@@ -298,27 +308,28 @@ export class LogicalReasoner implements ReasonerInterface {
 		subject: Subject,
 		state: LogicalState,
 		trace: string[],
-		errors: string[],
+		refusals: ReasonRefusal[],
 	): void {
 		const depth = definition.depth ?? DEFAULT_DEPTH
 		const name = definition.strategy === 'backward' ? 'Backward' : 'Forward'
-		const pass = this.#settle(sortByPriority(rules), subject, state, trace, errors, 1, depth)
+		const pass = this.#settle(sortByPriority(rules), subject, state, trace, refusals, 1, depth)
 		if (pass === undefined) {
-			errors.push(`${name} chaining did not settle within depth ${String(depth)}`)
-		} else if (errors.length === 0) trace.push(`${name} chaining converged at iteration ${pass}`)
+			// A depth that is no finite number bounds nothing, so it is the definition that is malformed.
+			refusals.push(isFiniteNumber(depth) ? { cause: 'depth', depth } : { cause: 'definition' })
+		} else if (refusals.length === 0) trace.push(`${name} chaining converged at iteration ${pass}`)
 	}
 
 	// One pass fires from one snapshot, and `depth` counts the passes that derive something.
 	// Closing and observing convergence cost nothing, so a chain of exactly `depth` hops
 	// settles. Every pass derives a key or closes one, so the keys bound the recursion. Returns
-	// the pass that found nothing left to do, or undefined when `depth` ran out first; an error
-	// ends the walk too, having refused the run.
+	// the pass that found nothing left to do, or undefined when `depth` ran out first; a refusal
+	// ends the walk too.
 	#settle(
 		rules: readonly Rule[],
 		subject: Subject,
 		state: LogicalState,
 		trace: string[],
-		errors: string[],
+		refusals: ReasonRefusal[],
 		pass: number,
 		depth: number,
 	): number | undefined {
@@ -331,13 +342,13 @@ export class LogicalReasoner implements ReasonerInterface {
 		)
 		if (fresh.length === 0) {
 			return this.#close(rules, subject, state)
-				? this.#settle(rules, subject, state, trace, errors, pass, depth)
+				? this.#settle(rules, subject, state, trace, refusals, pass, depth)
 				: pass
 		}
 		if (pass > depth) return undefined
-		for (const rule of fresh) this.#derive(rule, state, trace, errors, `iteration ${pass}`)
-		if (errors.length > 0) return pass
-		return this.#settle(rules, subject, state, trace, errors, pass + 1, depth)
+		for (const rule of fresh) this.#derive(rule, state, trace, refusals, `iteration ${pass}`)
+		if (refusals.length > 0) return pass
+		return this.#settle(rules, subject, state, trace, refusals, pass + 1, depth)
 	}
 
 	#markClosedReads(rule: Rule, state: LogicalState): void {
@@ -349,18 +360,22 @@ export class LogicalReasoner implements ReasonerInterface {
 
 	// Writes a met rule's conclusions. A second value for a derived key and a key a fired rule
 	// read as closed both refuse, because either would retract what is already settled.
-	#derive(rule: Rule, state: LogicalState, trace: string[], errors: string[], place: string): void {
+	#derive(
+		rule: Rule,
+		state: LogicalState,
+		trace: string[],
+		refusals: ReasonRefusal[],
+		place: string,
+	): void {
 		for (const [key, value] of Object.entries(extractConclusions(rule.conclusion))) {
 			if (state.has(key)) {
 				if (!equalValues(state.field(key), value)) {
-					errors.push(`Rule "${rule.id}" concludes a second value for "${key}"`)
+					refusals.push({ cause: 'conflict', rule: rule.id, key, actual: value })
 				}
 				continue
 			}
 			if (state.marked(key)) {
-				errors.push(
-					`Unstratified: rule "${rule.id}" concludes "${key}", which a fired rule read as closed`,
-				)
+				refusals.push({ cause: 'order', rule: rule.id, key })
 				continue
 			}
 			state.set(key, value)
@@ -396,7 +411,9 @@ export class LogicalReasoner implements ReasonerInterface {
 		const held = new Map(
 			unread.map((rule) => [
 				rule,
-				rule.premises.flatMap((premise) => this.#findUnreadChecks(premise, subject, state)),
+				state.refusal(rule) === undefined
+					? rule.premises.flatMap((premise) => this.#findUnreadChecks(premise, subject, state))
+					: [],
 			]),
 		)
 		const blocked = new Set(
@@ -520,17 +537,26 @@ export class LogicalReasoner implements ReasonerInterface {
 	}
 
 	#readCheck(check: Check, subject: Subject, state: LogicalState): CheckResult {
+		return this.#consult(check, subject, state) ?? { check, state: 'unread', actual: undefined }
+	}
+
+	// Reads one check as a result this package owns, or `undefined` when the evaluator answered
+	// one with no state.
+	#consult(check: Check, subject: Subject, state: LogicalState): CheckResult | undefined {
 		const key = formatField(check.field)
-		if (!state.concludes(key)) return this.#evaluator.evaluate(check, subject)
-		if (state.has(key)) {
-			const result = this.#evaluator.evaluate({ ...check, field: key }, state.fields)
-			return { ...result, field: check.field }
+		const concluded = state.concludes(key)
+		if (concluded && !state.has(key)) {
+			const settled = state.closed(key) ? readClosedState(check.operator) : 'unread'
+			return { check, state: settled, actual: undefined }
 		}
-		return {
-			field: check.field,
-			state: state.closed(key) ? readClosedState(check.operator) : 'unread',
-			actual: undefined,
-		}
+		const answer: unknown = concluded
+			? this.#evaluator.evaluate({ ...check, field: key }, state.fields)
+			: this.#evaluator.evaluate(check, subject)
+		if (!isObject(answer)) return undefined
+		const read = Reflect.get(answer, 'state')
+		return isCheckState(read)
+			? { check, state: read, actual: Reflect.get(answer, 'actual') }
+			: undefined
 	}
 
 	#evaluateExpression(expression: Expression, subject: Subject, state: LogicalState): CheckState {
@@ -541,14 +567,27 @@ export class LogicalReasoner implements ReasonerInterface {
 		)
 	}
 
+	// The backstop: a rule that passed its guard and still threw holds its refusal and reads
+	// unread, so the rules beside it answer.
 	#evaluateRule(rule: Rule, subject: Subject, state: LogicalState): CheckState {
-		return combineStates(
-			'and',
-			rule.premises.map((premise) => this.#evaluateExpression(premise, subject, state)),
+		if (state.refusal(rule) !== undefined) return 'unread'
+		const read = attempt(() =>
+			combineStates(
+				'and',
+				rule.premises.map((premise) => this.#evaluateExpression(premise, subject, state)),
+			),
 		)
+		if (isSuccess(read)) return read.value
+		const message = errorToMessage(read.error)
+		state.refuse(rule, { cause: 'thrown', rule: rule.id, message })
+		return 'unread'
 	}
 
 	#buildRuleResult(rule: Rule, subject: Subject, state: LogicalState): RuleResult {
+		if (state.refusal(rule) !== undefined) {
+			const unread = rule.premises.map((): CheckState => 'unread')
+			return { id: rule.id, state: 'unread', premises: unread, checks: [] }
+		}
 		const premises = rule.premises.map((premise) =>
 			this.#evaluateExpression(premise, subject, state),
 		)
@@ -576,45 +615,48 @@ export class LogicalReasoner implements ReasonerInterface {
 
 	// Names why each unread rule refused, and returns the input fields among those reasons. A
 	// rule unread only through an open conclusion adds nothing, because the rule concluding that
-	// key names the input. A rule with no input to name still pushes an error, whether its key
-	// closed with no value or holds one the read cannot use, so `success` cannot read true beside
-	// it. A derived key is never a missing input, so it is an error and not a fault.
+	// key names the input. A rule with no input to name still refuses, whether its key closed with
+	// no value or holds one the read cannot use, so `success` cannot read true beside it. A derived
+	// key is never a missing input, so it is a refusal and not a fault.
 	#collectFaults(
 		rules: readonly Rule[],
 		subject: Subject,
 		state: LogicalState,
-		errors: string[],
+		refusals: ReasonRefusal[],
 	): readonly AuditFault[] {
 		const leaves = rules.flatMap((rule) => {
 			if (this.#evaluateRule(rule, subject, state) !== 'unread') return []
+			const refused = state.refusal(rule)
+			if (refused !== undefined) {
+				refusals.push(refused)
+				return []
+			}
 			const checks = rule.premises.flatMap((premise) =>
 				this.#findUnreadChecks(premise, subject, state),
 			)
-			if (checks.length === 0) errors.push(`Rule "${rule.id}" has a malformed premise`)
+			// A connective of the wrong arity, or one the engine does not know.
+			if (checks.length === 0) refusals.push({ cause: 'definition', rule: rule.id })
 			return checks.flatMap((check) => {
 				const key = formatField(check.field)
-				if (state.concludes(key)) {
-					if (state.closed(key)) {
-						errors.push(
-							`Rule "${rule.id}" reads conclusion "${key}" with "${check.operator}", and no rule concluded a value`,
-						)
-					} else if (state.has(key)) {
-						errors.push(
-							`Rule "${rule.id}" reads conclusion "${key}" with "${check.operator}", and its value cannot be read that way`,
-						)
-					}
+				const operator: string = check.operator
+				const concluded = state.concludes(key)
+				const place = { rule: rule.id, operator }
+				const located = concluded ? { ...place, key } : { ...place, field: check.field }
+				if (!isComparison(operator)) {
+					refusals.push({ cause: 'operator', ...located })
 					return []
 				}
-				const read = this.#readCheck(check, subject, state)
-				if (read.error !== undefined) {
-					errors.push(`Rule "${rule.id}": ${read.error}`)
+				const read = this.#consult(check, subject, state)
+				if (read === undefined) {
+					refusals.push({ cause: 'malformed', ...located })
 					return []
 				}
-				return [valueToFault(check.field, readExpectedKind(check), read.actual)]
+				if (!concluded) return [valueToFault(check.field, readExpectedKind(check), read.actual)]
+				if (state.has(key)) refusals.push({ cause: 'comparison', ...located, actual: read.actual })
+				else if (state.closed(key)) refusals.push({ cause: 'comparison', ...located })
+				return []
 			})
 		})
-		const faults = filterUniqueFaults(leaves)
-		errors.push(...faults.map((fault) => describeFaults([fault])))
-		return faults
+		return filterUniqueFaults(leaves)
 	}
 }

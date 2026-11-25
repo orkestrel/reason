@@ -3,6 +3,8 @@ import {
 	arrayShape,
 	booleanShape,
 	compileSchema,
+	createContract,
+	errorToMessage,
 	FAULT_LIMIT,
 	integerShape,
 	jsonShape,
@@ -36,7 +38,7 @@ import {
 	SubjectDoor,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { invokeUnchecked } from '@orkestrel/test'
+import { captureError, invokeUnchecked } from '@orkestrel/test'
 import { buildSharedNest, expectLogical } from '../../setup.js'
 
 // The door a subject passes before a reasoner reads it: the order of its refusals, the
@@ -51,7 +53,7 @@ describe('SubjectDoor — no shape', () => {
 		const subject = { anything: 'at all' }
 		const admission = door.admit(subject)
 		expect(admission.subject).toBe(subject)
-		expect(admission).toMatchObject({ faults: [], repairs: [], defaulted: [], errors: [] })
+		expect(admission).toMatchObject({ faults: [], repairs: [], defaulted: [], refusals: [] })
 	})
 })
 
@@ -63,16 +65,14 @@ describe('SubjectDoor — refusals, in order', () => {
 		])
 		expect(admission.subject).toBeUndefined()
 		expect(admission.faults).toEqual([{ reason: 'variant', path: [], variants: 2 }])
-		expect(admission.errors).toEqual([
-			'value: variant; the value matches none of the 2 declared forms; send it exactly as the schema declares',
-		])
+		expect(admission.refusals).toEqual([])
 	})
 
 	it('an absent required key refuses, naming it', () => {
 		const admission = door.admit({}, age)
 		expect(admission.subject).toBeUndefined()
 		expect(admission.faults).toEqual([{ reason: 'missing', path: ['age'], expected: 'number' }])
-		expect(admission.errors).toEqual(['age: missing; expected number'])
+		expect(admission.refusals).toEqual([])
 	})
 
 	it('an own undefined required key refuses without repairs', () => {
@@ -84,7 +84,7 @@ describe('SubjectDoor — refusals, in order', () => {
 			expected: 'number',
 		})
 		expect(admission.repairs).toEqual([])
-		expect(admission.errors).toContain('age: missing; expected number')
+		expect(admission.refusals).toEqual([])
 	})
 
 	it('a value parse cannot answer refuses', () => {
@@ -99,7 +99,7 @@ describe('SubjectDoor — refusals, in order', () => {
 		const admission = door.admit({ age: 30, agee: 1 }, age)
 		expect(admission.subject).toBeUndefined()
 		expect(admission.faults).toEqual([{ reason: 'extra', path: ['agee'] }])
-		expect(admission.errors).toEqual(['agee: extra; this key is not declared, remove it'])
+		expect(admission.refusals).toEqual([])
 	})
 
 	it('a typo reports the key it left missing and the key it brought', () => {
@@ -124,7 +124,8 @@ describe('SubjectDoor — refusals, in order', () => {
 		)
 		const admission = door.admit(subject, objectShape(properties))
 		expect(admission.subject).toBeUndefined()
-		expect(admission.errors.at(-1)).toBe(`Subject has ${String(FAULT_LIMIT)} faults or more`)
+		expect(admission.faults).toHaveLength(FAULT_LIMIT)
+		expect(admission.refusals).toEqual([])
 	})
 
 	it('a union that would repair by declaration order refuses', () => {
@@ -142,7 +143,7 @@ describe('SubjectDoor — the lossless rule on repairs', () => {
 		expect(admission.repairs).toEqual([
 			{ reason: 'type', path: ['age'], expected: 'number', received: JSON.stringify(value) },
 		])
-		expect(admission.errors).toEqual([])
+		expect(admission.refusals).toEqual([])
 	})
 
 	it.each(['30.0', '1.500', '007', '0x10', '1e3', '+5', '.5', '-0', '9007199254740993'])(
@@ -203,7 +204,7 @@ describe('SubjectDoor — a union whose literal names its arm', () => {
 		expect(admission.repairs).toEqual([
 			{ reason: 'type', path: ['pay', 'amount'], expected: 'number', received: '"30"' },
 		])
-		expect(admission.errors).toEqual([])
+		expect(admission.refusals).toEqual([])
 	})
 
 	it.each(['30.0', '1e3', '0x10', '007'])(
@@ -356,8 +357,21 @@ describe('SubjectDoor — total', () => {
 			{ category: 'nope' },
 		])
 		expect(admission.subject).toBeUndefined()
-		expect(admission.errors).toHaveLength(1)
-		expect(admission.errors[0]).toMatch(/^Subject refused: /)
+		const error = captureError(() =>
+			invokeUnchecked<unknown>(undefined, createContract, [{ category: 'nope' }]),
+		)
+		expect(admission.faults).toEqual([])
+		expect(admission.refusals).toEqual([{ cause: 'thrown', message: errorToMessage(error) }])
+	})
+
+	it('a shape that describes no record is a malformed definition', () => {
+		const admission = invokeUnchecked<ReturnType<typeof door.admit>>(door, door.admit, [
+			'text',
+			stringShape(),
+		])
+		expect(admission.subject).toBeUndefined()
+		expect(admission.faults).toEqual([])
+		expect(admission.refusals).toEqual([{ cause: 'definition' }])
 	})
 
 	it('a subject sharing its sub-objects does not unfold', () => {
@@ -374,7 +388,7 @@ describe('SubjectDoor — total', () => {
 })
 
 describe('the door comes first in every reasoner', () => {
-	const refused = ['x: missing; expected number']
+	const refused = [{ reason: 'missing', path: ['x'], expected: 'number' }]
 	const shape = objectShape({ x: numberShape() })
 
 	it('logical', () => {
@@ -383,8 +397,8 @@ describe('the door comes first in every reasoner', () => {
 		const reasoner = createLogicalReasoner()
 		const result = expectLogical(reasoner.reason({}, definition))
 		expect(result.conclusion).toBe('unread')
-		expect(result.errors).toEqual(refused)
-		expect(result.faults).toEqual([{ reason: 'missing', path: ['x'], expected: 'number' }])
+		expect(result.refusals).toEqual([])
+		expect(result.faults).toEqual(refused)
 		const admitted = expectLogical(reasoner.reason({ x: '5' }, definition))
 		expect(admitted.conclusion).toBe('met')
 		expect(admitted.repairs.map((fault) => fault.path)).toEqual([['x']])
@@ -398,7 +412,7 @@ describe('the door comes first in every reasoner', () => {
 			{ shape },
 		)
 		const reasoner = createQuantitativeReasoner()
-		expect(reasoner.reason({}, definition).errors).toEqual(refused)
+		expect(reasoner.reason({}, definition)).toMatchObject({ refusals: [], faults: refused })
 		const admitted = reasoner.reason({ x: '5' }, definition)
 		expect(admitted.success).toBe(true)
 		expect(admitted.repairs.map((fault) => fault.path)).toEqual([['x']])
@@ -412,7 +426,7 @@ describe('the door comes first in every reasoner', () => {
 			{ shape },
 		)
 		const reasoner = createSymbolicReasoner()
-		expect(reasoner.reason({}, definition).errors).toEqual(refused)
+		expect(reasoner.reason({}, definition)).toMatchObject({ refusals: [], faults: refused })
 		expect(reasoner.reason({ x: '5' }, definition).success).toBe(true)
 	})
 
@@ -421,7 +435,7 @@ describe('the door comes first in every reasoner', () => {
 			shape,
 		})
 		const reasoner = createDeductiveReasoner()
-		expect(reasoner.reason({}, definition).errors).toEqual(refused)
+		expect(reasoner.reason({}, definition)).toMatchObject({ refusals: [], faults: refused })
 		expect(reasoner.reason({ x: 5 }, definition).success).toBe(true)
 	})
 

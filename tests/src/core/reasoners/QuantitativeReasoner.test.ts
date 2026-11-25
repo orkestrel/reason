@@ -1,6 +1,10 @@
 import {
 	quantitativeReasoner as reasoner,
+	createBatchEvaluator,
 	createFieldDefinition,
+	createHostileFactor,
+	runUncheckedFactor,
+	THROWING_AGGREGATOR,
 	evaluateSparseRanges,
 	evaluateLookupTable,
 	evaluateScale,
@@ -8,6 +12,7 @@ import {
 	DRIVER_SUBJECT,
 	EXTREME_NUMBERS,
 	expectQuantitative,
+	readFaultTexts,
 	repeatValue,
 	sequence,
 	sparse,
@@ -249,7 +254,8 @@ describe('QuantitativeReasoner — reason (core pipeline)', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.value).toBe(0)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['missing: missing; expected number'])
+		expect(result.refusals).toEqual([])
+		expect(readFaultTexts(result)).toEqual(['missing: missing; expected number'])
 		expect(result.faults.map((fault) => fault.path)).toEqual(['missing'])
 		expect(reasoner.validate(definition).errors).toEqual([
 			'Factor "f1": a "field" source cannot use a fallback',
@@ -307,24 +313,35 @@ describe('QuantitativeReasoner — reason (core pipeline)', () => {
 })
 
 describe('QuantitativeReasoner — a readable value the source has no answer for', () => {
-	it('a lookup miss with no fallback is an error, not a fault of the input', () => {
+	it('a lookup miss with no fallback is a refusal, not a fault of the input', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createLookupFactor('f1', 'state', { CA: 1 })]),
 		])
 		const result = expectQuantitative(reasoner.reason({ state: 'NY' }, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Factor "f1" has no value for "NY"'])
+		expect(result.refusals).toEqual([
+			{ cause: 'source', group: 'g1', factor: 'f1', field: 'state', actual: 'NY' },
+		])
 		expect(result.faults).toEqual([])
+		expect(result.groups[0]?.factors[0]).toEqual({
+			id: 'f1',
+			applied: false,
+			value: 0,
+			actual: 'NY',
+			fallback: false,
+		})
 	})
 
-	it('a range miss with no fallback is an error, not a fault of the input', () => {
+	it('a range miss with no fallback is a refusal, not a fault of the input', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createRangeFactor('f1', 'age', [{ bounds: createBounds(0, 10), value: 1 }]),
 			]),
 		])
 		const result = expectQuantitative(reasoner.reason({ age: 30 }, definition))
-		expect(result.errors).toEqual(['Factor "f1" has no value for 30'])
+		expect(result.refusals).toEqual([
+			{ cause: 'source', group: 'g1', factor: 'f1', field: 'age', actual: 30 },
+		])
 		expect(result.faults).toEqual([])
 	})
 
@@ -470,7 +487,8 @@ describe('QuantitativeReasoner — strict groups & required factors', () => {
 		])
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['missing: missing; expected number'])
+		expect(result.refusals).toEqual([])
+		expect(readFaultTexts(result)).toEqual(['missing: missing; expected number'])
 		expect(result.trace).toContain('Factor "f1": could not resolve source')
 	})
 
@@ -482,7 +500,7 @@ describe('QuantitativeReasoner — strict groups & required factors', () => {
 		])
 		const result = expectQuantitative(reasoner.reason({ age: 10 }, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('Required factor "f1" checks not met')
+		expect(result.refusals).toEqual([{ cause: 'required', group: 'g1', factor: 'f1' }])
 	})
 
 	it('a required failure does NOT zero the other factors', () => {
@@ -504,7 +522,13 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)]),
 		])
 		const result = expectQuantitative(reasoner.reason({}, definition))
-		expect(result.groups[0]?.factors[0]).toEqual({ id: 'f1', applied: true, value: 10, raw: 10 })
+		expect(result.groups[0]?.factors[0]).toEqual({
+			id: 'f1',
+			applied: true,
+			value: 10,
+			raw: 10,
+			fallback: false,
+		})
 		expect(result.count).toBe(1)
 	})
 
@@ -721,7 +745,8 @@ describe('QuantitativeReasoner — a field source reads a finite number and noth
 			reasoner.reason({ value: Number.NaN }, createFieldDefinition()),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['value: type; expected number; received NaN'])
+		expect(result.refusals).toEqual([])
+		expect(readFaultTexts(result)).toEqual(['value: type; expected number; received NaN'])
 		expect(result.trace).toContain('Factor "f1": could not resolve source')
 	})
 })
@@ -734,7 +759,9 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
 		expect(result.value).toBe(0)
-		expect(result.errors[0]).toBe('Factor "f1" produced non-finite value: NaN')
+		expect(result.refusals).toEqual([
+			{ cause: 'value', group: 'g1', factor: 'f1', actual: Number.NaN },
+		])
 		expect(result.trace).toContain('Factor "f1": source produced non-finite value (NaN)')
 	})
 
@@ -742,16 +769,16 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		const positive = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', Number.POSITIVE_INFINITY)]),
 		])
-		expect(expectQuantitative(reasoner.reason({}, positive)).errors[0]).toBe(
-			'Factor "f1" produced non-finite value: Infinity',
-		)
+		expect(expectQuantitative(reasoner.reason({}, positive)).refusals).toEqual([
+			{ cause: 'value', group: 'g1', factor: 'f1', actual: Number.POSITIVE_INFINITY },
+		])
 
 		const negative = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', Number.NEGATIVE_INFINITY)]),
 		])
-		expect(expectQuantitative(reasoner.reason({}, negative)).errors[0]).toBe(
-			'Factor "f1" produced non-finite value: -Infinity',
-		)
+		expect(expectQuantitative(reasoner.reason({}, negative)).refusals).toEqual([
+			{ cause: 'value', group: 'g1', factor: 'f1', actual: Number.NEGATIVE_INFINITY },
+		])
 	})
 
 	it('a non-finite factor does not contaminate its siblings', () => {
@@ -764,7 +791,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.value).toBe(42)
 		expect(result.success).toBe(false)
-		expect(result.errors).toHaveLength(1)
+		expect(result.refusals).toHaveLength(1)
 	})
 
 	it('a divide-by-zero transform trips the post-transform finite recheck', () => {
@@ -775,7 +802,9 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		])
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors[0]).toBe('Factor "f1" produced non-finite value: NaN')
+		expect(result.refusals).toEqual([
+			{ cause: 'value', group: 'g1', factor: 'f1', actual: Number.NaN },
+		])
 		expect(result.trace).toContain('Factor "f1": produced non-finite value (NaN)')
 	})
 
@@ -787,7 +816,9 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		])
 		const result = expectQuantitative(reasoner.reason({ code: 'x' }, definition))
 		expect(result.success).toBe(false)
-		expect(result.errors[0]).toBe('Factor "f1" produced non-finite value: NaN')
+		expect(result.refusals).toEqual([
+			{ cause: 'value', group: 'g1', factor: 'f1', actual: Number.NaN },
+		])
 		expect(result.value).toBe(0)
 	})
 
@@ -799,7 +830,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 			expect(Number.isNaN(result.value)).toBe(true)
 			expect(result.success).toBe(false)
 			expect(result.count).toBe(0)
-			expect(result.errors).toContain('Definition "d" produced non-finite value: NaN')
+			expect(result.refusals).toContainEqual({ cause: 'value', actual: Number.NaN })
 			expect(result.trace).toContain(`Aggregated 0 groups with "${aggregation}": base=0, raw=NaN`)
 			expect(result.trace).toContain('Definition "d": produced non-finite value (NaN)')
 		}
@@ -923,7 +954,7 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 			]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Definition must have a "groups" array'])
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 
 	it('an empty-factors group traces "no factors defined" and stays unapplied', () => {
@@ -935,7 +966,7 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 		expect(result.groups[0]?.applied).toBe(false)
 	})
 
-	it('a factor with NO source takes the could-not-resolve path, never a crash', () => {
+	it('a factor with NO source refuses as a definition, never a crash', () => {
 		const malformed = {
 			reasoning: 'quantitative',
 			id: 'd',
@@ -947,9 +978,13 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{}, malformed]),
 		)
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['Factor "f1" has no readable source'])
-		expect(result.trace).toContain('Factor "f1": could not resolve source')
-		expect(result.groups[0]?.factors[0]).toEqual({ id: 'f1', applied: false, value: 0 })
+		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g1', factor: 'f1' }])
+		expect(result.groups[0]?.factors[0]).toEqual({
+			id: 'f1',
+			applied: false,
+			value: 0,
+			fallback: false,
+		})
 
 		// A required factor takes the same path, still no crash.
 		const required = {
@@ -967,7 +1002,7 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{}, required]),
 		)
 		expect(requiredResult.success).toBe(false)
-		expect(requiredResult.errors).toEqual(['Factor "f1" has no readable source'])
+		expect(requiredResult.refusals).toEqual(result.refusals)
 	})
 
 	it('an unresolved-source factor result OMITS the raw key entirely', () => {
@@ -978,7 +1013,13 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 		const factorResult = result.groups[0]?.factors[0]
 		expect(factorResult).toBeDefined()
 		if (!factorResult) throw new Error('expected a factor result')
-		expect(Object.keys(factorResult).sort()).toEqual(['applied', 'id', 'value'])
+		expect(Object.keys(factorResult).sort()).toEqual([
+			'actual',
+			'applied',
+			'fallback',
+			'id',
+			'value',
+		])
 	})
 })
 
@@ -1103,7 +1144,12 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.value).toBe(0)
 		expect(result.success).toBe(false)
-		expect(result.errors[0]).toBe('Factor "over" produced non-finite value: Infinity')
+		expect(result.refusals[0]).toEqual({
+			cause: 'value',
+			group: 'g1',
+			factor: 'over',
+			actual: Number.POSITIVE_INFINITY,
+		})
 		expect(result.count).toBe(0)
 		const factorResult = result.groups[0]?.factors[0]
 		expect(factorResult?.applied).toBe(false)
@@ -1126,7 +1172,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(result.value).toBe(Number.POSITIVE_INFINITY)
 		expect(result.success).toBe(false)
 		expect(result.count).toBe(1)
-		expect(result.errors).toContain('Definition "d" produced non-finite value: Infinity')
+		expect(result.refusals).toEqual([{ cause: 'value', actual: Number.POSITIVE_INFINITY }])
 	})
 
 	it('catastrophic cancellation [1e16, 1, -1e16] loses the 1 to exactly 0', () => {
@@ -1157,7 +1203,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(result.groups[0]?.factors.every((factor) => factor.applied)).toBe(true)
 		expect(result.value).toBe(Number.POSITIVE_INFINITY)
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('Definition "d" produced non-finite value: Infinity')
+		expect(result.refusals).toEqual([{ cause: 'value', actual: Number.POSITIVE_INFINITY }])
 	})
 })
 
@@ -1342,7 +1388,7 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(Number.isNaN(result.value)).toBe(true)
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('Definition "d" produced non-finite value: NaN')
+		expect(result.refusals).toContainEqual({ cause: 'value', actual: Number.NaN })
 	})
 
 	it('an Infinity weight drives the sum to a definition Infinity error', () => {
@@ -1355,7 +1401,7 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.value).toBe(Number.POSITIVE_INFINITY)
 		expect(result.success).toBe(false)
-		expect(result.errors).toContain('Definition "d" produced non-finite value: Infinity')
+		expect(result.refusals).toEqual([{ cause: 'value', actual: Number.POSITIVE_INFINITY }])
 	})
 
 	it('a -0 weight zeroes its factor contribution (5·-0 + 20·1 = 20)', () => {
@@ -1397,16 +1443,16 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 })
 
 describe('QuantitativeReasoner — sparse range sources', () => {
-	it('a present band inside a sparse ranges array applies; a hole-only position falls back (no throw, twice)', () => {
+	it('a sparse ranges array is a malformed factor, refused and never read past its holes (twice)', () => {
 		const first = evaluateSparseRanges()
-		expect(first).toEqual({ inBand: 1, otherBand: 99, holeOnly: 0 })
+		expect(first).toEqual([{ cause: 'definition', group: 'g1', factor: 'f1' }])
 		const second = evaluateSparseRanges()
 		expect(second).toEqual(first)
 	})
 })
 
 describe('QuantitativeReasoner — sparse groups & factors arrays', () => {
-	it('a sparse groups array aggregates the definition value from only the present groups', () => {
+	it('a sparse groups array aggregates the present groups, and refuses', () => {
 		const groups = sparse<FactorGroup>(3, [
 			[0, createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)])],
 			[2, createFactorGroup('g2', 'sum', [createStaticFactor('f2', 20)])],
@@ -1416,10 +1462,11 @@ describe('QuantitativeReasoner — sparse groups & factors arrays', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.value).toBe(30)
 		expect(result.count).toBe(2)
-		expect(result.success).toBe(true)
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', index: 1 }])
 	})
 
-	it('a sparse factors array aggregates a group value from only the present factors', () => {
+	it('a sparse factors array aggregates the present factors, and refuses', () => {
 		const factors = sparse<Factor>(3, [
 			[0, createStaticFactor('f1', 10)],
 			[2, createStaticFactor('f2', 20)],
@@ -1431,7 +1478,196 @@ describe('QuantitativeReasoner — sparse groups & factors arrays', () => {
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.value).toBe(30)
 		expect(result.groups[0]?.value).toBe(30)
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g1', index: 1 }])
+	})
+})
+
+describe('QuantitativeReasoner — what a factor carries', () => {
+	const gate = createCheck('age', 'from', 18)
+	const definition = createQuantitativeDefinition('d', 'd', [
+		createFactorGroup('g', 'sum', [
+			createStaticFactor('flat', 1, { checks: [gate] }),
+			createLookupFactor('state', 'state', { CA: 5 }, { fallback: 2 }),
+		]),
+	])
+
+	it('the checks of an applied factor, with no value read for a static source', () => {
+		const result = expectQuantitative(reasoner.reason({ age: 20, state: 'CA' }, definition))
+		expect(result.groups[0]?.factors).toEqual([
+			{
+				id: 'flat',
+				applied: true,
+				value: 1,
+				raw: 1,
+				fallback: false,
+				checks: [{ check: gate, state: 'met', actual: 20 }],
+			},
+			{ id: 'state', applied: true, value: 5, raw: 5, actual: 'CA', fallback: false },
+		])
+		expect(Object.keys(result.groups[0]?.factors[0] ?? {})).not.toContain('actual')
+	})
+
+	it('the checks of a gated factor, and a fallback beside the value it stood in for', () => {
+		const result = expectQuantitative(reasoner.reason({ age: 10, state: 'NY' }, definition))
 		expect(result.success).toBe(true)
+		expect(result.groups[0]?.factors).toEqual([
+			{
+				id: 'flat',
+				applied: false,
+				value: 0,
+				fallback: false,
+				checks: [{ check: gate, state: 'unmet', actual: 10 }],
+			},
+			{ id: 'state', applied: true, value: 2, raw: 2, actual: 'NY', fallback: true },
+		])
+	})
+
+	it('a factor that declared no checks carries none', () => {
+		const empty = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g', 'sum', [createStaticFactor('flat', 1, { checks: [] })]),
+		])
+		const result = expectQuantitative(reasoner.reason({}, empty))
+		expect(Object.keys(result.groups[0]?.factors[0] ?? {})).not.toContain('checks')
+	})
+})
+
+describe('QuantitativeReasoner — an injected evaluator that contradicts its contract', () => {
+	const check = createCheck('a', 'above', 0)
+	const definition = createQuantitativeDefinition('d', 'd', [
+		createFactorGroup('g', 'sum', [
+			createStaticFactor('gated', 10, { checks: [check] }),
+			createStaticFactor('kept', 1),
+		]),
+	])
+	const met = { check, state: 'met', actual: 5 }
+
+	it.each([
+		['a short batch', []],
+		['a long batch', [met, met]],
+		['a result with no state', [{ actual: 5 }]],
+		['a result that is no record', [null]],
+		['no batch at all', undefined],
+	])('%s is malformed, with its factor and its group', (_label, answers) => {
+		const evaluator = createBatchEvaluator(() => answers)
+		const injected = new QuantitativeReasoner({ evaluator })
+		const result = expectQuantitative(injected.reason({ a: 5 }, definition))
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'malformed', group: 'g', factor: 'gated' }])
+		expect(result.value).toBe(1)
+	})
+
+	it('a throw is thrown, with the message it threw', () => {
+		const evaluator = createBatchEvaluator(() => {
+			throw new Error('batch read failed')
+		})
+		const result = expectQuantitative(
+			new QuantitativeReasoner({ evaluator }).reason({ a: 5 }, definition),
+		)
+		expect(result.refusals).toEqual([
+			{ cause: 'thrown', group: 'g', factor: 'gated', message: 'batch read failed' },
+		])
+		expect(result.value).toBe(1)
+	})
+
+	it('an aggregator that throws refuses its group, and the definition', () => {
+		const injected = new QuantitativeReasoner({ aggregator: THROWING_AGGREGATOR })
+		const result = expectQuantitative(injected.reason({ a: 5 }, definition))
+		expect(result.refusals).toEqual([
+			{ cause: 'thrown', group: 'g', message: 'no sum' },
+			{ cause: 'thrown', message: 'no sum' },
+		])
+	})
+})
+
+describe('QuantitativeReasoner — a part that cannot run refuses, and is never dropped', () => {
+	it.each<readonly [string, unknown, object]>([
+		['a null factor', null, { index: 0 }],
+		['a factor with no id', { source: { origin: 'static', value: 1 } }, { index: 0 }],
+		[
+			'a lookup with no table',
+			{ id: 'f', source: { origin: 'lookup', field: 'a' } },
+			{ factor: 'f' },
+		],
+		[
+			'a range with no ranges',
+			{ id: 'f', source: { origin: 'range', field: 'a' } },
+			{ factor: 'f' },
+		],
+		['an unknown origin', { id: 'f', source: { origin: 'odd', field: 'a' } }, { factor: 'f' }],
+		[
+			'a check with no field',
+			{
+				id: 'f',
+				source: { origin: 'static', value: 1 },
+				checks: [{ operator: 'above', value: 1 }],
+			},
+			{ factor: 'f' },
+		],
+		[
+			'a transform with no operation',
+			{ id: 'f', source: { origin: 'static', value: 1 }, transforms: [null] },
+			{ factor: 'f' },
+		],
+	])('%s', (_label, factor, located) => {
+		const result = runUncheckedFactor(factor)
+		expect(result.success).toBe(false)
+		expect(result.faults).toEqual([])
+		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g', ...located }])
+	})
+
+	it.each<readonly [string, unknown, object]>([
+		['factors that are no list', { id: 'g', factors: 'ab' }, { group: 'g' }],
+		['a group with no id', { factors: [] }, { index: 0 }],
+	])('%s', (_label, group, located) => {
+		const definition = { reasoning: 'quantitative', id: 'd', aggregation: 'sum', groups: [group] }
+		const result = expectQuantitative(
+			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [{}, definition]),
+		)
+		expect(result.refusals).toEqual([{ cause: 'definition', ...located }])
+	})
+
+	it('a factor that passed its guard and throws refuses alone', () => {
+		const definition = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g', 'sum', [createHostileFactor(), createStaticFactor('kept', 1)]),
+		])
+		const result = expectQuantitative(reasoner.reason({}, definition))
+		expect(result.value).toBe(1)
+		expect(result.refusals).toEqual([
+			{ cause: 'thrown', group: 'g', factor: 'hostile', message: 'bounds read failed' },
+		])
+	})
+})
+
+describe('QuantitativeReasoner — an operator the engine does not know', () => {
+	const plain = createStaticFactor('f', 1)
+
+	it('a check, with its field', () => {
+		const checks = [{ field: 'a', operator: 'odd', value: 1 }]
+		const result = runUncheckedFactor({ ...plain, checks })
+		expect(result.faults).toEqual([])
+		expect(result.refusals).toEqual([
+			{ cause: 'operator', group: 'g', factor: 'f', operator: 'odd', field: 'a' },
+		])
+	})
+
+	it('a transform', () => {
+		const result = runUncheckedFactor({ ...plain, transforms: [{ operation: 'cube' }] })
+		expect(result.refusals).toEqual([
+			{ cause: 'operator', group: 'g', factor: 'f', operator: 'cube', actual: Number.NaN },
+		])
+	})
+
+	it('an aggregation, of a group and of the definition', () => {
+		expect(runUncheckedFactor(plain, 'median').refusals[0]).toEqual({
+			cause: 'operator',
+			group: 'g',
+			operator: 'median',
+			actual: Number.NaN,
+		})
+		expect(runUncheckedFactor(plain, 'sum', 'median').refusals).toEqual([
+			{ cause: 'operator', operator: 'median', actual: Number.NaN },
+		])
 	})
 })
 
@@ -1559,7 +1795,7 @@ describe('QuantitativeReasoner — empty min/max aggregate over unapplied groups
 		expect(result.success).toBe(false)
 		expect(result.count).toBe(0)
 		expect(result.groups).toHaveLength(1)
-		expect(result.errors).toContain('Definition "d" produced non-finite value: NaN')
+		expect(result.refusals).toContainEqual({ cause: 'value', actual: Number.NaN })
 	})
 })
 

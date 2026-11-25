@@ -22,6 +22,7 @@ import {
 	EXPRESSION_SHAPE_DEPTH,
 	LOGICAL_OPERATORS,
 	MATH_OPERATIONS,
+	REASON_REFUSAL_CAUSES,
 	SYMBOLIC_SHAPE_DEPTH,
 } from './constants.js'
 
@@ -364,12 +365,39 @@ export function createDefinitionShape(): ContractShape {
 	)
 }
 
-/** Describes a `CheckResult` in its JSON projection. */
+/**
+ * Describes a `CheckResult` in its JSON projection.
+ *
+ * @remarks
+ * The check's `operator` is any string, because a run that refuses an unknown operator carries
+ * it as authored, and its `value` is absent when it has no JSON form.
+ */
 export const checkResultShape: ContractShape = objectShape({
-	field: fieldPathShape,
+	check: objectShape({
+		field: fieldPathShape,
+		operator: stringShape(),
+		value: optionalShape(jsonShape()),
+	}),
 	state: literalShape(CHECK_STATES),
 	actual: optionalShape(jsonShape()),
-	error: optionalShape(stringShape()),
+})
+
+/** Describes a `ReasonRefusal` in its JSON projection, where a non-finite `actual` is `null`. */
+export const reasonRefusalShape: ContractShape = objectShape({
+	cause: literalShape(REASON_REFUSAL_CAUSES),
+	path: optionalShape(arrayShape(stringShape())),
+	rule: optionalShape(stringShape()),
+	group: optionalShape(stringShape()),
+	factor: optionalShape(stringShape()),
+	equation: optionalShape(stringShape()),
+	deduction: optionalShape(stringShape()),
+	index: optionalShape(numberShape()),
+	key: optionalShape(stringShape()),
+	operator: optionalShape(stringShape()),
+	field: optionalShape(fieldPathShape),
+	actual: optionalShape(jsonShape()),
+	depth: optionalShape(numberShape()),
+	message: optionalShape(stringShape()),
 })
 
 /** Describes a `FactorResult` in its JSON projection, where a non-finite number is `null`. */
@@ -378,6 +406,8 @@ export const factorResultShape: ContractShape = objectShape({
 	applied: booleanShape(),
 	value: nullableShape(numberShape()),
 	raw: optionalShape(nullableShape(numberShape())),
+	actual: optionalShape(jsonShape()),
+	fallback: booleanShape(),
 	checks: optionalShape(arrayShape(checkResultShape)),
 })
 
@@ -405,7 +435,7 @@ export const quantitativeResultShape: ContractShape = objectShape({
 	count: numberShape(),
 	success: booleanShape(),
 	trace: arrayShape(stringShape()),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),
@@ -419,38 +449,48 @@ export const logicalResultShape: ContractShape = objectShape({
 	count: numberShape(),
 	success: booleanShape(),
 	trace: arrayShape(stringShape()),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),
 })
 
-/** Describes a `SymbolicResult` in its JSON projection. */
+/** Describes a `SymbolicResult` in its JSON projection, where a non-finite binding is `null`. */
 export const symbolicResultShape: ContractShape = objectShape({
 	reasoning: literalShape(['symbolic']),
 	solutions: recordShape(numberShape()),
+	bindings: recordShape(nullableShape(numberShape())),
 	success: booleanShape(),
 	trace: arrayShape(stringShape()),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),
 })
 
-/**
- * Describes a `DeductiveResult` in its JSON projection.
- *
- * @remarks
- * `proof` is any JSON value here, because a `ProofNode` is recursive with no bound but the
- * definition's own `depth`. `isProofNode` reads it.
- */
+/** Describes a result's `Fact` in its JSON projection, where a non-finite confidence is `null`. */
+export const resultFactShape: ContractShape = objectShape({
+	id: stringShape(),
+	predicate: stringShape(),
+	terms: arrayShape(jsonShape()),
+	confidence: optionalShape(nullableShape(numberShape())),
+})
+
+/** Describes a `DeductiveStep` in its JSON projection. */
+export const deductiveStepShape: ContractShape = objectShape({
+	fact: resultFactShape,
+	deduction: stringShape(),
+	premises: arrayShape(resultFactShape),
+})
+
+/** Describes a `DeductiveResult` in its JSON projection. */
 export const deductiveResultShape: ContractShape = objectShape({
 	reasoning: literalShape(['deductive']),
-	derived: arrayShape(factShape),
-	proof: optionalShape(jsonShape()),
+	derived: arrayShape(resultFactShape),
+	proof: optionalShape(arrayShape(deductiveStepShape)),
 	success: booleanShape(),
 	trace: arrayShape(stringShape()),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),

@@ -1,6 +1,7 @@
 import type { ContractShape, FieldPath } from '@orkestrel/contract'
-import { isArray, isRecord } from '@orkestrel/contract'
+import { describeFaults, isArray, isRecord } from '@orkestrel/contract'
 import type {
+	Atom,
 	ChainStrategy,
 	Check,
 	CheckResult,
@@ -28,12 +29,15 @@ import type {
 	FactorManagerEventMap,
 	GroupManagerEventMap,
 	DeductionManagerEventMap,
+	DeductiveDefinition,
 	DeductiveResult,
+	Fact,
 	LogicalResult,
 	QuantitativeDefinition,
 	QuantitativeResult,
 	ReasonEventMap,
 	ReasonInterface,
+	ReasonRefusalCause,
 	ReasonResult,
 	ReasonerInterface,
 	Reasoning,
@@ -47,7 +51,13 @@ import type {
 	VariableManagerEventMap,
 } from '@src/core'
 import {
+	CHECK_STATES,
+	CONFIDENCE_PRECISION,
+	REASON_REFUSAL_CAUSES,
+	REASONINGS,
 	ReasonError,
+	SUBJECT_FACT_PREFIX,
+	SUBJECT_PREDICATE,
 	containsVariable,
 	createAtom,
 	createBounds,
@@ -80,10 +90,15 @@ import {
 	createSymbolicReasoner,
 	createTransform,
 	createVariable,
+	factToKey,
+	instantiateFact,
+	matchFacts,
+	roundTo,
+	subjectToFacts,
 } from '@src/core'
 import { afterEach, vi } from 'vitest'
 import type { createRecorder } from '@orkestrel/test'
-import { createRecorders, requireValue } from '@orkestrel/test'
+import { createRecorders, invokeUnchecked, requireValue } from '@orkestrel/test'
 import { Collection } from '../src/core/builders/managers/Collection.js'
 import {
 	createDefinitionContract,
@@ -218,6 +233,21 @@ afterEach(() => {
 })
 
 /**
+ * Requires a result's `success` to be false exactly when it refuses or faults, so every result a
+ * test narrows proves it.
+ *
+ * @param result - The result
+ * @returns The same result
+ */
+export function requireVerdict<T extends ReasonResult>(result: T): T {
+	const clean = result.refusals.length === 0 && result.faults.length === 0
+	if (result.success === clean) return result
+	throw new Error(
+		`success is ${String(result.success)} beside ${result.refusals.length} refusals and ${result.faults.length} faults`,
+	)
+}
+
+/**
  * Narrows a `reason()` return to a `QuantitativeResult` — throws on a batch
  * array or a result of another reasoning.
  *
@@ -231,7 +261,7 @@ export function expectQuantitative(
 	if (result.reasoning !== 'quantitative') {
 		throw new Error(`Expected a quantitative result, got "${result.reasoning}"`)
 	}
-	return result
+	return requireVerdict(result)
 }
 
 /**
@@ -246,7 +276,7 @@ export function expectLogical(result: ReasonResult | readonly ReasonResult[]): L
 	if (result.reasoning !== 'logical') {
 		throw new Error(`Expected a logical result, got "${result.reasoning}"`)
 	}
-	return result
+	return requireVerdict(result)
 }
 
 /**
@@ -261,7 +291,7 @@ export function expectSymbolic(result: ReasonResult | readonly ReasonResult[]): 
 	if (result.reasoning !== 'symbolic') {
 		throw new Error(`Expected a symbolic result, got "${result.reasoning}"`)
 	}
-	return result
+	return requireVerdict(result)
 }
 
 /**
@@ -276,7 +306,7 @@ export function expectDeductive(result: ReasonResult | readonly ReasonResult[]):
 	if (result.reasoning !== 'deductive') {
 		throw new Error(`Expected a deductive result, got "${result.reasoning}"`)
 	}
-	return result
+	return requireVerdict(result)
 }
 
 /**
@@ -706,11 +736,7 @@ export function evaluateSparseRanges() {
 	const definition = createQuantitativeDefinition('d', 'd', [
 		createFactorGroup('g1', 'sum', [createRangeFactor('f1', 'age', ranges, { fallback: 0 })]),
 	])
-	return {
-		inBand: expectQuantitative(quantitativeReasoner.reason({ age: 5 }, definition)).value,
-		otherBand: expectQuantitative(quantitativeReasoner.reason({ age: 95 }, definition)).value,
-		holeOnly: expectQuantitative(quantitativeReasoner.reason({ age: 50 }, definition)).value,
-	}
+	return expectQuantitative(quantitativeReasoner.reason({ age: 5 }, definition)).refusals
 }
 
 export function evaluateLookupTable() {
@@ -774,6 +800,11 @@ export function createFlagAtom(name: FieldPath) {
 	return createAtom(name, 'equals', true)
 }
 
+/** Creates an atom whose operator the types refuse, as an untrusted definition carries one. */
+export function createUncheckedAtom(field: FieldPath, operator: string, value: unknown) {
+	return invokeUnchecked<Atom>(undefined, createAtom, [field, operator, value])
+}
+
 export function createNegatedFlag(name: FieldPath) {
 	return createCompound('not', [createFlagAtom(name)])
 }
@@ -831,7 +862,7 @@ export const HOSTILE_PROXY = new Proxy(
 export const SILENT_EVALUATOR = {
 	id: 'silent',
 	evaluate() {
-		return { field: 'a', actual: 5 }
+		return { actual: 5 }
 	},
 	batch() {
 		return []
@@ -884,24 +915,26 @@ export function createShapedDefinition(premise: Expression, shape: ContractShape
 }
 
 /**
- * Reads what a logical result's lines say about its answer, the same for either strategy.
+ * Reads what a logical result's trace says about its answer, the same for either strategy.
  *
  * @remarks
  * Only the engine's own lines change: a proof's line drops, and the strategy's name reads as
- * forward on the two lines that carry it. Any other text stays as it is, so a difference in it fails.
+ * forward on the line that carries it. Any other text stays as it is, so a difference in it fails.
  *
- * @param lines - A result's trace or errors
+ * @param lines - A result's trace
  * @returns The lines without a proof's, with the strategy's name read as forward
  */
 export function readAnswerLines(lines: readonly string[]): readonly string[] {
 	return lines
 		.filter((line) => !line.startsWith('Proof: '))
 		.map((line) =>
-			line.replace(
-				/^Backward chaining (did not settle within depth \d+|converged at iteration \d+)$/,
-				'Forward chaining $1',
-			),
+			line.replace(/^Backward chaining (converged at iteration \d+)$/, 'Forward chaining $1'),
 		)
+}
+
+/** Reads a result's faults as `contract`'s text, one line for each fault. */
+export function readFaultTexts(result: Pick<ReasonResult, 'faults'>): readonly string[] {
+	return result.faults.map((fault) => describeFaults([fault]))
 }
 
 /** Declares an evaluator with state: it records each field it reads. */
@@ -1092,10 +1125,543 @@ export function createDeductionChain(length: number) {
 	)
 }
 
-export function readProofLeaf(
-	proof: ReturnType<typeof expectDeductive>['proof'],
-): ReturnType<typeof expectDeductive>['proof'] {
-	return proof?.children && proof.children.length > 0 ? readProofLeaf(proof.children[0]) : proof
+/**
+ * Scans a deductive result's proof for a step that does not follow.
+ *
+ * @remarks
+ * Each step is derived again from its own premises through its deduction, its premises must be
+ * stated, subject, or earlier facts, every step but the last must be rested on, and the last must
+ * state the result's one fact.
+ *
+ * @param definition - The definition the run read
+ * @param subject - The subject the run read
+ * @param result - The result
+ * @returns One text for each break, so a sound proof gives none
+ */
+export function scanProof(
+	definition: DeductiveDefinition,
+	subject: Subject,
+	result: DeductiveResult,
+): readonly string[] {
+	const proof = result.proof ?? []
+	const identities = new Map<object, number>()
+	const stated = [...definition.facts, ...subjectToFacts(subject).facts]
+	return [
+		...(proof.length > 0 && proof.at(-1)?.fact !== result.derived[0] ? ['goal is not last'] : []),
+		...proof.flatMap((step, index) => {
+			const deduction = definition.deductions.find((entry) => entry.id === step.deduction)
+			if (deduction === undefined) return [`${index}: unknown deduction`]
+			const known = new Set(
+				[...stated, ...proof.slice(0, index).map((entry) => entry.fact)].map((fact) =>
+					factToKey(fact, identities),
+				),
+			)
+			const bindings = deduction.premises.reduce<Record<string, unknown> | undefined>(
+				(bound, premise, position) => {
+					const fact = step.premises[position]
+					return bound === undefined || fact === undefined
+						? undefined
+						: matchFacts(premise, fact, bound)
+				},
+				{},
+			)
+			const conclusion = instantiateFact(deduction.conclusion, bindings ?? {})
+			const product = step.premises.reduce((total, fact) => total * (fact.confidence ?? 1), 1)
+			const confidence = roundTo(product * (deduction.confidence ?? 1), CONFIDENCE_PRECISION)
+			const rested =
+				index === proof.length - 1 ||
+				proof.slice(index + 1).some((later) => later.premises.includes(step.fact))
+			return [
+				...(step.premises.length === deduction.premises.length ? [] : [`${index}: premise count`]),
+				...(bindings === undefined ? [`${index}: a premise does not match`] : []),
+				...(factToKey(conclusion, identities) === factToKey(step.fact, identities)
+					? []
+					: [`${index}: the fact does not follow`]),
+				...(confidence === step.fact.confidence ? [] : [`${index}: confidence`]),
+				...(step.premises.every((fact) => known.has(factToKey(fact, identities)))
+					? []
+					: [`${index}: a premise is neither stated nor derived before it`]),
+				...(rested ? [] : [`${index}: no later step rests on it`]),
+			]
+		}),
+	]
+}
+
+/**
+ * Derives a deductive definition's facts by a second mechanism: a depth-first join over plain
+ * lists, with no index, no keys, and its own one-way matching.
+ *
+ * @param definition - The definition, its stated facts distinct
+ * @param subject - The subject
+ * @returns The derived facts, in derivation order
+ */
+export function deriveReference(
+	definition: DeductiveDefinition,
+	subject: Subject,
+): readonly Fact[] {
+	const known: Fact[] = [...definition.facts, ...subjectToFacts(subject).facts]
+	const base = known.length
+	sequence(definition.depth ?? 10).some(() => extendReference(definition, known) === 0)
+	return known.slice(base)
+}
+
+/** Appends what one pass of a deductive definition derives to `known`, and counts it. */
+export function extendReference(definition: DeductiveDefinition, known: Fact[]): number {
+	const before = known.length
+	for (const deduction of definition.deductions) {
+		if (deduction.enabled === false) continue
+		const snapshot = [...known]
+		for (const { bindings, weight } of joinReference(deduction.premises, snapshot, new Map(), 1)) {
+			const terms = deduction.conclusion.terms.map((term) =>
+				typeof term === 'string' && bindings.has(term) ? bindings.get(term) : term,
+			)
+			const predicate = deduction.conclusion.predicate
+			const held = known.some(
+				(fact) =>
+					fact.predicate === predicate &&
+					fact.terms.length === terms.length &&
+					fact.terms.every((term, index) => [term].includes(terms[index])),
+			)
+			if (held) continue
+			const product = weight * (deduction.confidence ?? 1)
+			const confidence = Math.round(product * 10_000) / 10_000
+			known.push({ id: deduction.conclusion.id, predicate, terms, confidence })
+		}
+	}
+	return known.length - before
+}
+
+/** Joins premises depth-first over plain lists, carrying the product of the facts they matched. */
+export function joinReference(
+	premises: readonly Fact[],
+	facts: readonly Fact[],
+	bindings: ReadonlyMap<string, unknown>,
+	weight: number,
+): ReadonlyArray<{ readonly bindings: ReadonlyMap<string, unknown>; readonly weight: number }> {
+	const [premise, ...rest] = premises
+	if (premise === undefined) return [{ bindings, weight }]
+	return facts.flatMap((fact) => {
+		if (fact.predicate !== premise.predicate || fact.terms.length !== premise.terms.length)
+			return []
+		const bound = premise.terms.reduce<ReadonlyMap<string, unknown> | undefined>(
+			(held, term, index) => {
+				if (held === undefined) return undefined
+				const value = fact.terms[index]
+				const variable = typeof term === 'string' && term.startsWith('?')
+				if (variable && !held.has(term)) return new Map([...held, [term, value]])
+				return [variable ? held.get(term) : term].includes(value) ? held : undefined
+			},
+			bindings,
+		)
+		return bound === undefined
+			? []
+			: joinReference(rest, facts, bound, weight * (fact.confidence ?? 1))
+	})
+}
+
+/** Represents one run beside what it read. */
+export interface OwnedRun {
+	readonly definition: Definition
+	readonly subject: Subject
+	readonly result: ReasonResult
+	/** Holds the message of the error the run was made to throw. */
+	readonly thrown?: string
+}
+
+/** Runs one subject through a reasoner and keeps what it read. */
+export function runOwned(
+	reasoner: ReasonerInterface,
+	subject: Subject,
+	definition: Definition,
+	thrown?: string,
+): OwnedRun {
+	const result = requireVerdict(reasoner.reason(subject, definition))
+	return { definition, subject, result, ...(thrown === undefined ? {} : { thrown }) }
+}
+
+/** Creates a quantitative definition of one group holding one factor. */
+export function createFactorDefinition(
+	factor: ReturnType<typeof createStaticFactor>,
+): QuantitativeDefinition {
+	return createQuantitativeDefinition('score', 'Score', [
+		createFactorGroup('drivers', 'sum', [factor]),
+	])
+}
+
+/** Creates a logical definition whose `adult` rule reads `age` and whose `ok` rule reads `adult`. */
+export function createAdultDefinition(operator: Comparison, value: unknown) {
+	return createLogicalDefinition('tier', 'Tier', [
+		createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
+		createRule('ok', [createAtom('adult', operator, value)], createAtom('ok', 'equals', true)),
+	])
+}
+
+/** Creates a deductive definition of one join over a stated family and a subject's fields. */
+export function createFamilyDefinition(strategy: ChainStrategy, depth = 10): DeductiveDefinition {
+	return createDeductiveDefinition(
+		'family',
+		'Family',
+		[
+			createFact('f1', 'parent', ['alice', 'bob']),
+			createFact('f2', 'parent', ['bob', 'carol'], 0.9),
+		],
+		[
+			createDeduction(
+				'elder',
+				[createFact('p3', 'grand', ['?x', '?z']), createFact('p4', 'has', ['rank', '?r'])],
+				createFact('c2', 'elder', ['?x', '?r']),
+			),
+			createDeduction(
+				'grand',
+				[createFact('p1', 'parent', ['?x', '?y']), createFact('p2', 'parent', ['?y', '?z'])],
+				createFact('c1', 'grand', ['?x', '?z']),
+			),
+		],
+		{ strategy, depth },
+	)
+}
+
+/** Creates a symbolic definition of two equations, the first reading the second's target. */
+export function createAheadDefinition() {
+	return createSymbolicDefinition('rate', 'Rate', [
+		createEquation(
+			'first',
+			createVariable('x'),
+			createOperation('add', createVariable('y'), createVariable('seed')),
+			'x',
+		),
+		createEquation('second', createVariable('y'), createConstant(1), 'y'),
+	])
+}
+
+/** Holds a passing run of each reasoner. */
+export const PASSED_RUNS: ReadonlyArray<() => OwnedRun> = Object.freeze([
+	() =>
+		runOwned(
+			createQuantitativeReasoner(),
+			{ state: 'CA', age: 30 },
+			createFactorDefinition(
+				createLookupFactor(
+					'state',
+					'state',
+					{ CA: 5 },
+					{ checks: [createCheck('age', 'from', 18)] },
+				),
+			),
+		),
+	() => runOwned(createLogicalReasoner(), { age: 30 }, createAdultDefinition('equals', true)),
+	() =>
+		runOwned(
+			createSymbolicReasoner(),
+			{ seed: 2 },
+			createSymbolicDefinition('rate', 'Rate', [
+				createEquation('second', createVariable('y'), createVariable('seed'), 'y'),
+			]),
+		),
+	() => runOwned(createDeductiveReasoner(), { rank: 'first' }, createFamilyDefinition('forward')),
+	() => runOwned(createDeductiveReasoner(), { rank: '?x' }, createFamilyDefinition('backward')),
+])
+
+/**
+ * Holds a run that refuses for each cause a reasoner gives, and names the causes that belong to the
+ * packages composing its runs.
+ */
+export const REFUSED_RUNS: Readonly<Record<ReasonRefusalCause, 'packages' | (() => OwnedRun)>> =
+	Object.freeze({
+		definition: () =>
+			runOwned(
+				createQuantitativeReasoner(),
+				{},
+				createQuantitativeDefinition('score', 'Score', [createFactorGroup('drivers', 'sum', [])]),
+			),
+		required: () =>
+			runOwned(
+				createQuantitativeReasoner(),
+				{ age: 10 },
+				createFactorDefinition(
+					createStaticFactor('flat', 1, {
+						required: true,
+						checks: [createCheck('age', 'from', 18)],
+					}),
+				),
+			),
+		source: () =>
+			runOwned(
+				createQuantitativeReasoner(),
+				{ state: 'NY' },
+				createFactorDefinition(createLookupFactor('state', 'state', { CA: 5 })),
+			),
+		value: () =>
+			runOwned(
+				createQuantitativeReasoner(),
+				{},
+				createFactorDefinition(
+					createStaticFactor('flat', 1, { transforms: [createTransform('divide', 0)] }),
+				),
+			),
+		operator: () =>
+			runOwned(
+				createLogicalReasoner(),
+				{ a: 1 },
+				createLogicalDefinition('tier', 'Tier', [
+					createRule('odd', [createUncheckedAtom('a', 'odd', 1)], createAtom('ok', 'equals', true)),
+				]),
+			),
+		supplied: () =>
+			runOwned(
+				createLogicalReasoner(),
+				{ age: 30, adult: true },
+				createAdultDefinition('equals', true),
+			),
+		conflict: () =>
+			runOwned(
+				createLogicalReasoner(),
+				{ flag: true },
+				createLogicalDefinition('tier', 'Tier', [
+					createRule(
+						'low',
+						[createAtom('flag', 'equals', true)],
+						createAtom('tier', 'equals', 'a'),
+					),
+					createRule(
+						'top',
+						[createAtom('flag', 'equals', true)],
+						createAtom('tier', 'equals', 'b'),
+					),
+				]),
+			),
+		order: () =>
+			runOwned(
+				createLogicalReasoner(),
+				{},
+				createLogicalDefinition('tier', 'Tier', [
+					createRule(
+						'self',
+						[createCompound('not', [createAtom('a', 'equals', true)])],
+						createAtom('a', 'equals', true),
+					),
+				]),
+			),
+		comparison: () =>
+			runOwned(createLogicalReasoner(), { age: 10 }, createAdultDefinition('above', 5)),
+		depth: () =>
+			runOwned(createDeductiveReasoner(), { rank: 'first' }, createFamilyDefinition('backward', 1)),
+		unsolved: () => runOwned(createSymbolicReasoner(), { seed: 1 }, createAheadDefinition()),
+		thrown: () =>
+			runOwned(
+				createLogicalReasoner({
+					evaluator: {
+						id: 'throwing',
+						evaluate: () => {
+							throw new Error('evaluator read failed')
+						},
+						batch: () => [],
+					},
+				}),
+				{ age: 30 },
+				createAdultDefinition('equals', true),
+				'evaluator read failed',
+			),
+		malformed: () =>
+			runOwned(
+				createQuantitativeReasoner({
+					evaluator: {
+						id: 'short',
+						evaluate: (check) => ({ check, state: 'met', actual: undefined }),
+						batch: () => [],
+					},
+				}),
+				{ age: 30 },
+				createFactorDefinition(
+					createStaticFactor('flat', 1, { checks: [createCheck('age', 'from', 18)] }),
+				),
+			),
+		unread: 'packages',
+		silent: 'packages',
+	})
+
+/** Lists each cause a reasoner gives beside the run that refuses for it. */
+export const CAUSED_RUNS: ReadonlyArray<readonly [ReasonRefusalCause, () => OwnedRun]> =
+	Object.freeze(
+		REASON_REFUSAL_CAUSES.flatMap(
+			(cause): ReadonlyArray<readonly [ReasonRefusalCause, () => OwnedRun]> => {
+				const run = REFUSED_RUNS[cause]
+				return run === 'packages' ? [] : [[cause, run]]
+			},
+		),
+	)
+
+/** Creates an evaluator whose `batch` answers what it is given, as an untrusted one can. */
+export function createBatchEvaluator(answer: () => unknown): EvaluatorInterface {
+	return invokeUnchecked<EvaluatorInterface>(Object, Object.assign, [
+		{},
+		{ id: 'batch', evaluate: answer, batch: answer },
+	])
+}
+
+/** Holds an aggregator that throws on every list. */
+export const THROWING_AGGREGATOR = {
+	id: 'throwing',
+	aggregate(): number {
+		throw new Error('no sum')
+	},
+}
+
+/** Creates a factor that reads as well formed once and throws after that. */
+export function createHostileFactor(): ReturnType<typeof createStaticFactor> {
+	const reads = new ReadCounter()
+	return Object.defineProperty(createStaticFactor('hostile', 1), 'bounds', {
+		get() {
+			reads.increment()
+			if (reads.count > 1) throw new Error('bounds read failed')
+			return undefined
+		},
+	})
+}
+
+/** Runs one untrusted factor under the aggregations its group and its definition name. */
+export function runUncheckedFactor(
+	factor: unknown,
+	aggregation = 'sum',
+	outer = 'sum',
+): QuantitativeResult {
+	return expectQuantitative(
+		invokeUnchecked<ReasonResult>(quantitativeReasoner, quantitativeReasoner.reason, [
+			{ a: 'x' },
+			{
+				reasoning: 'quantitative',
+				id: 'd',
+				name: 'd',
+				aggregation: outer,
+				groups: [{ id: 'g', name: 'g', aggregation, factors: [factor] }],
+			},
+		]),
+	)
+}
+
+/** Creates a rule whose one check names an operator the engine does not know. */
+export function createOddRule(field: string): Rule {
+	return createRule('odd', [createUncheckedAtom(field, 'odd', 1)], createFlagAtom('odd'))
+}
+
+/** Creates a deductive definition that grants all to what its premises match. */
+export function createGrantDefinition(
+	premises: readonly Fact[],
+	strategy: ChainStrategy,
+): DeductiveDefinition {
+	return createDeductiveDefinition(
+		'grant',
+		'Grant',
+		[createFact('f', 'allowed', ['admin'])],
+		[createDeduction('i', premises, createFact('c', 'granted', ['all']))],
+		{ strategy },
+	)
+}
+
+/** Reads an array node's entries as its children. */
+export function readArrayNode(node: object): readonly unknown[] | undefined {
+	return isArray<unknown>(node) ? node : undefined
+}
+
+/** Collects every string a value holds, the keys of its records included when asked. */
+export function collectTexts(value: unknown, keyed: boolean): readonly string[] {
+	if (typeof value === 'string') return [value]
+	if (isArray<unknown>(value)) return value.flatMap((entry) => collectTexts(entry, keyed))
+	if (!isRecord(value)) return []
+	return Object.entries(value).flatMap(([key, entry]) => [
+		...(keyed ? [key] : []),
+		...collectTexts(entry, keyed),
+	])
+}
+
+/**
+ * Scans a run's result for a text nothing it read holds.
+ *
+ * @remarks
+ * `trace`, `faults`, and `repairs` are left out, because the first is narration and the others are
+ * `contract`'s own entries. Any other text must sit in the definition, the subject, a closed
+ * vocabulary this package exports, or the message of the error the run was made to throw.
+ *
+ * @param run - The run
+ * @returns The texts nothing holds
+ */
+export function scanOwnedTexts(run: OwnedRun): readonly string[] {
+	const { trace: _trace, faults: _faults, repairs: _repairs, ...result } = run.result
+	const subject = new Set(Object.keys(run.subject))
+	const held = new Set([
+		...collectTexts(run.definition, true),
+		...collectTexts(run.subject, true),
+		...REASONINGS,
+		...CHECK_STATES,
+		...REASON_REFUSAL_CAUSES,
+		SUBJECT_PREDICATE,
+		...(run.thrown === undefined ? [] : [run.thrown]),
+	])
+	return collectTexts(result, false).filter(
+		(text) =>
+			!held.has(text) &&
+			!(
+				text.startsWith(SUBJECT_FACT_PREFIX) && subject.has(text.slice(SUBJECT_FACT_PREFIX.length))
+			),
+	)
+}
+
+/** Generates a small deductive definition and a subject, `?` strings and NaN among their terms. */
+export function generateDeductiveRun(random: () => number): {
+	readonly definition: DeductiveDefinition
+	readonly subject: Subject
+} {
+	const predicates: ReadonlyArray<readonly [string, number]> = [
+		['p', 1],
+		['q', 1],
+		['r', 2],
+		['s', 2],
+		['has', 2],
+	]
+	const derivable: ReadonlyArray<readonly [string, number]> = [
+		['t', 1],
+		['u', 2],
+		['v', 1],
+	]
+	const values = ['a', 'b', 1, Number.NaN, '?x', '?k']
+	const variables = ['?x', '?y', '?z']
+	const stated = sequence(2 + Math.floor(random() * 6)).map((index) => {
+		const [predicate, arity] = pickOne(random, predicates)
+		const terms = sequence(arity).map(() => pickOne(random, values))
+		const confidence = pickOne(random, [1, 1, 0.9, 0.5])
+		return createFact(`f${index}`, predicate, terms, confidence)
+	})
+	const facts = stated.filter(
+		(fact, index) =>
+			stated.findIndex(
+				(other) =>
+					other.predicate === fact.predicate &&
+					other.terms.length === fact.terms.length &&
+					other.terms.every((term, position) => [term].includes(fact.terms[position])),
+			) === index,
+	)
+	const deductions = sequence(2 + Math.floor(random() * 6)).map((index) => {
+		const premises = sequence(1 + Math.floor(random() * 3)).map((position) => {
+			const pool = random() < 0.4 ? derivable : predicates
+			const [predicate, arity] = pickOne(random, pool)
+			const terms = sequence(arity).map((place) =>
+				predicate === 'has' && place === 0
+					? pickOne(random, ['role', 'rank'])
+					: pickOne(random, random() < 0.9 ? variables : values),
+			)
+			return createFact(`p${index}.${position}`, predicate, terms)
+		})
+		const [predicate, arity] = pickOne(random, random() < 0.8 ? derivable : predicates)
+		const terms = sequence(arity).map(() => pickOne(random, random() < 0.85 ? variables : values))
+		return createDeduction(`i${index}`, premises, createFact(`c${index}`, predicate, terms), {
+			confidence: pickOne(random, [1, 1, 0.8]),
+			enabled: random() < 0.92,
+		})
+	})
+	return {
+		definition: createDeductiveDefinition('g', 'G', facts, deductions),
+		subject: { role: pickOne(random, values), rank: pickOne(random, values) },
+	}
 }
 
 export function createAncestry(depth: number) {
@@ -1184,7 +1750,7 @@ export const conditional: ReasonerInterface = {
 			count: 0,
 			success: true,
 			trace: [],
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -1204,7 +1770,7 @@ export const REAL_FAILURE_REASONER: ReasonerInterface = {
 		count: 0,
 		success: false,
 		trace: ['deliberate failure'],
-		errors: ['deliberate failure'],
+		refusals: [{ cause: 'silent' }],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -1229,7 +1795,7 @@ export function createRecordedReasoner(
 			count: 0,
 			success: true,
 			trace: [],
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -1973,7 +2539,7 @@ export const QUANTITATIVE_RESULT: QuantitativeResult = {
 	count: 0,
 	success: true,
 	trace: [],
-	errors: [],
+	refusals: [],
 	faults: [],
 	repairs: [],
 	defaulted: [],
@@ -1986,7 +2552,7 @@ export const LOGICAL_RESULT: LogicalResult = {
 	count: 0,
 	success: true,
 	trace: [],
-	errors: [],
+	refusals: [],
 	faults: [],
 	repairs: [],
 	defaulted: [],
@@ -1995,9 +2561,10 @@ export const LOGICAL_RESULT: LogicalResult = {
 export const SYMBOLIC_RESULT: SymbolicResult = {
 	reasoning: 'symbolic',
 	solutions: {},
+	bindings: {},
 	success: true,
 	trace: [],
-	errors: [],
+	refusals: [],
 	faults: [],
 	repairs: [],
 	defaulted: [],
@@ -2008,7 +2575,7 @@ export const DEDUCTIVE_RESULT: DeductiveResult = {
 	derived: [],
 	success: true,
 	trace: [],
-	errors: [],
+	refusals: [],
 	faults: [],
 	repairs: [],
 	defaulted: [],

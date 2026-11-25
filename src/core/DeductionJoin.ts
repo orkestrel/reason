@@ -1,8 +1,12 @@
 import type { Fact } from './types.js'
-import { factToArityKey, instantiateFact, matchFacts } from './helpers.js'
+import { factToArityKey, matchFacts } from './helpers.js'
 
 /**
  * Joins premise bindings against a predicate-and-arity fact index.
+ *
+ * @remarks
+ * Each premise is matched under the bindings the premises before it made, and never instantiated
+ * first, so a `?` string a fact holds stays a constant after a variable binds it.
  */
 export class DeductionJoin {
 	readonly #index: ReadonlyMap<string, readonly Fact[]>
@@ -17,15 +21,14 @@ export class DeductionJoin {
 		if (premises.length === 0) return this.#bindings
 		for (const premise of premises) {
 			const candidates = this.#index.get(factToArityKey(premise)) ?? []
-			this.#bindings = this.#bindings.flatMap((existing) => {
-				const instantiated = instantiateFact(premise, existing)
-				return Iterator.from(candidates)
+			this.#bindings = this.#bindings.flatMap((existing) =>
+				Iterator.from(candidates)
 					.flatMap((fact) => {
-						const match = matchFacts(instantiated, fact)
-						return match ? [{ ...existing, ...match }] : []
+						const match = matchFacts(premise, fact, existing)
+						return match ? [match] : []
 					})
-					.toArray()
-			})
+					.toArray(),
+			)
 			if (this.#bindings.length === 0) break
 		}
 		return this.#bindings

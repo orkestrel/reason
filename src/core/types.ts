@@ -9,7 +9,7 @@ import type { DEFINITION_BUILDER_BRAND, SUBJECT_BUILDER_BRAND } from './constant
 // symbolic, and deductive reasoners, and the injectable Evaluator,
 // Calculator, and Aggregator operators. Nothing mutates its inputs; every
 // result is a fresh object carrying `success`, a human-readable `trace`,
-// `errors`, and `faults`. An input that cannot be read is never a value: the
+// `refusals`, and `faults`. An input that cannot be read is never a value: the
 // engine refuses and names it. Types are the source of truth; every discriminant names its axis,
 // never `kind` / `type`: `reasoning` splits definitions and results, `form`
 // splits expression nodes, `origin` splits factor sources.
@@ -24,13 +24,13 @@ import type { DEFINITION_BUILDER_BRAND, SUBJECT_BUILDER_BRAND } from './constant
  * `quantitative` — factor-based numeric scoring. `logical` — rule-based boolean
  * deduction with forward / backward chaining. `symbolic` — algebraic equation
  * solving by variable isolation. `deductive` — fact derivation with
- * unification variables and proof trees.
+ * pattern variables and proofs.
  */
 export type Reasoning = 'quantitative' | 'logical' | 'symbolic' | 'deductive'
 
 /**
- * Names how a chaining reasoner walks its rules: `forward` (data-driven fixpoint) or
- * `backward` (goal-driven proving).
+ * Names what a chaining reasoner answers from its one fixpoint: `forward` (everything it
+ * derived) or `backward` (that answer with its proof).
  */
 export type ChainStrategy = 'forward' | 'backward'
 
@@ -139,19 +139,18 @@ export interface Check {
 }
 
 /**
- * Represents the outcome of one {@link Check} evaluation.
+ * Represents one check beside what it read.
  *
  * @remarks
- * `actual` is the resolved subject value (possibly `undefined`); `state` is
- * `unread` when the field or the expected value cannot be compared, which
- * {@link Comparison} spells out. `error` is set only when evaluation itself failed
- * (an unknown operator) — an unmet or unread check carries no `error`.
+ * `check` is the authored {@link Check}. `actual` is the resolved value (possibly
+ * `undefined`); `state` is `unread` when the field or the expected value cannot be
+ * compared, which {@link Comparison} spells out, and for an operator the engine does
+ * not know.
  */
 export interface CheckResult {
-	readonly field: FieldPath
+	readonly check: Check
 	readonly state: CheckState
 	readonly actual: unknown
-	readonly error?: string
 }
 
 /**
@@ -254,7 +253,7 @@ export interface FactorRange {
  * `validate` refuses it on any other source. `weight` participates only at group
  * aggregation. Default: `1`. `priority` orders evaluation ascending, stable.
  * Default: `0`. `enabled: false` skips the factor entirely (omitted from results);
- * `required: true` means the factor must apply, so an unmet check is a result error
+ * `required: true` means the factor must apply, so an unmet check refuses
  * (making `success` false) without aborting the run.
  */
 export interface Factor {
@@ -456,9 +455,10 @@ export interface SymbolicDefinition {
  * Represents one fact: a `predicate` over positional `terms`.
  *
  * @remarks
- * A string term starting with `?` is a unification variable (the prefix is
- * part of its name). `confidence` is `0–1` and propagates multiplicatively
- * through derivations. Default: `1`.
+ * In a deduction's premise or conclusion, a string term starting with `?` is a variable (the
+ * prefix is part of its name). In a stated, subject, or derived fact the same string is a
+ * constant. `confidence` is `0–1` and propagates multiplicatively through derivations.
+ * Default: `1`.
  */
 export interface Fact {
 	readonly id: string
@@ -468,7 +468,7 @@ export interface Fact {
 }
 
 /**
- * Represents one deduction rule: when every premise pattern unifies against known facts
+ * Represents one deduction rule: when every premise pattern matches a known fact
  * (with consistent variable bindings), the instantiated `conclusion` is
  * derived.
  *
@@ -492,9 +492,9 @@ export interface Deduction {
  *
  * @remarks
  * `facts` is the base knowledge; scalar subject fields are additionally
- * injected as `has(key, value)` facts. `strategy` picks a forward fixpoint
- * (derive everything) or backward proving (first provable conclusion wins,
- * returning a proof tree). `depth` caps iterations / recursion. Default: `10`.
+ * injected as `has(key, value)` facts. `strategy` picks what the one derivation answers:
+ * forward gives every derived fact, and backward the first fact of the earliest enabled
+ * deduction that derived one, with its proof. `depth` caps the passes. Default: `10`.
  * `shape` declares the subject, which then passes the {@link SubjectDoorInterface}
  * before any field becomes a fact.
  */
@@ -517,6 +517,70 @@ export type Definition =
 	| SymbolicDefinition
 	| DeductiveDefinition
 
+// === Refusals
+
+/**
+ * Names why a part of a run refused.
+ *
+ * @remarks
+ * `definition` — a part is malformed or empty and could not run. `required` — a required
+ * factor did not apply. `source` — a lookup or a range holds no entry for the value read,
+ * and no fallback. `value` — a computed value is not a finite number. `operator` — a check
+ * or an operation names an operator the engine does not know. `supplied` — the subject holds
+ * a key a rule concludes. `conflict` — a rule concluded a second value for a key. `order` —
+ * a rule concluded a key that a fired rule read as closed. `comparison` — a rule compares a
+ * conclusion in a way its value, or its absence, cannot answer. `depth` — the derivation did
+ * not settle within the depth. `unsolved` — an equation could not be solved for its target.
+ * `thrown` — a part threw. `malformed` — an injected or borrowed part's result contradicts
+ * its contract. `unread` — a part could not read a value the run itself supplies. `silent` —
+ * a part failed and named no cause. No reasoner of this package gives `unread` or `silent`;
+ * the packages that compose its runs do.
+ */
+export type ReasonRefusalCause =
+	| 'definition'
+	| 'required'
+	| 'source'
+	| 'value'
+	| 'operator'
+	| 'supplied'
+	| 'conflict'
+	| 'order'
+	| 'comparison'
+	| 'depth'
+	| 'unsolved'
+	| 'thrown'
+	| 'malformed'
+	| 'unread'
+	| 'silent'
+
+/**
+ * Represents one reason a run refused, as its cause and the members that locate it.
+ *
+ * @remarks
+ * `path` names the enclosing parts of a composed run, outermost first. `rule`, `group`,
+ * `factor`, `equation`, and `deduction` name the part by id, and `index` a malformed entry that
+ * has no id. `key` is a conclusion key, an equation's target, or a seeded variable; `field` is a
+ * subject's field path; `operator` is as authored; `actual` is the value that was read or
+ * computed; `depth` is the cap a derivation ran out of. `message` comes only with `thrown`, and
+ * is the thrown error's own.
+ */
+export interface ReasonRefusal {
+	readonly cause: ReasonRefusalCause
+	readonly path?: readonly string[]
+	readonly rule?: string
+	readonly group?: string
+	readonly factor?: string
+	readonly equation?: string
+	readonly deduction?: string
+	readonly index?: number
+	readonly key?: string
+	readonly operator?: string
+	readonly field?: FieldPath
+	readonly actual?: unknown
+	readonly depth?: number
+	readonly message?: string
+}
+
 // === Results
 
 /**
@@ -524,15 +588,18 @@ export type Definition =
  *
  * @remarks
  * `raw` is the resolved source value before transforms / clamping (absent when
- * the source never resolved); `checks` is present only when the factor
- * declared checks and they gated it out. An unapplied factor carries
- * `value: 0`.
+ * the source never resolved), and `fallback` is true when the factor's `fallback`
+ * supplied it. `actual` is what the source read at its field, absent for a static
+ * source and for a factor its checks gated out. `checks` is present whenever the
+ * factor declared checks and they ran. An unapplied factor carries `value: 0`.
  */
 export interface FactorResult {
 	readonly id: string
 	readonly applied: boolean
 	readonly value: number
 	readonly raw?: number
+	readonly actual?: unknown
+	readonly fallback: boolean
 	readonly checks?: readonly CheckResult[]
 }
 
@@ -557,11 +624,11 @@ export interface GroupResult {
  * Represents the outcome of quantitative reasoning.
  *
  * @remarks
- * `count` tallies the applied groups. `success` is `false` exactly when `errors`
- * holds an entry (a required factor that did not apply, a non-finite value, an
- * unread field) — the numeric `value` is still computed, and is no answer then.
- * `faults` names the input fields the run could not read, one `errors` entry each.
- * `repairs` and `defaulted` report what the {@link SubjectDoorInterface} changed.
+ * `count` tallies the applied groups. `success` is `false` exactly when `refusals` or
+ * `faults` holds an entry — the numeric `value` is still computed, and is no answer then.
+ * `faults` names the input fields the run could not read, and `refusals` says why else it
+ * refused, so no fault is repeated there. `repairs` and `defaulted` report what the
+ * {@link SubjectDoorInterface} changed.
  */
 export interface QuantitativeResult {
 	readonly reasoning: 'quantitative'
@@ -570,7 +637,7 @@ export interface QuantitativeResult {
 	readonly count: number
 	readonly success: boolean
 	readonly trace: readonly string[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
@@ -598,12 +665,12 @@ export interface RuleResult {
  * @remarks
  * `conclusion` is `unread` when the run refused, else the last evaluated rule's state
  * (`unmet` when no rule was evaluated); `count` tallies the `met` rules; disabled
- * rules are omitted from `rules` entirely. `success` is `false` exactly when `errors`
- * holds an entry. `faults` names the input fields left unread, transitively through
- * conclusions and never a conclusion key, one `errors` entry each. A rule can refuse
- * with no input field to name (an ordering read on a settled conclusion, an unknown
- * operator); its entry in `errors` names it, and `faults` stays empty. `repairs` and
- * `defaulted` report what the {@link SubjectDoorInterface} changed.
+ * rules are omitted from `rules` entirely. `success` is `false` exactly when `refusals`
+ * or `faults` holds an entry. `faults` names the input fields left unread, transitively
+ * through conclusions and never a conclusion key. A rule can refuse with no input field to
+ * name (an ordering read on a settled conclusion, an unknown operator); its entry in
+ * `refusals` names it, and `faults` stays empty. `repairs` and `defaulted` report what the
+ * {@link SubjectDoorInterface} changed.
  */
 export interface LogicalResult {
 	readonly reasoning: 'logical'
@@ -612,7 +679,7 @@ export interface LogicalResult {
 	readonly count: number
 	readonly success: boolean
 	readonly trace: readonly string[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
@@ -623,55 +690,56 @@ export interface LogicalResult {
  * `target` (a failed equation's target still appears when bound elsewhere).
  *
  * @remarks
- * `faults` names each variable no subject field, `variables` seed, or equation
- * binds, one `errors` entry each. `repairs` and `defaulted` report what the
+ * `bindings` holds each variable's value before any equation solved. `success` is `false`
+ * exactly when `refusals` or `faults` holds an entry. `faults` names each variable no subject
+ * field, `variables` seed, or equation binds. `repairs` and `defaulted` report what the
  * {@link SubjectDoorInterface} changed.
  */
 export interface SymbolicResult {
 	readonly reasoning: 'symbolic'
 	readonly solutions: Readonly<Record<string, number>>
+	readonly bindings: Readonly<Record<string, number>>
 	readonly success: boolean
 	readonly trace: readonly string[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
 }
 
 /**
- * Represents one node of a backward-chaining proof tree.
+ * Represents one deduction applied once: the fact it derived and the fact each premise
+ * matched, in premise order.
  *
  * @remarks
- * `fact` is the proved fact's / goal's id; `deduction` is set when the node was
- * derived through a deduction (absent on a base-fact leaf); `children` are the
- * sub-proofs of that deduction's premises; `depth` is the recursion depth the
- * node was proved at.
+ * `deduction` is the deduction's id. Each entry of `premises` is a stated or subject fact,
+ * or the fact of an earlier step.
  */
-export interface ProofNode {
-	readonly fact: string
-	readonly deduction?: string
-	readonly children?: readonly ProofNode[]
-	readonly depth: number
+export interface DeductiveStep {
+	readonly fact: Fact
+	readonly deduction: string
+	readonly premises: readonly Fact[]
 }
 
 /**
  * Represents the outcome of deductive reasoning.
  *
  * @remarks
- * `derived` lists the newly derived facts (deriving nothing is still success);
- * `proof` is produced only by the backward strategy, and only when a
- * conclusion was proved. Hitting the depth cap is an error, because an unfinished
- * derivation is no answer. `faults` holds only what the {@link SubjectDoorInterface}
- * refused, because a fact that is absent is no read. `repairs` and `defaulted` report
- * what that door changed.
+ * `derived` lists the newly derived facts (deriving nothing is still success), and the one
+ * goal under the backward strategy. `proof` is produced only by that strategy, and only when
+ * a deduction derived a fact: the goal's step and each step it rests on, in derivation order,
+ * each once, the goal last. Hitting the depth cap refuses, because an unfinished
+ * derivation is no answer, and the run keeps the fact and the proof it reached. `faults`
+ * holds only what the {@link SubjectDoorInterface} refused, because a fact that is absent is
+ * no read. `repairs` and `defaulted` report what that door changed.
  */
 export interface DeductiveResult {
 	readonly reasoning: 'deductive'
 	readonly derived: readonly Fact[]
-	readonly proof?: ProofNode
+	readonly proof?: readonly DeductiveStep[]
 	readonly success: boolean
 	readonly trace: readonly string[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
@@ -684,11 +752,13 @@ export type ReasonResult = QuantitativeResult | LogicalResult | SymbolicResult |
  * Represents what resolving a {@link FactorSource} found.
  *
  * @remarks
- * `value` is absent when the source is unread. `fallback` is true when the factor's
- * `fallback` supplied the value, which the reasoner traces.
+ * `value` is absent when the source is unread. `actual` is what the source read at its
+ * field, absent for a static source. `fallback` is true when the factor's `fallback`
+ * supplied the value.
  */
 export interface SourceResult {
 	readonly value?: number
+	readonly actual?: unknown
 	readonly fallback: boolean
 }
 
@@ -697,16 +767,16 @@ export interface SourceResult {
  *
  * @remarks
  * `subject` is present exactly when the door admitted it, parsed. On a refusal, `faults`
- * names each cause and `errors` holds one string per fault plus what no fault can say. On
- * admission, `repairs` lists the lossless coercions `parse` made and `defaulted` the paths
- * `parse` filled.
+ * names each cause and `refusals` what no fault can say; a `faults` of `FAULT_LIMIT` entries
+ * is an audit that stopped there. On admission, `repairs` lists the lossless coercions
+ * `parse` made and `defaulted` the paths `parse` filled.
  */
 export interface SubjectAdmission {
 	readonly subject?: Subject
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 }
 
 /** Declares the door a subject passes before a reasoner reads it. */
@@ -747,8 +817,9 @@ export interface ShapeScan {
  * conclusion's array-path overlay key also read through an array path, empty rules,
  * groups, and factors, a rule with no premises, a `fallback` on a source that cannot
  * use it, a binary operation with no right side, and a confidence outside `[0, 1]`. Warnings cover an
- * empty deduction set, a deduction with no premises, and a deductive conclusion
- * carrying a `?variable` unbound by all of its deduction's premises.
+ * empty deduction set, a deduction with no premises, a deductive conclusion
+ * carrying a `?variable` unbound by all of its deduction's premises, and a stated fact
+ * holding a `?` string, which is a constant there.
  */
 export interface ReasonValidationResult {
 	readonly valid: boolean
@@ -846,16 +917,16 @@ export interface DeductiveReasonerOptions {
  * Evaluates {@link Check}s against subjects.
  *
  * @remarks
- * Total: `evaluate` never throws — an unknown operator surfaces as
- * `CheckResult.error` with `state: 'unread'`, and errors are isolated per item in
- * `batch`. Pure: a reasoner reads one check more than once in a run, so `evaluate` answers the
+ * An unknown operator reads `unread`. `batch` answers one result for each check. A reasoner
+ * refuses a wrong batch or a result with no state as `malformed`, and a throw as `thrown`.
+ * Pure: a reasoner reads one check more than once in a run, so `evaluate` answers the
  * same for the same check and subject. One that does not can contradict itself in a result.
  */
 export interface EvaluatorInterface {
 	readonly id: string
 	/**
-	 * Resolves `check.field` from the subject and compares it; an unknown operator becomes an
-	 * in-result `error`.
+	 * Resolves `check.field` from the subject and compares it; an unknown operator reads
+	 * `unread`.
 	 */
 	evaluate(check: Check, subject: Subject): CheckResult
 	/**
@@ -1497,8 +1568,8 @@ export interface FactManagerOptions {
  * definition's `deductions` — a self-owning, kind-free collection manager.
  *
  * @remarks
- * Deduction order is load-bearing — backward proving iterates in declaration
- * order and returns on first success. `remove` is the batch family: no
+ * Deduction order is load-bearing — the backward strategy answers with the earliest
+ * declared deduction that derived a fact. `remove` is the batch family: no
  * argument removes every deduction, one id removes that deduction, an id list
  * removes those deductions and returns true only when every named id existed.
  * It emits one `remove` per deduction actually removed — an id naming no
@@ -1691,17 +1762,16 @@ export type SymbolicClearKey = 'description' | 'precision' | 'shape'
 export type DeductiveClearKey = 'description' | 'depth' | 'shape'
 
 /**
- * Represents one chaining pass of the `DeductiveReasoner` — the facts the pass derived
- * plus the proof tree, when the pass produced one.
+ * Represents what one chaining of the `DeductiveReasoner` answers — the facts it derived
+ * plus the proof, when it produced one.
  *
  * @remarks
- * The shared return shape of the forward-fixpoint and backward-proving passes;
- * `proof` is produced only by the backward pass, and only when a conclusion was
- * proved.
+ * `proof` is produced only by the backward strategy, and only when a deduction derived a
+ * fact.
  */
 export interface DeductiveChainResult {
 	readonly derived: readonly Fact[]
-	readonly proof?: ProofNode
+	readonly proof?: readonly DeductiveStep[]
 }
 
 /**
