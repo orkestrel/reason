@@ -2,20 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { buildMatrixDefinition } from '@orkestrel/test'
 import { REASONINGS } from '@src/core'
 import {
-	appendMatrixConflict,
 	assertReasonState,
 	buildAdmissionSubject,
-	buildMatrixSubjects,
 	buildMatrixSubjectDefinition,
 	buildReasonScenarios,
-	cloneMatrix,
 	collectReasonCases,
 	createMatrixModeReasoner,
 	createRealMatrixReasonEngine,
 	createReasonScenarioContext,
 	driveReasonCase,
-	dropMatrixRow,
-	mapMatrixRow,
 	probeCorePrimitives,
 	readReasonMatrix,
 	REASON_ADMISSIONS,
@@ -26,11 +21,6 @@ import {
 	REASON_PRESENCE,
 	REASON_STATES,
 	REASON_SUBJECTS,
-	replaceMatrixIdle,
-	replaceMatrixOwed,
-	replaceMatrixSilent,
-	replaceMatrixSpoken,
-	replaceMatrixTarget,
 	toFlatReasonSubject,
 } from './setupServer.js'
 
@@ -43,15 +33,7 @@ describe('reason matrix helpers', () => {
 		expect(matrix.rows).toHaveLength(29)
 	})
 
-	it('builds complete Cartesian guard and subject tables across all axes', () => {
-		const subjects = buildMatrixSubjects({ from: ['active', 'destroyed'], bail: [true, false] })
-
-		expect(subjects).toEqual([
-			{ from: 'active', bail: true },
-			{ from: 'active', bail: false },
-			{ from: 'destroyed', bail: true },
-			{ from: 'destroyed', bail: false },
-		])
+	it('builds complete guard and subject tables across all axes', () => {
 		expect(REASON_STATES).toHaveLength(2)
 		expect(REASON_EVENTS_LIST).toHaveLength(4)
 		expect(REASON_PRESENCE).toHaveLength(2)
@@ -150,34 +132,6 @@ describe('reason matrix helpers', () => {
 		expect(observed.subject).toEqual(toFlatReasonSubject(first))
 		expect(observed.observed.to).toBe('active')
 		expect(collectReasonCases()).toHaveLength(3840)
-	})
-
-	it('clones and mutates matrices without altering the source matrix', () => {
-		const matrix = readReasonMatrix()
-		const cloned = cloneMatrix(matrix, { question: 'Mutated question' })
-		const dropped = dropMatrixRow(matrix, 'reason-1')
-		const mapped = mapMatrixRow(matrix, 'reason-1', (row) => ({ ...row, why: 'Updated' }))
-		const conflicted = appendMatrixConflict(matrix, 'reason-1', 'to', 'destroyed')
-		const owed = replaceMatrixOwed(matrix, 'reason-1', 'unit-a', 'active')
-		const silent = replaceMatrixSilent(matrix, 'reason-1', 'verdict')
-		const idle = replaceMatrixIdle(matrix, 'reason-1', 'reasoning', 'unreachable')
-		const spoken = replaceMatrixSpoken(matrix, 'reason-1', 'Mentions bail without checking it.')
-		const exited = replaceMatrixTarget(matrix, 'reason-7', 'active')
-
-		expect(cloned.question).toBe('Mutated question')
-		expect(dropped.rows).toHaveLength(matrix.rows.length - 1)
-		expect(mapped.rows[0]?.why).toBe('Updated')
-		expect(conflicted.rows).toHaveLength(matrix.rows.length + 1)
-		expect(owed.rows[0]?.state).toBe('owed')
-		expect(owed.rows[0]?.unit).toBe('unit-a')
-		expect(owed.rows[0]?.today).toBe('active')
-		expect(silent.rows[0]?.outcomes.some((outcome) => outcome.key === 'verdict')).toBe(false)
-		expect(idle.rows[0]?.checks.some((check) => check.value === 'unreachable')).toBe(true)
-		expect(spoken.rows[0]?.why).toContain('bail')
-		expect(exited.rows.find((row) => row.id === 'reason-7')?.outcomes[0]?.value).toBe('active')
-		expect(() => appendMatrixConflict(matrix, 'reason-9999', 'to', 'active')).toThrow(
-			'Missing matrix row: reason-9999',
-		)
 	})
 
 	it('constructs valid ReasonScenarioContext and StateScenario definitions', () => {

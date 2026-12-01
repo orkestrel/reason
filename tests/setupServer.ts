@@ -3,7 +3,6 @@ import type {
 	Matrix,
 	MatrixCase,
 	MatrixReasonEngine,
-	MatrixRow,
 	MatrixSubject,
 	MatrixValue,
 	StateScenario,
@@ -18,6 +17,7 @@ import type {
 	Subject,
 } from '@src/core'
 import {
+	buildMatrixSubjects,
 	captureError,
 	createRecorders,
 	filterMatrixDistinct,
@@ -186,17 +186,6 @@ export const REASON_SPOKEN: ReadonlyArray<readonly [pattern: RegExp, fields: rea
 		[/\bunmet\b/iu, ['admission']],
 		[/\bmissing\b/u, ['admission']],
 	])
-
-/** Builds the Cartesian product of named scalar catalogs into flat `MatrixSubject` records. */
-export function buildMatrixSubjects(
-	axes: Readonly<Record<string, readonly MatrixValue[]>>,
-): readonly MatrixSubject[] {
-	return Object.entries(axes).reduce<readonly MatrixSubject[]>(
-		(rows, [key, values]) =>
-			rows.flatMap((row) => values.map((value) => ({ ...row, [key]: value }))),
-		[{}],
-	)
-}
 
 /** Reads and parses the tracked `reason` Markdown matrix fixture. */
 export function readReasonMatrix(): Matrix {
@@ -507,111 +496,6 @@ function observeSymbolicState(
 /** Collects deduplicated real-`Reason` `MatrixCase` observations across all 3,840 subjects. */
 export function collectReasonCases(): readonly MatrixCase[] {
 	return filterMatrixDistinct(REASON_SUBJECTS.map(driveReasonCase))
-}
-
-/** Clones a `Matrix` with selected fields replaced for planted negative controls. */
-export function cloneMatrix(
-	matrix: Matrix,
-	overrides?: Partial<Pick<Matrix, 'question' | 'reading' | 'axes' | 'rows' | 'findings'>>,
-): Matrix {
-	return {
-		...matrix,
-		...overrides,
-	}
-}
-
-/** Returns a cloned `Matrix` with the named row removed. */
-export function dropMatrixRow(matrix: Matrix, id: string): Matrix {
-	return cloneMatrix(matrix, {
-		rows: matrix.rows.filter((row) => row.id !== id),
-	})
-}
-
-/** Replaces a specific row in a cloned `Matrix` using a row transform callback. */
-export function mapMatrixRow(
-	matrix: Matrix,
-	id: string,
-	transform: (row: MatrixRow) => MatrixRow,
-): Matrix {
-	return cloneMatrix(matrix, {
-		rows: matrix.rows.map((row) => (row.id === id ? transform(row) : row)),
-	})
-}
-
-/** Appends a conflicting duplicate row for `id` with a changed outcome value. */
-export function appendMatrixConflict(
-	matrix: Matrix,
-	id: string,
-	outcomeKey: string,
-	value: MatrixValue,
-): Matrix {
-	const base = matrix.rows.find((row) => row.id === id)
-	if (base === undefined) throw new Error(`Missing matrix row: ${id}`)
-	const duplicate: MatrixRow = {
-		...base,
-		id: `${matrix.scope}-999`,
-		outcomes: base.outcomes.map((outcome) =>
-			outcome.key === outcomeKey ? { key: outcome.key, value } : outcome,
-		),
-	}
-	return cloneMatrix(matrix, { rows: [...matrix.rows, duplicate] })
-}
-
-/** Marks an existing row as `owed` under `unit` with an optional `today` value. */
-export function replaceMatrixOwed(
-	matrix: Matrix,
-	id: string,
-	unit: string,
-	today?: MatrixValue,
-): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		state: 'owed',
-		unit,
-		...(today === undefined ? {} : { today }),
-	}))
-}
-
-/** Removes an outcome key from a row so `scanMatrixSilent` detects the gap. */
-export function replaceMatrixSilent(matrix: Matrix, id: string, outcomeKey: string): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		outcomes: row.outcomes.filter((outcome) => outcome.key !== outcomeKey),
-	}))
-}
-
-/** Adds an unreached condition check to a row so `scanMatrixIdle` detects the dead row. */
-export function replaceMatrixIdle(
-	matrix: Matrix,
-	id: string,
-	field: string,
-	value: MatrixValue,
-): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		checks: [
-			...row.checks.filter((check) => check.field !== field),
-			{ field, comparison: 'equals', value },
-		],
-	}))
-}
-
-/** Replaces a row's `why` prose so `scanMatrixSpoken` detects ungrounded concepts. */
-export function replaceMatrixSpoken(matrix: Matrix, id: string, why: string): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		why,
-	}))
-}
-
-/** Overrides the target `to` state on a row so `scanMatrixTransitions` detects illegal exits. */
-export function replaceMatrixTarget(matrix: Matrix, id: string, targetState: MatrixValue): Matrix {
-	return mapMatrixRow(matrix, id, (row) => ({
-		...row,
-		outcomes: row.outcomes.map((outcome) =>
-			outcome.key === 'to' ? { key: 'to', value: targetState } : outcome,
-		),
-	}))
 }
 
 /** Creates a fresh `ReasonScenarioContext` for sequential `StateScenario` runs. */

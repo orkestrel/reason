@@ -83,6 +83,7 @@ import {
 	deepCompound,
 	deepFreeze,
 	deductiveReasoner,
+	DerivedFactResult,
 	deriveReference,
 	DRIVER_SUBJECT,
 	evaluateArray,
@@ -131,6 +132,7 @@ import {
 	replaceMember,
 	REPLACEMENTS,
 	requireVerdict,
+	ResultGuardFixture,
 	runAtDepth,
 	runDeductiveScenario,
 	runDefinitionBuilderMergeScenario,
@@ -974,5 +976,18 @@ describe('builder and manager helpers', () => {
 		expect(createDefinitionBuilderUnbrandedBuilder().build().reasoning).toBe('quantitative')
 		expect(createEntry('x', 9)).toEqual({ id: 'x', value: 9 })
 		expect(isCheckState('met')).toBe(true)
+	})
+})
+
+describe('fixture classes', () => {
+	it('instantiates DerivedFactResult and ResultGuardFixture with expected properties', () => {
+		const fact = new DerivedFactResult()
+		expect(fact.id).toBe('f1')
+		expect(fact.predicate).toBe('bird')
+		expect(fact.terms).toEqual(['tweety'])
+
+		const guarded = new ResultGuardFixture({ reasoning: 'quantitative' })
+		expect(guarded.fixture).toBe(true)
+		expect(Object.getOwnPropertyDescriptor(guarded, 'reasoning')?.value).toBe('quantitative')
 	})
 })

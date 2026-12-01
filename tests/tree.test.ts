@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+	appendMatrixConflict,
 	collectMatrixOwed,
+	dropMatrixRow,
 	executeScenarios,
 	renderMatrixOwed,
+	replaceMatrixOutcome,
+	replaceMatrixRow,
+	replaceMatrixWhy,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixConflicts,
@@ -15,14 +20,11 @@ import {
 } from '@orkestrel/test'
 import { REASONINGS } from '@src/core'
 import {
-	appendMatrixConflict,
 	assertReasonState,
 	buildReasonScenarios,
-	cloneMatrix,
 	collectReasonCases,
 	createRealMatrixReasonEngine,
 	createReasonScenarioContext,
-	dropMatrixRow,
 	readReasonMatrix,
 	REASON_ADMISSIONS,
 	REASON_BOOLEANS,
@@ -33,11 +35,6 @@ import {
 	REASON_SPOKEN,
 	REASON_STATES,
 	REASON_SUBJECTS,
-	replaceMatrixIdle,
-	replaceMatrixOwed,
-	replaceMatrixSilent,
-	replaceMatrixSpoken,
-	replaceMatrixTarget,
 	toFlatReasonSubject,
 } from './setupServer.js'
 
@@ -197,7 +194,7 @@ describe('planted negative controls', () => {
 
 	it('catches a planted illegal terminal exit via scanMatrixTransitions', () => {
 		const matrix = readReasonMatrix()
-		const exiting = replaceMatrixTarget(matrix, 'reason-7', 'active')
+		const exiting = replaceMatrixOutcome(matrix, 'reason-7', 'to', 'active')
 
 		expect(
 			scanMatrixTransitions(exiting, {
@@ -229,10 +226,14 @@ describe('planted negative controls', () => {
 
 	it('catches invalid definitions and evaluation mismatches via scanMatrixReason', () => {
 		const matrix = readReasonMatrix()
-		const noPremises = replaceMatrixIdle(matrix, 'reason-1', 'reasoning', 'unreachable')
-		const emptyChecks = cloneMatrix(matrix, {
-			rows: matrix.rows.map((row) => (row.id === 'reason-1' ? { ...row, checks: [] } : row)),
-		})
+		const noPremises = replaceMatrixRow(matrix, 'reason-1', (row) => ({
+			...row,
+			checks: [
+				...row.checks.filter((check) => check.field !== 'reasoning'),
+				{ field: 'reasoning', comparison: 'equals', value: 'unreachable' },
+			],
+		}))
+		const emptyChecks = replaceMatrixRow(matrix, 'reason-1', (row) => ({ ...row, checks: [] }))
 		const engine = createRealMatrixReasonEngine()
 		const [sample] = REASON_SUBJECTS.map(toFlatReasonSubject)
 		if (sample === undefined) throw new Error('Expected at least one reason subject')
@@ -246,7 +247,10 @@ describe('planted negative controls', () => {
 
 	it('catches an unanswered outcome key via scanMatrixSilent', () => {
 		const matrix = readReasonMatrix()
-		const silent = replaceMatrixSilent(matrix, 'reason-1', 'verdict')
+		const silent = replaceMatrixRow(matrix, 'reason-1', (row) => ({
+			...row,
+			outcomes: row.outcomes.filter((outcome) => outcome.key !== 'verdict'),
+		}))
 		const subjects = REASON_SUBJECTS.map(toFlatReasonSubject)
 
 		expect(scanMatrixSilent(silent, subjects, 'verdict', 'today').length).toBeGreaterThan(0)
@@ -254,7 +258,13 @@ describe('planted negative controls', () => {
 
 	it('catches an unreached dead row via scanMatrixIdle', () => {
 		const matrix = readReasonMatrix()
-		const dead = replaceMatrixIdle(matrix, 'reason-1', 'reasoning', 'unreachable')
+		const dead = replaceMatrixRow(matrix, 'reason-1', (row) => ({
+			...row,
+			checks: [
+				...row.checks.filter((check) => check.field !== 'reasoning'),
+				{ field: 'reasoning', comparison: 'equals', value: 'unreachable' },
+			],
+		}))
 		const subjects = REASON_SUBJECTS.map(toFlatReasonSubject)
 
 		expect(scanMatrixIdle(dead, subjects, 'today')).toHaveLength(1)
@@ -262,7 +272,7 @@ describe('planted negative controls', () => {
 
 	it('catches ungrounded prose via scanMatrixSpoken', () => {
 		const matrix = readReasonMatrix()
-		const ungrounded = replaceMatrixSpoken(
+		const ungrounded = replaceMatrixWhy(
 			matrix,
 			'reason-1',
 			'Registering ignores bail without checking it.',
@@ -273,7 +283,14 @@ describe('planted negative controls', () => {
 
 	it('collects planted owed rows via collectMatrixOwed', () => {
 		const matrix = readReasonMatrix()
-		const owed = collectMatrixOwed([replaceMatrixOwed(matrix, 'reason-1', 'next', 'active')])
+		const owed = collectMatrixOwed([
+			replaceMatrixRow(matrix, 'reason-1', (row) => ({
+				...row,
+				state: 'owed',
+				unit: 'next',
+				today: 'active',
+			})),
+		])
 
 		expect(owed).toEqual([{ unit: 'next', ids: ['reason-1'] }])
 		expect(renderMatrixOwed(owed)).toBe('owed next: 1 rows, reason-1')
