@@ -94,7 +94,7 @@ await new GuideCommand({
 	)
 	const manifest = parseJSON(requireValue(files['package.json'], 'Missing inventory: package.json'))
 	if (!isRecord(manifest)) throw new Error('Invalid package manifest: package.json')
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(own.entry.spec).toBe(GUIDE_SPEC)
@@ -120,77 +120,73 @@ await new GuideCommand({
 		expect(report.pitch).toEqual([])
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
-			it('uses only listed fence languages', () => {
-				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('extracts a non-empty documented surface', () => {
-				expect(guide.surface().length).toBeGreaterThan(0)
-			})
-			it('re-exports every direct declaration that is not named internal', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
-			})
-			it('names no symbol internal that the barrel already exports', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
-			})
-			it('re-exports only direct declarations', () => {
-				expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
-			})
-			it('documents every barrel export', () => {
-				expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
-			})
-			it('documents only barrel exports', () => {
-				expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
-			})
-
-			it('exposes no hidden module-scope declarations', () => {
-				expect(source.hidden().map(computeSymbolKey)).toEqual([])
-			})
-
-			it('documents populated method groups', () => {
-				expect(report.sections.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-			it('keeps behavioral interfaces and implementing classes in parity', () => {
-				expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			// The equality gate: a `Summary` cell against its export's description paragraph, a
-			// titled fence against the `@example` of that title. `findDrift` owns the comparison
-			// and names both sides; converge the two sides with `npm run docs`, never by
-			// weakening this assertion. `findDrift` pairs an example only where a title is
-			// present on both sides, so an untitled `@example` block is outside this case. Each
-			// collected line is the spec, the key, and each side's text or `absent` — the same
-			// worklist `npm run docs` prints, so a failure here is read the way that command's
-			// output is.
-			it('keeps every compared summary and example equal to its source', () => {
-				expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('documents an example for every Surface function', () => {
-				expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual(
-					[],
-				)
-			})
-			it('documents an example for every method', () => {
-				expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('imports only real exports in every ```ts fence', () => {
-				expect(report.imports.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('resolves every relative link', () => {
-				expect(report.links.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-			it('links only to test files that exist', () => {
-				expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
+	describe.for(rows)('$entry.concept', ({ entry, guide, source }) => {
+		it('uses only listed fence languages', () => {
+			expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
-	}
+
+		it('extracts a non-empty documented surface', () => {
+			expect(guide.surface().length).toBeGreaterThan(0)
+		})
+		it('re-exports every direct declaration that is not named internal', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
+		})
+		it('names no symbol internal that the barrel already exports', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
+		})
+		it('re-exports only direct declarations', () => {
+			expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
+		})
+		it('documents every barrel export', () => {
+			expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
+		})
+		it('documents only barrel exports', () => {
+			expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
+		})
+
+		it('exposes no hidden module-scope declarations', () => {
+			expect(source.hidden().map(computeSymbolKey)).toEqual([])
+		})
+
+		it('documents populated method groups', () => {
+			expect(report.sections.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+		it('keeps behavioral interfaces and implementing classes in parity', () => {
+			expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		// The equality gate: a `Summary` cell against its export's description paragraph, a
+		// titled fence against the `@example` of that title. `findDrift` owns the comparison
+		// and names both sides; converge the two sides with `npm run docs`, never by
+		// weakening this assertion. `findDrift` pairs an example only where a title is
+		// present on both sides, so an untitled `@example` block is outside this case. Each
+		// collected line is the spec, the key, and each side's text or `absent` — the same
+		// worklist `npm run docs` prints, so a failure here is read the way that command's
+		// output is.
+		it('keeps every compared summary and example equal to its source', () => {
+			expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every Surface function', () => {
+			expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+		it('documents an example for every method', () => {
+			expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('imports only real exports in every ```ts fence', () => {
+			expect(report.imports.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('resolves every relative link', () => {
+			expect(report.links.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+		it('links only to test files that exist', () => {
+			expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+	})
 
 	// The parity assertions above resolve NAMES. A fence that states a value its
 	// code contradicts passes every one of them, so each flagship fence of
@@ -199,7 +195,7 @@ await new GuideCommand({
 	// transcription beside it.
 
 	describe('flagship fences', () => {
-		it('§ Surface — the orchestrator round trip', () => {
+		it('`§ Surface` completes the orchestrator round trip', () => {
 			const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 			const definition = createQuantitativeDefinition('risk', 'Risk score', [
 				createFactorGroup('drivers', 'sum', [
@@ -217,7 +213,7 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ Quantitative scoring — the factor pipeline', () => {
+		it('`§ Quantitative scoring` evaluates the factor pipeline', () => {
 			const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 			const definition = createQuantitativeDefinition('premium', 'Premium', [
 				createFactorGroup(
@@ -244,7 +240,7 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ Quantitative scoring — the operators driven directly', () => {
+		it('`§ Quantitative scoring` runs the operators directly', () => {
 			const evaluator = createEvaluator()
 			const check = createCheck('age', 'above', 18)
 			expect(evaluator.evaluate(check, { age: 25 })).toEqual({ check, state: 'met', actual: 25 })
@@ -259,7 +255,7 @@ await new GuideCommand({
 			expect(createAggregator().aggregate([10, 20, 30], 'sum')).toBe(60)
 		})
 
-		it('§ Numeric domains — the float claims and the scaled-integer recipe', () => {
+		it('`§ Numeric domains` confirms the float claims and the scaled-integer recipe', () => {
 			expect(0.1 + 0.2).toBe(0.30000000000000004)
 			expect(roundTo(0.1 + 0.2, 4)).toBe(0.3)
 			expect(roundTo(1 / 1_000_000, 4)).toBe(0)
@@ -276,7 +272,7 @@ await new GuideCommand({
 			expect(Number(rounded) / 10000).toBe(21.1313)
 		})
 
-		it('§ Logical chaining — forward and backward', () => {
+		it('`§ Logical chaining` chains forward and backward', () => {
 			const reason = createReason({ reasoners: [createLogicalReasoner()] })
 			const rules = [
 				createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
@@ -308,7 +304,7 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ Reading what is there — refusing a missing field', () => {
+		it('`§ Reading what is there` refuses a missing field', () => {
 			const reason = createReason({ reasoners: [createLogicalReasoner()] })
 			const definition = createLogicalDefinition('credit', 'Credit', [
 				createRule('low', [createAtom('credit', 'below', 600)], createAtom('low', 'equals', true)),
@@ -322,7 +318,7 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ The subject door — admitting, repairing, and refusing a subject', () => {
+		it('`§ The subject door` admits, repairs, and refuses a subject', () => {
 			const definition = createLogicalDefinition(
 				'adult',
 				'Adult',
@@ -344,7 +340,7 @@ await new GuideCommand({
 			])
 		})
 
-		it('§ The subject door — the door on its own', () => {
+		it('`§ The subject door` operates the door on its own', () => {
 			const door = createSubjectDoor()
 			const shape = objectShape({ age: numberShape() })
 			expect(door.admit({ age: '30' }, shape).subject).toEqual({ age: 30 })
@@ -353,7 +349,7 @@ await new GuideCommand({
 			])
 		})
 
-		it('§ Publishing definitions and results — the contracts', () => {
+		it('`§ Publishing definitions and results` validates the contracts', () => {
 			const definition = createLogicalDefinition('e', 'Eligibility', [])
 			const contract = createDefinitionContract()
 			expect(contract.is(definition)).toBe(true)
@@ -362,7 +358,7 @@ await new GuideCommand({
 			expect(resultContract.is(projectResult(result))).toBe(true)
 		})
 
-		it('§ Symbolic solving — isolation and rounded feed-forward', () => {
+		it('`§ Symbolic solving` isolates and feeds forward with rounding', () => {
 			const reason = createReason({ reasoners: [createSymbolicReasoner()] })
 			const definition = createSymbolicDefinition(
 				'pricing',
@@ -396,7 +392,7 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ Deductive derivation and proof', () => {
+		it('`§ Deductive derivation and proof` derives facts and builds proofs', () => {
 			const reason = createReason({ reasoners: [createDeductiveReasoner()] })
 			const grandparent = createDeduction(
 				'grand',
@@ -442,7 +438,7 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ Shaping definitions as data — the pure helper chain and the JSON round trip', () => {
+		it('`§ Shaping definitions as data` chains pure helpers across the JSON round trip', () => {
 			const base = createQuantitativeDefinition('risk', 'Risk', [
 				createFactorGroup('drivers', 'sum', [createStaticFactor('floor', 10)]),
 			])
@@ -470,7 +466,7 @@ await new GuideCommand({
 			expect(parseDefinition('{}')).toBeUndefined()
 		})
 
-		it('§ The definition workspace — DefinitionBuilder', () => {
+		it('`§ The definition workspace` mutates drafts with DefinitionBuilder', () => {
 			const draft = createDefinitionBuilder(
 				createQuantitativeDefinition('risk', 'Risk', [
 					createFactorGroup('drivers', 'sum', [createStaticFactor('floor', 10)]),
@@ -497,7 +493,7 @@ await new GuideCommand({
 			reason.destroy()
 		})
 
-		it('§ The definition workspace — the accessor pair on every kind of draft', () => {
+		it('`§ The definition workspace` exposes the accessor pair on every kind of draft', () => {
 			const logical = createDefinitionBuilder(createLogicalDefinition('elig', 'Eligibility', []))
 			logical.rules.append(
 				createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
@@ -526,7 +522,7 @@ await new GuideCommand({
 			expect(deductive.deductions.deduction('mortal')?.name).toBe('mortal')
 		})
 
-		it('§ The subject workspace — SubjectBuilder', () => {
+		it('`§ The subject workspace` mutates fields with SubjectBuilder', () => {
 			const applicant = createSubjectBuilder({ id: 'alice', age: 25 })
 			applicant.set('region', 'CA')
 			applicant.merge({ licensed: true, accidents: 0 })

@@ -26,18 +26,18 @@ describe('Calculator — identity', () => {
 })
 
 describe('Calculator — apply (binary operations)', () => {
-	it('add adds; its default operand 0 is the identity', () => {
+	it('adds values with default operand 0 as identity', () => {
 		expect(calculator.apply(10, createTransform('add', 5))).toBe(15)
 		expect(calculator.apply(10, createTransform('add'))).toBe(10)
 	})
 
-	it('subtract subtracts, can go negative; default operand 0 is the identity', () => {
+	it('subtracts values into negatives with default operand 0 as identity', () => {
 		expect(calculator.apply(10, createTransform('subtract', 3))).toBe(7)
 		expect(calculator.apply(3, createTransform('subtract', 10))).toBe(-7)
 		expect(calculator.apply(10, createTransform('subtract'))).toBe(10)
 	})
 
-	it('multiply multiplies; its default operand is 1 (identity)', () => {
+	it('multiplies values with default operand 1 as identity', () => {
 		expect(calculator.apply(10, createTransform('multiply', 3))).toBe(30)
 		expect(calculator.apply(10, createTransform('multiply'))).toBe(10)
 		expect(calculator.apply(10, createTransform('multiply', 0))).toBe(0)
@@ -47,23 +47,23 @@ describe('Calculator — apply (binary operations)', () => {
 		)
 	})
 
-	it('divide divides; its default operand is 1 (identity)', () => {
+	it('divides values with default operand 1 as identity', () => {
 		expect(calculator.apply(10, createTransform('divide', 4))).toBe(2.5)
 		expect(calculator.apply(10, createTransform('divide'))).toBe(10)
 		expect(calculator.apply(10, createTransform('divide', -2))).toBe(-5)
 		expect(calculator.apply(10, createTransform('divide', Number.POSITIVE_INFINITY))).toBe(0)
 	})
 
-	it('divide by zero yields NaN (even 0 / 0), never Infinity', () => {
+	it('returns NaN on divide by zero including 0 / 0 rather than Infinity', () => {
 		expect(calculator.apply(10, createTransform('divide', 0))).toBeNaN()
 		expect(calculator.apply(0, createTransform('divide', 0))).toBeNaN()
 	})
 
-	it('power with a negative base and fractional exponent propagates NaN (Math.pow semantics)', () => {
+	it('propagates NaN on power with a negative base and fractional exponent', () => {
 		expect(calculator.apply(-8, createTransform('power', 0.5))).toBeNaN()
 	})
 
-	it('percentage takes value × (operand / 100); default operand 0 zeroes', () => {
+	it('computes percentage of operand with default operand 0 zeroing', () => {
 		expect(calculator.apply(200, createTransform('percentage', 15))).toBe(30)
 		expect(calculator.apply(200, createTransform('percentage', 0))).toBe(0)
 		expect(calculator.apply(200, createTransform('percentage'))).toBe(0)
@@ -71,7 +71,7 @@ describe('Calculator — apply (binary operations)', () => {
 		expect(calculator.apply(200, createTransform('percentage', -50))).toBe(-100)
 	})
 
-	it('minimum clamps to the smaller of value and operand; default operand 0', () => {
+	it('clamps minimum to the smaller of value and operand with default 0', () => {
 		expect(calculator.apply(10, createTransform('minimum', 5))).toBe(5)
 		expect(calculator.apply(3, createTransform('minimum', 5))).toBe(3)
 		expect(calculator.apply(10, createTransform('minimum'))).toBe(0)
@@ -80,20 +80,20 @@ describe('Calculator — apply (binary operations)', () => {
 		expect(calculator.apply(10, createTransform('minimum', Number.POSITIVE_INFINITY))).toBe(10)
 	})
 
-	it('maximum clamps to the larger of value and operand; default operand 0', () => {
+	it('clamps maximum to the larger of value and operand with default 0', () => {
 		expect(calculator.apply(10, createTransform('maximum', 5))).toBe(10)
 		expect(calculator.apply(3, createTransform('maximum', 5))).toBe(5)
 		expect(calculator.apply(-5, createTransform('maximum'))).toBe(0)
 		expect(calculator.apply(10, createTransform('maximum', Number.NEGATIVE_INFINITY))).toBe(10)
 	})
 
-	it('average averages value with the operand; default operand 0 halves', () => {
+	it('averages value with operand and halves on default operand 0', () => {
 		expect(calculator.apply(10, createTransform('average', 20))).toBe(15)
 		expect(calculator.apply(10, createTransform('average'))).toBe(5)
 		expect(calculator.apply(10, createTransform('average', 10))).toBe(10)
 	})
 
-	it('power raises to the operand; its default 1 is the identity', () => {
+	it('raises to the operand with default 1 as identity', () => {
 		expect(calculator.apply(2, createTransform('power', 3))).toBe(8)
 		expect(calculator.apply(2, createTransform('power'))).toBe(2)
 		expect(calculator.apply(2, createTransform('power', 0))).toBe(1)
@@ -104,7 +104,7 @@ describe('Calculator — apply (binary operations)', () => {
 })
 
 describe('Calculator — apply (unary operations)', () => {
-	it('round uses Math.round semantics — halves round toward +∞', () => {
+	it('rounds halves toward +Infinity using Math.round semantics', () => {
 		expect(calculator.apply(3.7, createTransform('round'))).toBe(4)
 		expect(calculator.apply(3.2, createTransform('round'))).toBe(3)
 		expect(calculator.apply(2.5, createTransform('round'))).toBe(3)
@@ -114,14 +114,14 @@ describe('Calculator — apply (unary operations)', () => {
 		expect(calculator.apply(4, createTransform('round'))).toBe(4)
 	})
 
-	it('ceil rounds up', () => {
+	it('rounds up with ceil', () => {
 		expect(calculator.apply(3.1, createTransform('ceil'))).toBe(4)
 		expect(calculator.apply(-3.1, createTransform('ceil'))).toBe(-3)
 		expect(calculator.apply(4, createTransform('ceil'))).toBe(4)
 		expect(calculator.apply(0.0001, createTransform('ceil'))).toBe(1)
 	})
 
-	it('floor rounds down', () => {
+	it('rounds down with floor', () => {
 		expect(calculator.apply(3.9, createTransform('floor'))).toBe(3)
 		expect(calculator.apply(-3.1, createTransform('floor'))).toBe(-4)
 		expect(calculator.apply(4, createTransform('floor'))).toBe(4)
@@ -141,14 +141,14 @@ describe('Calculator — apply (unary operations)', () => {
 })
 
 describe('Calculator — apply (propagation & unknown operation)', () => {
-	it('NaN and Infinity inputs propagate', () => {
+	it('propagates NaN and Infinity inputs', () => {
 		expect(calculator.apply(Number.NaN, createTransform('add', 5))).toBeNaN()
 		expect(calculator.apply(Number.POSITIVE_INFINITY, createTransform('add', 5))).toBe(
 			Number.POSITIVE_INFINITY,
 		)
 	})
 
-	it('an unknown operation has no answer, which the finite recheck refuses (never throws)', () => {
+	it('returns NaN for an unknown operation without throwing', () => {
 		expect(
 			invokeUnchecked<number>(calculator, calculator.apply, [
 				42,
@@ -169,11 +169,11 @@ describe('Calculator — chain', () => {
 		).toBe(25)
 	})
 
-	it('an empty chain returns the value unchanged', () => {
+	it('returns the value unchanged for an empty transform chain', () => {
 		expect(calculator.chain(10, [])).toBe(10)
 	})
 
-	it('a single transform works', () => {
+	it('applies a single transform in a chain', () => {
 		expect(calculator.chain(10, [createTransform('add', 1)])).toBe(11)
 	})
 
@@ -200,7 +200,7 @@ describe('Calculator — chain', () => {
 		).toBe(100)
 	})
 
-	it('NaN produced mid-chain propagates to the end', () => {
+	it('propagates NaN produced mid-chain to the end', () => {
 		expect(calculator.chain(0, [createTransform('divide', 0), createTransform('add', 5)])).toBeNaN()
 		// Division by zero yields NaN (not Infinity), so × 0 stays NaN too.
 		expect(
@@ -229,7 +229,7 @@ describe('Calculator — chain', () => {
 		).toBe(12)
 	})
 
-	it('percentage composes with round and add', () => {
+	it('composes percentage with round and add', () => {
 		expect(
 			calculator.chain(33, [createTransform('percentage', 33), createTransform('round')]),
 		).toBe(11)
@@ -240,19 +240,19 @@ describe('Calculator — chain', () => {
 })
 
 describe('Calculator — overflow to Infinity', () => {
-	it('repeated multiply past Number.MAX_VALUE overflows to +Infinity', () => {
+	it('overflows to +Infinity when repeated multiply passes Number.MAX_VALUE', () => {
 		// 1e300 × 1e300 = 1e600, beyond MAX_VALUE (~1.8e308) — IEEE overflows, not throws.
 		expect(
 			calculator.chain(1, [createTransform('multiply', 1e300), createTransform('multiply', 1e300)]),
 		).toBe(Number.POSITIVE_INFINITY)
 	})
 
-	it('a single multiply can tip a near-max magnitude over the edge', () => {
+	it('overflows a near-max magnitude on a single multiply', () => {
 		expect(calculator.apply(1e308, createTransform('multiply', 10))).toBe(Number.POSITIVE_INFINITY)
 		expect(calculator.apply(-1e308, createTransform('multiply', 10))).toBe(Number.NEGATIVE_INFINITY)
 	})
 
-	it('percentage over 100% of a near-max value overflows to +Infinity', () => {
+	it('overflows to +Infinity on percentage over 100% of a near-max value', () => {
 		expect(calculator.apply(1e308, createTransform('percentage', 200))).toBe(
 			Number.POSITIVE_INFINITY,
 		)
@@ -262,30 +262,30 @@ describe('Calculator — overflow to Infinity', () => {
 })
 
 describe('Calculator — signed zero', () => {
-	it('add with +0 (the default operand) washes -0 to +0', () => {
+	it('washes -0 to +0 when adding default operand +0', () => {
 		// IEEE: -0 + (+0) = +0, so the default-operand add loses the negative sign.
 		expect(Object.is(calculator.apply(-0, createTransform('add')), 0)).toBe(true)
 		expect(Object.is(calculator.apply(-0, createTransform('add', 0)), -0)).toBe(false)
 	})
 
-	it('multiply preserves -0 against a positive operand and flips it against a negative', () => {
+	it('preserves -0 on multiply by positive and flips it on negative', () => {
 		expect(Object.is(calculator.apply(-0, createTransform('multiply')), -0)).toBe(true)
 		expect(Object.is(calculator.apply(-0, createTransform('multiply', 5)), -0)).toBe(true)
 		expect(Object.is(calculator.apply(-0, createTransform('multiply', -1)), 0)).toBe(true)
 	})
 
-	it('subtract of +0 (the default operand) keeps -0 negative', () => {
+	it('keeps -0 negative when subtracting default operand +0', () => {
 		// IEEE: -0 - (+0) = -0 (unlike addition).
 		expect(Object.is(calculator.apply(-0, createTransform('subtract')), -0)).toBe(true)
 	})
 
-	it('multiply by the default operand 1 preserves every extreme value, sign included', () => {
+	it('preserves every extreme value and sign on multiply by default operand 1', () => {
 		for (const value of EXTREME_NUMBERS) {
 			expect(Object.is(calculator.apply(value, createTransform('multiply')), value)).toBe(true)
 		}
 	})
 
-	it('a chain of identity multiplies carries -0 through to the end', () => {
+	it('carries -0 through a chain of identity multiplies', () => {
 		expect(
 			Object.is(
 				calculator.chain(-0, [createTransform('multiply', 1), createTransform('multiply', 1)]),
@@ -296,7 +296,7 @@ describe('Calculator — signed zero', () => {
 })
 
 describe('Calculator — power edge cases', () => {
-	it('an infinite exponent follows Math.pow limits', () => {
+	it('follows Math.pow limits on an infinite exponent', () => {
 		expect(calculator.apply(2, createTransform('power', Number.POSITIVE_INFINITY))).toBe(
 			Number.POSITIVE_INFINITY,
 		)
@@ -306,18 +306,18 @@ describe('Calculator — power edge cases', () => {
 		expect(calculator.apply(1, createTransform('power', Number.POSITIVE_INFINITY))).toBeNaN()
 	})
 
-	it('0 to the 0 power is 1 (Math.pow convention)', () => {
+	it('evaluates 0 to the 0 power as 1', () => {
 		expect(calculator.apply(0, createTransform('power', 0))).toBe(1)
 	})
 
-	it('a negative base with a non-integer exponent is NaN', () => {
+	it('returns NaN for a negative base with a non-integer exponent', () => {
 		expect(calculator.apply(-8, createTransform('power', 0.5))).toBeNaN()
 		expect(calculator.apply(-2, createTransform('power', 1.5))).toBeNaN()
 	})
 })
 
 describe('Calculator — NaN operands', () => {
-	it('every binary operation with a NaN operand yields NaN', () => {
+	it('yields NaN across every binary operation with a NaN operand', () => {
 		expect(calculator.apply(5, createTransform('add', Number.NaN))).toBeNaN()
 		expect(calculator.apply(5, createTransform('subtract', Number.NaN))).toBeNaN()
 		expect(calculator.apply(5, createTransform('multiply', Number.NaN))).toBeNaN()
@@ -327,14 +327,14 @@ describe('Calculator — NaN operands', () => {
 		expect(calculator.apply(5, createTransform('power', Number.NaN))).toBeNaN()
 	})
 
-	it('minimum and maximum with a NaN operand propagate NaN (Math.min/max semantics)', () => {
+	it('propagates NaN in minimum and maximum on a NaN operand', () => {
 		expect(calculator.apply(5, createTransform('minimum', Number.NaN))).toBeNaN()
 		expect(calculator.apply(5, createTransform('maximum', Number.NaN))).toBeNaN()
 	})
 })
 
 describe('Calculator — precision & safe-integer crossing', () => {
-	it('adding 1 to MAX_SAFE_INTEGER reaches 2^53 exactly, but +2 loses precision', () => {
+	it('reaches 2^53 exactly on MAX_SAFE_INTEGER + 1 and loses precision at +2', () => {
 		expect(calculator.apply(Number.MAX_SAFE_INTEGER, createTransform('add', 1))).toBe(
 			9007199254740992,
 		)
@@ -344,7 +344,7 @@ describe('Calculator — precision & safe-integer crossing', () => {
 		)
 	})
 
-	it('subnormal add stays representable; subnormal multiply can underflow to +0', () => {
+	it('keeps subnormal add representable while subnormal multiply underflows to +0', () => {
 		expect(calculator.apply(Number.MIN_VALUE, createTransform('add', Number.MIN_VALUE))).toBe(
 			2 * Number.MIN_VALUE,
 		)
@@ -354,7 +354,7 @@ describe('Calculator — precision & safe-integer crossing', () => {
 		)
 	})
 
-	it('average with infinite operands follows IEEE — matching signs finite-collapse, opposite signs NaN', () => {
+	it('follows IEEE semantics when averaging infinite operands', () => {
 		expect(
 			calculator.apply(
 				Number.POSITIVE_INFINITY,
@@ -379,7 +379,7 @@ describe('Calculator — long chains at scale', () => {
 		expect(calculator.chain(7, repeatValue(1000, createTransform('multiply', 1)))).toBe(7)
 	})
 
-	it('a NaN produced early in a long chain propagates through every later step', () => {
+	it('propagates an early NaN through every subsequent chain step', () => {
 		const transforms = [
 			createTransform('divide', 0),
 			...repeatValue(999, createTransform('add', 1)),
@@ -387,7 +387,7 @@ describe('Calculator — long chains at scale', () => {
 		expect(calculator.chain(10, transforms)).toBeNaN()
 	})
 
-	it('a 1000-step alternating add/subtract chain nets to the exact expected value', () => {
+	it('nets a 1000-step alternating add/subtract chain to the expected value', () => {
 		const transforms = repeatValue(500, [
 			createTransform('add', 3),
 			createTransform('subtract', 1),

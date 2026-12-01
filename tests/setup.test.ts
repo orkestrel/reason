@@ -1,53 +1,202 @@
 import {
+	buildBackwardChain,
+	buildCompoundNest,
 	buildCountedNest,
-	ReadCounter,
-	NARROWERS,
-	LEAF,
-	TERM,
-	STEP,
-	readCompoundLayers,
-	readAdditionLayers,
-	ADVERSARIAL_SYMBOL_KEY,
-	ADVERSARIAL_VALUE_SUBJECT,
-	BASIC_SUBJECT,
+	buildExpressionNest,
+	buildOperationNest,
+	buildReasonContractCases,
+	buildSharedNest,
 	buildStaticDefinition,
 	buildSubjects,
+	buildSymbolicNest,
 	collectTexts,
+	computeBackwardConclusion,
+	computeDepthBoundary,
+	createAdultDefinition,
+	createAheadDefinition,
+	createAncestry,
+	createBatchEvaluator,
+	createCollection,
+	createCollectionDestroyedCalls,
+	createCollectionTargetCalls,
+	createCompoundDefinition,
+	createCycleThrough,
+	createDeductionChain,
+	createDeductionFixture,
+	createDeductionManagerDestroyedCalls,
+	createDeductionManagerEvents,
+	createDeductionManagerTargetCalls,
+	createDefinitionBuilderDestroyedCalls,
+	createDefinitionBuilderUnbrandedBuilder,
+	createDerivationRule,
+	createEntry,
+	createEquationFixture,
+	createEquationManagerDestroyedCalls,
+	createEquationManagerEvents,
+	createEquationManagerTargetCalls,
+	createFactFixture,
+	createFactManagerDestroyedCalls,
+	createFactManagerEvents,
+	createFactManagerTargetCalls,
+	createFactorDefinition,
+	createFactorManagerDestroyedCalls,
+	createFactorManagerEvents,
+	createFactorManagerTargetCalls,
 	createFamilyDefinition,
+	createFieldDefinition,
+	createFlagAtom,
+	createFlagRule,
+	createGrantDefinition,
+	createGroupManagerDestroyedCalls,
+	createGroupManagerEvents,
+	createGroupManagerTargetCalls,
+	createHostileFactor,
+	createLocatorCalls,
+	createMismatchedReasoner,
+	createMixedArity,
+	createMortality,
+	createNegatedFlag,
+	createOddRule,
+	createReasonDestroyedCalls,
+	createRecordedReasoner,
+	createRuleFixture,
+	createRuleManagerDestroyedCalls,
+	createRuleManagerEvents,
+	createRuleManagerTargetCalls,
+	createScriptedEvaluator,
+	createSeededManagers,
+	createShapedDefinition,
+	createStringThrower,
+	createSubjectBuilderDestroyedCalls,
+	createSubjectBuilderUnbrandedBuilder,
 	createSweptAnswer,
+	createSweptFamily,
+	createSweptRate,
+	createSweptScore,
+	createSweptTier,
 	createThrowingReasoner,
-	deductiveReasoner,
-	deriveReference,
-	expectDeductive,
-	PASSED_RUNS,
-	QUANTITATIVE_RESULT,
-	readFaultTexts,
-	requireVerdict,
-	scanOwnedTexts,
-	scanProof,
+	createUncheckedAtom,
+	createValidatorsUnbrandedBuilder,
+	createVariableManagerDestroyedCalls,
+	createVariableManagerEvents,
 	deepAddition,
 	deepCompound,
 	deepFreeze,
+	deductiveReasoner,
+	deriveReference,
 	DRIVER_SUBJECT,
+	evaluateArray,
+	evaluateDeepCompound,
+	evaluateExpression,
+	evaluateLookupTable,
+	evaluateScale,
+	evaluateSparseRanges,
+	evaluateSubjectBinding,
+	expectDeductive,
+	expectLogical,
+	expectQuantitative,
+	expectSymbolic,
+	extendReference,
 	EXTREME_NUMBERS,
+	findDepthBoundary,
+	generateDeductiveRun,
+	generateRuleSet,
+	hasDerivedPair,
 	INTEGER_KEY_SUBJECT,
-	NESTED_SUBJECT,
-	readAnswerLines,
+	joinReference,
+	LEAF,
 	listMemberPaths,
 	locateMember,
+	LOGICAL_RESULT,
+	NARROWERS,
+	NESTED_SUBJECT,
+	PASSED_RUNS,
+	pickOne,
+	QUANTITATIVE_RESULT,
+	readAdditionLayers,
+	readAnswerLines,
+	readApplied,
+	readArrayNode,
+	readCompoundLayers,
+	readConfidence,
+	ReadCounter,
+	readFaultTexts,
+	readRuleApplied,
+	readRuleErrors,
+	readSolution,
+	readSubjectTrace,
+	readVariablePresence,
+	reasonRules,
 	repeatValue,
 	replaceMember,
 	REPLACEMENTS,
+	requireVerdict,
+	runAtDepth,
+	runDeductiveScenario,
+	runDefinitionBuilderMergeScenario,
+	runDefinitionScale,
+	runLogicalScenario,
 	runMember,
+	runOffKindScenario,
+	runOwned,
+	runQuantitativeScenario,
+	runReasonScenarios,
+	runRemoveScenario,
+	runScalePipeline,
+	runSubjectBuilderMergeScenario,
+	runSubjectScale,
+	runSymbolicScenario,
 	runTwice,
+	runUncheckedFactor,
+	runUpsertScenario,
+	scanOwnedTexts,
+	scanProof,
+	selectAccepted,
 	sequence,
 	sparse,
+	STEP,
 	sweepMembers,
 	SWEPT_RUNS,
+	SYMBOLIC_RESULT,
+	symbolicReasoner,
+	TERM,
 	TRICKY_KEYS,
+	ADVERSARIAL_SYMBOL_KEY,
+	ADVERSARIAL_VALUE_SUBJECT,
+	BASIC_SUBJECT,
 } from './setup.js'
 import { describe, expect, it } from 'vitest'
-import { requireValue } from '@orkestrel/test'
+import { createRecorder, requireValue } from '@orkestrel/test'
+import { numberShape, objectShape, seededRandom } from '@orkestrel/contract'
+import type { Definition } from '@src/core'
+import {
+	createAtom,
+	createConstant,
+	createDeductionManager,
+	createDeductiveDefinition,
+	createDeductiveReasoner,
+	createDefinitionBuilder,
+	createEquation,
+	createEquationManager,
+	createFactManager,
+	createFactorGroup,
+	createGroupManager,
+	createLogicalDefinition,
+	createLogicalReasoner,
+	createOperation,
+	createQuantitativeDefinition,
+	createQuantitativeReasoner,
+	createReason,
+	createRule,
+	createRuleManager,
+	createStaticFactor,
+	createSubjectBuilder,
+	createSymbolicDefinition,
+	createVariable,
+	createVariableManager,
+	isCheckState,
+	isDefinition,
+} from '@src/core'
 
 // The proof of `tests/setup.ts` — the host-independent test infrastructure every Vitest
 // project in this workspace loads as `setupFiles[0]`. Its subject is that module's own
@@ -187,7 +336,7 @@ describe('scanOwnedTexts', () => {
 		expect(scanOwnedTexts({ ...pushed, thrown: 'boom' })).toEqual([])
 	})
 
-	it('collectTexts reads the keys of records only when asked', () => {
+	it('reads the keys of records with collectTexts only when asked', () => {
 		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, true)).toEqual(['a', 'b', 'c', 'd', 'e'])
 		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, false)).toEqual(['b', 'e'])
 	})
@@ -521,5 +670,309 @@ describe('frozen data tables', () => {
 			['sym', 'symbol'],
 			['fn', 'function'],
 		])
+	})
+})
+
+describe('narrowers and contract helpers', () => {
+	it('narrows single results directly and rejects batches with expect helpers', () => {
+		expect(expectQuantitative(QUANTITATIVE_RESULT)).toBe(QUANTITATIVE_RESULT)
+		expect(expectLogical(LOGICAL_RESULT)).toBe(LOGICAL_RESULT)
+		expect(expectSymbolic(SYMBOLIC_RESULT)).toBe(SYMBOLIC_RESULT)
+		expect(() => expectQuantitative([QUANTITATIVE_RESULT])).toThrow('batch array')
+		expect(() => expectLogical(QUANTITATIVE_RESULT)).toThrow('got "quantitative"')
+		expect(() => expectSymbolic(QUANTITATIVE_RESULT)).toThrow('got "quantitative"')
+	})
+
+	it('builds the guard/contract comparison table and filters adversarial subjects', () => {
+		const cases = buildReasonContractCases()
+		expect(cases.definitions.length).toBeGreaterThan(0)
+		expect(cases.results.length).toBeGreaterThan(0)
+		expect(selectAccepted((value) => typeof value === 'string').length).toBeGreaterThan(0)
+	})
+})
+
+describe('nesting and boundary helpers', () => {
+	it('builds nested expressions, shared trees, and depth boundaries', () => {
+		expect(buildExpressionNest(2).form).toBe('compound')
+		expect(buildSymbolicNest(2).form).toBe('operation')
+		expect(buildCompoundNest(2).form).toBe('compound')
+		expect(buildOperationNest(2).form).toBe('operation')
+		expect(buildSharedNest(2)).toHaveProperty('a')
+		const [low, high] = findDepthBoundary(1, 10, (depth) => depth <= 4, Boolean)
+		expect(low).toBe(4)
+		expect(high).toBe(5)
+		expect(createValidatorsUnbrandedBuilder()['reasons.definitionBuilder']).toBe(true)
+	})
+})
+
+describe('evaluation helpers', () => {
+	it('evaluates symbolic expressions, bindings, traces, and factor ranges', () => {
+		expect(evaluateExpression(createConstant(7))).toBe(7)
+		expect(evaluateSubjectBinding(9).solutions.y).toBe(9)
+		expect(
+			readSolution(
+				createSymbolicDefinition('d', 'd', [
+					createEquation('e1', createVariable('x'), createConstant(5), 'x'),
+				]),
+			),
+		).toBe(5)
+		const trace = readSubjectTrace(
+			createSymbolicDefinition('d', 'd', [
+				createEquation('e1', createVariable('x'), createConstant(1), 'x'),
+			]),
+			(result) => expect(result.solutions.x).toBe(1),
+		)
+		expect(trace.length).toBeGreaterThan(0)
+		expect(createFieldDefinition().groups).toHaveLength(1)
+		expect(evaluateSparseRanges()).toEqual([{ cause: 'definition', group: 'g1', factor: 'f1' }])
+		expect(evaluateLookupTable()).toEqual({
+			genHit: 1500,
+			properHit: 100000,
+			emojiHit: 100006,
+			emptyHit: 100005,
+			miss: -1,
+		})
+		expect(evaluateScale(2, 3).value).toBe(15)
+		expect(createBatchEvaluator(() => []).id).toBe('batch')
+		expect(() => createHostileFactor().bounds).not.toThrow()
+		expect(runUncheckedFactor(createStaticFactor('f', 2)).value).toBe(2)
+		expect(evaluateArray('any', [1, 2], 2)).toBe('met')
+		expect(
+			readVariablePresence(createOperation('add', createVariable('x'), createConstant(1))),
+		).toEqual({ present: true, absent: false })
+	})
+})
+
+describe('logical and rule helpers', () => {
+	it('builds logical fixtures, scripted evaluators, and backward chains', () => {
+		expect(createDerivationRule('r', 'a', 1, 'b').id).toBe('r')
+		expect(createCompoundDefinition(createFlagAtom('a')).rules).toHaveLength(1)
+		expect(createUncheckedAtom('a', 'odd', 1).check.operator).toBe('odd')
+		expect(createNegatedFlag('a').form).toBe('compound')
+		expect(createFlagRule('r1', 'ok').id).toBe('r1')
+		expect(createCycleThrough(createFlagAtom('b'))).toHaveLength(2)
+		expect(readRuleErrors(createAtom('a', 'above', 1)).length).toBeGreaterThan(0)
+		expect(
+			createShapedDefinition(createFlagAtom('a'), objectShape({ a: numberShape() })).reasoning,
+		).toBe('logical')
+		const scripted = createScriptedEvaluator(() => ({ a: 1 }))
+		expect(scripted.evaluate({ field: 'a', operator: 'equals', value: 1 }, {}).state).toBe('met')
+		expect(scripted.reads).toEqual(['a'])
+		expect(reasonRules({ a: 1 }, [createDerivationRule('r', 'a', 1, 'ok')]).conclusion).toBe('met')
+		expect(runAtDepth(10).conclusion).toBe('met')
+		expect(computeBackwardConclusion(0, 1)).toBe('unmet')
+		expect(buildBackwardChain()).toHaveLength(6)
+		expect(readRuleApplied('r1', 10)).toBe('met')
+		expect(computeDepthBoundary()).toEqual([true, true, true, false, false, false])
+		expect(evaluateDeepCompound(true).conclusion).toBe('met')
+		expect(createAdultDefinition('equals', true).rules).toHaveLength(2)
+		expect(createOddRule('a').id).toBe('odd')
+		const logicalRes = expectLogical(LOGICAL_RESULT)
+		expect(readApplied(logicalRes, 'missing')).toBeUndefined()
+		const random = seededRandom(7)
+		expect(['a', 'b']).toContain(pickOne(random, ['a', 'b']))
+		expect(generateRuleSet(random).length).toBeGreaterThan(0)
+	})
+})
+
+describe('deductive and swept helpers', () => {
+	it('builds deductive definitions, joins references, and provides swept fixtures', () => {
+		const mortality = createMortality(['socrates'])
+		expect(mortality.facts).toHaveLength(1)
+		const deduced = expectDeductive(deductiveReasoner.reason({}, mortality))
+		expect(hasDerivedPair(deduced, 1, 2)).toBe(false)
+		expect(readConfidence(deduced, 'mortal')).toBe(1)
+		expect(createMixedArity().deductions).toHaveLength(2)
+		expect(createDeductionChain(3)).toHaveLength(3)
+		const known = [...mortality.facts]
+		expect(extendReference(mortality, known)).toBe(1)
+		expect(
+			joinReference(mortality.deductions[0]?.premises ?? [], known, new Map(), 1),
+		).toHaveLength(1)
+		expect(
+			runOwned(createQuantitativeReasoner(), {}, buildStaticDefinition('s', 3)).result.success,
+		).toBe(true)
+		expect(createFactorDefinition(createStaticFactor('f', 4)).groups).toHaveLength(1)
+		expect(createAheadDefinition().equations).toHaveLength(2)
+		expect(createGrantDefinition([], 'forward').deductions).toHaveLength(1)
+		expect(isDefinition(createSweptScore())).toBe(true)
+		expect(isDefinition(createSweptTier('forward'))).toBe(true)
+		expect(isDefinition(createSweptRate())).toBe(true)
+		expect(isDefinition(createSweptFamily('backward'))).toBe(true)
+		expect(readArrayNode([1, 2])).toEqual([1, 2])
+		expect(readArrayNode({})).toBeUndefined()
+		expect(generateDeductiveRun(seededRandom(3)).definition.reasoning).toBe('deductive')
+		expect(createAncestry(5).deductions).toHaveLength(2)
+	})
+})
+
+describe('orchestrator and scale helpers', () => {
+	it('runs thrower reasoners, scale suites, and scenario runners', () => {
+		expect(() => createStringThrower().reason({}, buildStaticDefinition())).toThrow('string-throw')
+		expect(() =>
+			createMismatchedReasoner().reason({}, createLogicalDefinition('l', 'L', [])),
+		).toThrow('Expected quantitative definition')
+		const validations = createRecorder<[Definition]>()
+		const recorded = createRecordedReasoner(validations)
+		expect(recorded.validate(buildStaticDefinition()).valid).toBe(true)
+		expect(validations.count).toBe(1)
+		const destroyedReason = createReason()
+		destroyedReason.destroy()
+		for (const call of createReasonDestroyedCalls(destroyedReason)) {
+			expect(call).toThrow('destroyed')
+		}
+		expect(runDefinitionScale()).toHaveLength(300)
+		expect(runSubjectScale().results).toHaveLength(7500)
+		const engine = createReason({
+			reasoners: [
+				createQuantitativeReasoner(),
+				createLogicalReasoner(),
+				symbolicReasoner,
+				createDeductiveReasoner(),
+			],
+		})
+		const scenarios = runReasonScenarios(
+			engine,
+			{ age: 30, income: 30000, state: 'CA' },
+			{ age: 25, riskScore: 50 },
+			{ riskScore: 50 },
+			createDeductiveDefinition('d', 'd', [], []),
+		)
+		expect(scenarios.quantitative.success).toBe(true)
+		const scoreDef = createQuantitativeDefinition('s', 'S', [
+			createFactorGroup('g', 'sum', [createStaticFactor('f', 10)]),
+		])
+		const thresholdDef = createLogicalDefinition('t', 'T', [
+			createRule('r', [createAtom('score', 'from', 5)], createAtom('ok', 'equals', true)),
+		])
+		expect(runScalePipeline(scoreDef, thresholdDef).scores).toHaveLength(5000)
+	})
+})
+
+describe('builder and manager helpers', () => {
+	it('runs subject builder scenario and destruction call helpers', () => {
+		expect(runUpsertScenario({ id: 's1' }).age).toBe(31)
+		expect(runRemoveScenario({ id: 's1', age: 1, name: 'a' }).allExisted).toBe(true)
+		expect(runSubjectBuilderMergeScenario({ id: 's1' }, { a: 1 }).mergeCalls).toHaveLength(1)
+		const builder = createSubjectBuilder({ id: 's1' })
+		builder.destroy()
+		for (const call of createSubjectBuilderDestroyedCalls(builder)) {
+			expect(call).toThrow('destroyed')
+		}
+		expect(createSubjectBuilderUnbrandedBuilder().build()).toEqual({ id: 's1' })
+	})
+
+	it('wires manager event recorders, target calls, and destroyed calls across managers', () => {
+		const variables = createVariableManager({ variables: { x: 1 } })
+		const varEvents = createVariableManagerEvents(variables)
+		variables.add('z', 2)
+		expect(varEvents.add.count).toBe(1)
+		variables.destroy()
+		for (const call of createVariableManagerDestroyedCalls(variables))
+			expect(call).toThrow('destroyed')
+
+		const rules = createRuleManager({ rules: [createRuleFixture('a')] })
+		const ruleEvents = createRuleManagerEvents(rules)
+		rules.append(createRuleFixture('x'))
+		expect(ruleEvents.append.count).toBe(1)
+		for (const call of createRuleManagerTargetCalls(rules)) expect(call).toThrow('absent')
+		rules.destroy()
+		for (const call of createRuleManagerDestroyedCalls(rules)) expect(call).toThrow('destroyed')
+
+		const deductions = createDeductionManager({ deductions: [createDeductionFixture('a')] })
+		const dedEvents = createDeductionManagerEvents(deductions)
+		deductions.append(createDeductionFixture('x'))
+		expect(dedEvents.append.count).toBe(1)
+		for (const call of createDeductionManagerTargetCalls(deductions)) expect(call).toThrow('absent')
+		deductions.destroy()
+		for (const call of createDeductionManagerDestroyedCalls(deductions))
+			expect(call).toThrow('destroyed')
+
+		const groups = createGroupManager({
+			groups: [createFactorGroup('a', 'sum', [])],
+		})
+		const grpEvents = createGroupManagerEvents(groups)
+		groups.append(createFactorGroup('x', 'sum', []))
+		expect(grpEvents.append.count).toBe(1)
+		for (const call of createGroupManagerTargetCalls(groups)) expect(call).toThrow('absent')
+		groups.destroy()
+		for (const call of createGroupManagerDestroyedCalls(groups)) expect(call).toThrow('destroyed')
+
+		const seeded = createSeededManagers(['a'])
+		const facEvents = createFactorManagerEvents(seeded.factors)
+		seeded.factors.append('drivers', createStaticFactor('b', 1))
+		expect(facEvents.append.count).toBe(1)
+		for (const call of createLocatorCalls(seeded.factors)) expect(call).toThrow('absent')
+		for (const call of createFactorManagerTargetCalls(seeded.factors))
+			expect(call).toThrow('absent')
+		seeded.factors.destroy()
+		for (const call of createFactorManagerDestroyedCalls(seeded.factors))
+			expect(call).toThrow('destroyed')
+
+		const facts = createFactManager({ facts: [createFactFixture('a')] })
+		const factEvents = createFactManagerEvents(facts)
+		facts.append(createFactFixture('x'))
+		expect(factEvents.append.count).toBe(1)
+		for (const call of createFactManagerTargetCalls(facts)) expect(call).toThrow('absent')
+		facts.destroy()
+		for (const call of createFactManagerDestroyedCalls(facts)) expect(call).toThrow('destroyed')
+
+		const equations = createEquationManager({ equations: [createEquationFixture('a')] })
+		const eqEvents = createEquationManagerEvents(equations)
+		equations.append(createEquationFixture('x'))
+		expect(eqEvents.append.count).toBe(1)
+		for (const call of createEquationManagerTargetCalls(equations)) expect(call).toThrow('absent')
+		equations.destroy()
+		for (const call of createEquationManagerDestroyedCalls(equations))
+			expect(call).toThrow('destroyed')
+
+		const collection = createCollection('a')
+		for (const call of createCollectionTargetCalls(collection)) expect(call).toThrow('absent')
+		collection.destroy()
+		for (const call of createCollectionDestroyedCalls(collection)) expect(call).toThrow('destroyed')
+	})
+
+	it('runs definition builder scenario helpers and destruction call guards', () => {
+		expect(runQuantitativeScenario(createQuantitativeDefinition('r', 'R', [])).groups).toHaveLength(
+			2,
+		)
+		expect(
+			runLogicalScenario(
+				createLogicalDefinition('l', 'L', []),
+				createRuleFixture('r1'),
+				createRuleFixture('r2'),
+				createRuleFixture('r3'),
+			).rules,
+		).toHaveLength(3)
+		expect(
+			runSymbolicScenario(
+				createSymbolicDefinition('s', 'S', []),
+				createEquationFixture('e1'),
+				createEquationFixture('e2'),
+			).equations,
+		).toHaveLength(2)
+		expect(
+			runDeductiveScenario(
+				createDeductiveDefinition('d', 'D', [], []),
+				createFactFixture('f1'),
+				createFactFixture('f2'),
+				createDeductionFixture('i1'),
+				createDeductionFixture('i2'),
+			).deductions,
+		).toHaveLength(2)
+		expect(runOffKindScenario().reasoning).toBe('quantitative')
+		expect(
+			runDefinitionBuilderMergeScenario(
+				createQuantitativeDefinition('r', 'R', []),
+				createQuantitativeDefinition('r', 'R2', []),
+			).mergeCalls,
+		).toHaveLength(1)
+		const defBuilder = createDefinitionBuilder(createQuantitativeDefinition('r', 'R', []))
+		defBuilder.destroy()
+		for (const call of createDefinitionBuilderDestroyedCalls(defBuilder))
+			expect(call).toThrow('destroyed')
+		expect(createDefinitionBuilderUnbrandedBuilder().build().reasoning).toBe('quantitative')
+		expect(createEntry('x', 9)).toEqual({ id: 'x', value: 9 })
+		expect(isCheckState('met')).toBe(true)
 	})
 })

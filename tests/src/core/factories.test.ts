@@ -49,11 +49,11 @@ import { buildStaticDefinition, expectQuantitative } from '../../setup.js'
 // `createQuantitativeReasoner` is exercised in integration.test.ts (scenario 5).
 
 describe('createCheck / createAtom / createCompound — expression factories', () => {
-	it('createCheck builds the field / operator / value triple', () => {
+	it('builds the field, operator, and value triple with createCheck', () => {
 		expect(createCheck('age', 'from', 18)).toEqual({ field: 'age', operator: 'from', value: 18 })
 	})
 
-	it('createCheck carries an array field path and any value (including null)', () => {
+	it('carries an array field path and any value including null in createCheck', () => {
 		expect(createCheck(['address', 'city'], 'equals', null)).toEqual({
 			field: ['address', 'city'],
 			operator: 'equals',
@@ -61,14 +61,14 @@ describe('createCheck / createAtom / createCompound — expression factories', (
 		})
 	})
 
-	it('createAtom wraps one check as a leaf expression', () => {
+	it('wraps one check as a leaf expression with createAtom', () => {
 		expect(createAtom('age', 'from', 18)).toEqual({
 			form: 'atom',
 			check: { field: 'age', operator: 'from', value: 18 },
 		})
 	})
 
-	it('createCompound nests operands under a connective', () => {
+	it('nests operands under a connective with createCompound', () => {
 		expect(
 			createCompound('and', [createAtom('a', 'equals', true), createAtom('b', 'equals', true)]),
 		).toEqual({
@@ -103,13 +103,13 @@ describe('createRule — the rule factory', () => {
 })
 
 describe('createTransform / createBounds — factories', () => {
-	it('createTransform omits the operand key entirely when absent', () => {
+	it('omits the operand key when absent in createTransform', () => {
 		expect(createTransform('multiply', 2)).toEqual({ operation: 'multiply', operand: 2 })
 		expect(createTransform('round')).toEqual({ operation: 'round' })
 		expect(Object.keys(createTransform('round'))).toEqual(['operation'])
 	})
 
-	it('createBounds omits absent sides entirely', () => {
+	it('omits absent bounds sides in createBounds', () => {
 		expect(createBounds(0, 100)).toEqual({ minimum: 0, maximum: 100 })
 		expect(createBounds(undefined, 100)).toEqual({ maximum: 100 })
 		expect(createBounds(5)).toEqual({ minimum: 5 })
@@ -119,12 +119,12 @@ describe('createTransform / createBounds — factories', () => {
 })
 
 describe('createVariable / createConstant / createOperation / createEquation — symbolic factories', () => {
-	it('createVariable and createConstant build leaves', () => {
+	it('builds expression leaves with createVariable and createConstant', () => {
 		expect(createVariable('x')).toEqual({ form: 'variable', name: 'x' })
 		expect(createConstant(42)).toEqual({ form: 'constant', value: 42 })
 	})
 
-	it('createOperation omits the right key when absent (unary form)', () => {
+	it('omits the right key when absent in unary createOperation', () => {
 		expect(createOperation('add', createVariable('x'), createConstant(1))).toEqual({
 			form: 'operation',
 			operator: 'add',
@@ -136,7 +136,7 @@ describe('createVariable / createConstant / createOperation / createEquation —
 		expect(Object.keys(unary).sort()).toEqual(['form', 'left', 'operator'])
 	})
 
-	it('createEquation defaults name to the id and merges overrides', () => {
+	it('defaults equation name to id and merges overrides in createEquation', () => {
 		const built = createEquation('e1', createVariable('x'), createConstant(42), 'x')
 		expect(built).toEqual({
 			id: 'e1',
@@ -152,7 +152,7 @@ describe('createVariable / createConstant / createOperation / createEquation —
 })
 
 describe('createFact / createDeduction — factories', () => {
-	it('createFact ALWAYS sets confidence (defaulting to 1)', () => {
+	it('always sets confidence defaulting to 1 in createFact', () => {
 		expect(createFact('f1', 'human', ['socrates'])).toEqual({
 			id: 'f1',
 			predicate: 'human',
@@ -162,7 +162,7 @@ describe('createFact / createDeduction — factories', () => {
 		expect(createFact('f2', 'laysEggs', ['tweety'], 0.9).confidence).toBe(0.9)
 	})
 
-	it('createDeduction defaults name to the id and merges overrides', () => {
+	it('defaults deduction name to id and merges overrides in createDeduction', () => {
 		const built = createDeduction(
 			'mortal',
 			[createFact('p1', 'human', ['?x'])],
@@ -180,7 +180,7 @@ describe('createFact / createDeduction — factories', () => {
 })
 
 describe('source factories — the four origins', () => {
-	it('createStaticSource / createFieldSource / createLookupSource / createRangeSource carry their origin', () => {
+	it('assigns matching origins across static, field, lookup, and range source factories', () => {
 		expect(createStaticSource(42)).toEqual({ origin: 'static', value: 42 })
 		expect(createFieldSource(['profile', 'score'])).toEqual({
 			origin: 'field',
@@ -200,13 +200,13 @@ describe('source factories — the four origins', () => {
 })
 
 describe('factor factories — one per source origin', () => {
-	it('createStaticFactor defaults name to the id, wraps a static source, omits absent keys', () => {
+	it('defaults factor name to id, wraps a static source, and omits absent keys in createStaticFactor', () => {
 		const built = createStaticFactor('f1', 10)
 		expect(built).toEqual({ id: 'f1', name: 'f1', source: { origin: 'static', value: 10 } })
 		expect(Object.keys(built).sort()).toEqual(['id', 'name', 'source'])
 	})
 
-	it('createStaticFactor merges overrides last (name / weight / priority / required)', () => {
+	it('merges name, weight, priority, and required overrides last in createStaticFactor', () => {
 		const built = createStaticFactor('f1', 10, {
 			name: 'Base',
 			weight: 2,
@@ -219,7 +219,7 @@ describe('factor factories — one per source origin', () => {
 		expect(built.required).toBe(true)
 	})
 
-	it('createFieldFactor wraps a field source and threads overrides', () => {
+	it('wraps a field source and threads overrides in createFieldFactor', () => {
 		const built = createFieldFactor('income', 'income', {
 			fallback: 0,
 			transforms: [createTransform('round')],
@@ -229,13 +229,13 @@ describe('factor factories — one per source origin', () => {
 		expect(built.transforms).toEqual([{ operation: 'round' }])
 	})
 
-	it('createLookupFactor wraps a lookup source', () => {
+	it('wraps a lookup source in createLookupFactor', () => {
 		const built = createLookupFactor('state', 'state', { CA: 5 }, { fallback: 1 })
 		expect(built.source).toEqual({ origin: 'lookup', field: 'state', table: { CA: 5 } })
 		expect(built.fallback).toBe(1)
 	})
 
-	it('createRangeFactor wraps a range source', () => {
+	it('wraps a range source in createRangeFactor', () => {
 		const built = createRangeFactor('band', 'age', [{ value: 42 }])
 		expect(built.source).toEqual({ origin: 'range', field: 'age', ranges: [{ value: 42 }] })
 	})
@@ -264,7 +264,7 @@ describe('createFactorGroup — the factor-group factory', () => {
 })
 
 describe('definition factories — defaults & overrides', () => {
-	it('createQuantitativeDefinition fixes the reasoning and defaults aggregation to "sum"', () => {
+	it('fixes quantitative reasoning and defaults aggregation to sum in createQuantitativeDefinition', () => {
 		const built = createQuantitativeDefinition('risk', 'Risk', [])
 		expect(built.reasoning).toBe('quantitative')
 		expect(built.aggregation).toBe('sum')
@@ -277,7 +277,7 @@ describe('definition factories — defaults & overrides', () => {
 		)
 	})
 
-	it('createLogicalDefinition defaults strategy to "forward"', () => {
+	it('defaults strategy to forward in createLogicalDefinition', () => {
 		const built = createLogicalDefinition('elig', 'Eligibility', [])
 		expect(built.reasoning).toBe('logical')
 		expect(built.strategy).toBe('forward')
@@ -287,7 +287,7 @@ describe('definition factories — defaults & overrides', () => {
 		expect(createLogicalDefinition('elig', 'Eligibility', [], { depth: 5 }).depth).toBe(5)
 	})
 
-	it('createSymbolicDefinition defaults variables to {}', () => {
+	it('defaults variables to empty object in createSymbolicDefinition', () => {
 		const built = createSymbolicDefinition('rate', 'Rate', [])
 		expect(built.reasoning).toBe('symbolic')
 		expect(built.variables).toEqual({})
@@ -297,7 +297,7 @@ describe('definition factories — defaults & overrides', () => {
 		).toEqual({ pi: 3.14 })
 	})
 
-	it('createDeductiveDefinition defaults strategy to "forward"', () => {
+	it('defaults strategy to forward in createDeductiveDefinition', () => {
 		const built = createDeductiveDefinition('birds', 'Birds', [], [])
 		expect(built.reasoning).toBe('deductive')
 		expect(built.strategy).toBe('forward')
@@ -348,28 +348,28 @@ describe('createAggregator', () => {
 })
 
 describe('create*Reasoner — the four strategies', () => {
-	it('createQuantitativeReasoner reports its reasoning and default id', () => {
+	it('reports quantitative reasoning and default id in createQuantitativeReasoner', () => {
 		const reasoner = createQuantitativeReasoner()
 		expect(reasoner.reasoning).toBe('quantitative')
 		expect(reasoner.id).toBe('quantitative')
 		expect(createQuantitativeReasoner({ id: 'custom' }).id).toBe('custom')
 	})
 
-	it('createLogicalReasoner reports its reasoning and default id', () => {
+	it('reports logical reasoning and default id in createLogicalReasoner', () => {
 		const reasoner = createLogicalReasoner()
 		expect(reasoner.reasoning).toBe('logical')
 		expect(reasoner.id).toBe('logical')
 		expect(createLogicalReasoner({ id: 'custom' }).id).toBe('custom')
 	})
 
-	it('createSymbolicReasoner reports its reasoning and default id', () => {
+	it('reports symbolic reasoning and default id in createSymbolicReasoner', () => {
 		const reasoner = createSymbolicReasoner()
 		expect(reasoner.reasoning).toBe('symbolic')
 		expect(reasoner.id).toBe('symbolic')
 		expect(createSymbolicReasoner({ id: 'custom' }).id).toBe('custom')
 	})
 
-	it('createDeductiveReasoner reports its reasoning and default id', () => {
+	it('reports deductive reasoning and default id in createDeductiveReasoner', () => {
 		const reasoner = createDeductiveReasoner()
 		expect(reasoner.reasoning).toBe('deductive')
 		expect(reasoner.id).toBe('deductive')
@@ -404,7 +404,7 @@ describe('reasons factories — id semantics & instance independence', () => {
 		expect(createDeductiveReasoner({ id: '' }).id).toBe('')
 	})
 
-	it('two reasoners sharing one custom id are independent, working instances', () => {
+	it('builds independent working instances when sharing one custom reasoner id', () => {
 		const first = createQuantitativeReasoner({ id: 'dup' })
 		const second = createQuantitativeReasoner({ id: 'dup' })
 		expect(first).not.toBe(second)
@@ -414,7 +414,7 @@ describe('reasons factories — id semantics & instance independence', () => {
 		expect(expectQuantitative(second.reason({}, buildStaticDefinition('b', 9))).value).toBe(9)
 	})
 
-	it('omitting options builds fresh, independent reasoners (no shared default is mutated)', () => {
+	it('builds fresh independent reasoners without mutating a shared default when options are omitted', () => {
 		const first = createQuantitativeReasoner()
 		const second = createQuantitativeReasoner()
 		expect(first).not.toBe(second)
@@ -424,7 +424,7 @@ describe('reasons factories — id semantics & instance independence', () => {
 		expect(expectQuantitative(first.reason({}, buildStaticDefinition('x2', 11))).value).toBe(11)
 	})
 
-	it('injected operators keep their custom ids and drive the run end to end', () => {
+	it('keeps custom ids on injected operators and runs end to end', () => {
 		const evaluator = createEvaluator({ id: 'e' })
 		const calculator = createCalculator({ id: 't' })
 		const aggregator = createAggregator({ id: 'a' })

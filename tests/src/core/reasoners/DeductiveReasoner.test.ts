@@ -89,13 +89,13 @@ describe('DeductiveReasoner — validate', () => {
 		expect(validation.errors).toContain('Definition must have a name')
 	})
 
-	it('an empty deduction set is a WARNING, not an error', () => {
+	it('warns rather than errors on an empty deduction set', () => {
 		const validation = reasoner.validate(createDeductiveDefinition('d', 'd', [], []))
 		expect(validation.valid).toBe(true)
 		expect(validation.warnings).toContain('Definition has no deduction rules')
 	})
 
-	it('a premise-less deduction is a WARNING; a conclusion-less one is malformed', () => {
+	it('warns on premise-less deductions and rejects conclusion-less ones', () => {
 		const warned = reasoner.validate(
 			createDeductiveDefinition(
 				'd',
@@ -124,7 +124,7 @@ describe('DeductiveReasoner — validate', () => {
 		])
 	})
 
-	it('duplicate deduction ids are an ERROR, once per duplicated id', () => {
+	it('errors once per duplicate deduction id', () => {
 		const validation = reasoner.validate(
 			createDeductiveDefinition(
 				'd',
@@ -143,7 +143,7 @@ describe('DeductiveReasoner — validate', () => {
 		).toHaveLength(1)
 	})
 
-	it('a confidence outside [0, 1] is an ERROR — on facts and deductions alike', () => {
+	it('errors on confidences outside [0, 1] for both facts and deductions', () => {
 		const validation = reasoner.validate(
 			createDeductiveDefinition(
 				'd',
@@ -167,7 +167,7 @@ describe('DeductiveReasoner — validate', () => {
 		expect(validation.errors.some((error) => error.includes('"i2"'))).toBe(false)
 	})
 
-	it('a NaN confidence is refused by the shape, before any range check', () => {
+	it('rejects NaN confidence at shape guard before range checks', () => {
 		const validation = reasoner.validate(
 			createDeductiveDefinition(
 				'd',
@@ -188,7 +188,7 @@ describe('DeductiveReasoner — validate', () => {
 		])
 	})
 
-	it('a conclusion variable unbound by all premises is a WARNING (runnable)', () => {
+	it('warns on unbound conclusion variables while remaining runnable', () => {
 		const footgun = createDeductiveDefinition(
 			'd',
 			'd',
@@ -263,7 +263,7 @@ describe('DeductiveReasoner — validate', () => {
 		expect(errored.warnings.filter((warning) => warning.includes('is unbound by'))).toEqual([])
 	})
 
-	it('duplicate-id and confidence errors stand beside the unbound-variable warning', () => {
+	it('reports duplicate-id and confidence errors alongside unbound-variable warnings', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -311,7 +311,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		expect(result.derived.every((derived) => derived.predicate === 'mortal')).toBe(true)
 	})
 
-	it('a join with only one supporting fact succeeds with nothing derived', () => {
+	it('succeeds with empty derived facts when a join has one fact', () => {
 		const definition = createDeductiveDefinition(
 			'family',
 			'Family',
@@ -388,7 +388,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		expect(expectDeductive(reasoner.reason({}, definition)).derived).toHaveLength(0)
 	})
 
-	it('a NaN-termed fact derives ONCE and the fixpoint converges (SameValueZero dedupe)', () => {
+	it('derives a NaN-termed fact once and converges via SameValueZero dedupe', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -430,7 +430,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		)
 	})
 
-	it('a ? string in a STATED FACT is a constant, so a constant premise does not match it', () => {
+	it('treats ? strings in stated facts as constants rather than wildcards', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -451,7 +451,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		])
 	})
 
-	it('a NaN term joins across premises, and its confidence counts', () => {
+	it('joins NaN terms across premises while tracking confidence', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -470,7 +470,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		])
 	})
 
-	it('the SAME variable twice in one premise enforces within-match consistency', () => {
+	it('enforces consistent bindings when one premise repeats a variable', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -488,7 +488,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		expect(result.derived[0]?.terms).toEqual(['c'])
 	})
 
-	it('the depth cap truncates by DECLARATION ORDER — knownFacts grows live within a pass', () => {
+	it('truncates at depth cap in declaration order as knownFacts grows', () => {
 		const dependencyOrder = [
 			createDeduction(
 				'i1',
@@ -543,7 +543,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		expect(result.derived).toHaveLength(0)
 	})
 
-	it('unmatched premises and empty fact sets are success with nothing derived', () => {
+	it('succeeds with empty derivations on unmatched premises or empty fact sets', () => {
 		const unmatched = createDeductiveDefinition(
 			'd',
 			'd',
@@ -575,7 +575,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		expect(expectDeductive(reasoner.reason({}, empty)).success).toBe(true)
 	})
 
-	it('an empty deduction set traces "No deduction rules defined"', () => {
+	it('traces no deduction rules defined for an empty deduction set', () => {
 		const result = expectDeductive(
 			reasoner.reason({}, createDeductiveDefinition('d', 'd', [createFact('f1', 'p', [])], [])),
 		)
@@ -583,7 +583,7 @@ describe('DeductiveReasoner — forward chaining', () => {
 		expect(result.trace).toContain('No deduction rules defined')
 	})
 
-	it('a premise-less deduction errors once and is excluded (forward)', () => {
+	it('errors once and excludes premise-less deductions in forward mode', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -672,7 +672,7 @@ describe('DeductiveReasoner — confidence', () => {
 })
 
 describe('DeductiveReasoner — subject facts', () => {
-	it('scalar subject fields become has(key, value) facts that feed premises', () => {
+	it('injects scalar subject fields as has(key, value) facts', () => {
 		const definition = createDeductiveDefinition(
 			'residency',
 			'Residency',
@@ -719,7 +719,7 @@ describe('DeductiveReasoner — subject facts', () => {
 		}
 	})
 
-	it('subject facts combine with definition facts inside multi-premise deductions', () => {
+	it('joins subject facts with definition facts in multi-premise deductions', () => {
 		const definition = createDeductiveDefinition(
 			'beach',
 			'Beach',
@@ -768,14 +768,14 @@ describe('DeductiveReasoner — the backward strategy', () => {
 		expect(result.trace).toContain('Backward chaining converged at iteration 2')
 	})
 
-	it('the backward derived fact is forward’s, with its terms and its confidence', () => {
+	it('matches backward derived terms and confidence to forward chaining', () => {
 		const result = expectDeductive(reasoner.reason({}, birds))
 		const forward = expectDeductive(reasoner.reason({}, { ...birds, strategy: 'forward' }))
 		expect(result.derived).toEqual(forward.derived)
 		expect(forward.proof).toBeUndefined()
 	})
 
-	it('a SELF-RECURSIVE deduction over no facts derives nothing, and succeeds', () => {
+	it('succeeds with no derivations for a self-recursive deduction over empty facts', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -789,7 +789,7 @@ describe('DeductiveReasoner — the backward strategy', () => {
 		expect(result.success).toBe(true)
 	})
 
-	it('a conclusion a stated fact holds derives nothing, and gives no proof', () => {
+	it('skips derivation and proof when conclusion matches a stated fact', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -807,7 +807,7 @@ describe('DeductiveReasoner — the backward strategy', () => {
 		expect(Object.keys(result)).not.toContain('proof')
 	})
 
-	it('a deduction with MISSING premises refuses, and a valid sibling still proves', () => {
+	it('refuses a deduction missing premises while valid siblings still prove', () => {
 		const result = expectDeductive(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
 				{},
@@ -830,7 +830,7 @@ describe('DeductiveReasoner — the backward strategy', () => {
 		expect(result.derived).toHaveLength(1)
 	})
 
-	it('a missing base fact leaves the proof undefined (still success)', () => {
+	it('succeeds with undefined proof when base facts are missing', () => {
 		const definition = createDeductiveDefinition(
 			'birds',
 			'Birds',
@@ -890,7 +890,7 @@ describe('DeductiveReasoner — the backward strategy', () => {
 		expect(result.proof?.[1]?.premises).toEqual([result.proof?.[0]?.fact])
 	})
 
-	it('a conclusion-less deduction errors and is skipped (backward)', () => {
+	it('errors and skips conclusion-less deductions in backward mode', () => {
 		const result = expectDeductive(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
 				{},
@@ -908,7 +908,7 @@ describe('DeductiveReasoner — the backward strategy', () => {
 		expect(result.refusals).toEqual([{ cause: 'definition', deduction: 'i1' }])
 	})
 
-	it('a conclusion-less deduction declared first refuses, and the next one still answers', () => {
+	it('refuses a leading conclusion-less deduction while answering later valid deductions', () => {
 		const result = expectDeductive(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
 				{},
@@ -932,7 +932,7 @@ describe('DeductiveReasoner — the backward strategy', () => {
 })
 
 describe('DeductiveReasoner — mismatch vs malformed shape', () => {
-	it('MISMATCH: the wrong reasoning THROWS a coded ReasonError with context', () => {
+	it('throws coded ReasonError with context on MISMATCH reasoning', () => {
 		const error = captureError(() =>
 			reasoner.reason({}, createQuantitativeDefinition('other', 'Other', [])),
 		)
@@ -942,7 +942,7 @@ describe('DeductiveReasoner — mismatch vs malformed shape', () => {
 		expect(error.context).toEqual({ definition: 'other', reasoning: 'deductive' })
 	})
 
-	it('a malformed shape (missing facts or deductions) is a FAILURE RESULT, not a throw', () => {
+	it('returns a failure result rather than throwing when facts or deductions are missing', () => {
 		for (const malformed of [
 			{ reasoning: 'deductive', id: 'd', name: 'd', deductions: [] },
 			{ reasoning: 'deductive', id: 'd', name: 'd', facts: [] },
@@ -1011,7 +1011,7 @@ describe('DeductiveReasoner — higher-arity joins', () => {
 })
 
 describe('DeductiveReasoner — relational join scale', () => {
-	it('an N×N cross join derives exactly N² pairs (bounded, deterministic)', () => {
+	it('derives N^2 pairs deterministically on an N x N cross join', () => {
 		const size = 50
 		const definition = createDeductiveDefinition(
 			'cross',
@@ -1037,7 +1037,7 @@ describe('DeductiveReasoner — relational join scale', () => {
 		expect(hasDerivedPair(result, 7, 13)).toBe(true)
 	})
 
-	it('a 100×100 cross join derives exactly 10,000 pairs (indexed join + O(1) dedup)', () => {
+	it('derives 10,000 pairs via indexed join on a 100 x 100 cross join', () => {
 		// 200 base facts → 10k derivations. Before the predicate index and the Set-based
 		// dedup this was O(bindings × facts) joins plus an O(derived²) rescan; both fixes
 		// keep it tractable while the derived count and predicate stay exact.
@@ -1066,7 +1066,7 @@ describe('DeductiveReasoner — relational join scale', () => {
 		expect(hasDerivedPair(result, 42, 7)).toBe(true)
 	})
 
-	it('a linear parent chain derives exactly N−1 grandparent pairs', () => {
+	it('derives N-1 grandparent pairs along a linear parent chain', () => {
 		const size = 50
 		const definition = createDeductiveDefinition(
 			'lineage',
@@ -1090,7 +1090,7 @@ describe('DeductiveReasoner — relational join scale', () => {
 })
 
 describe('DeductiveReasoner — transitive fixpoint depth', () => {
-	it('a depth below the completion count truncates the closure', () => {
+	it('truncates transitive closure below completion depth', () => {
 		// Passes: {d1, d2} at index 0, d3 at index 1, d4 at index 2 → depth 3 stops
 		// after index 2 with distances 1-4 = 14 pairs, missing only ancestor(0, 5).
 		const result = expectDeductive(reasoner.reason({}, ancestry(3)))
@@ -1101,7 +1101,7 @@ describe('DeductiveReasoner — transitive fixpoint depth', () => {
 		expect(result.trace.some((entry) => entry.includes('converged'))).toBe(false)
 	})
 
-	it('the exact completion depth yields the full closure WITHOUT a convergence pass', () => {
+	it('completes closure at exact completion depth without a convergence pass', () => {
 		// Distance-5 ancestor(0, 5) lands at pass index 3, so depth 4 completes the
 		// 15-pair closure — but the loop exits on the depth cap, never on convergence.
 		const result = expectDeductive(reasoner.reason({}, ancestry(4)))
@@ -1112,7 +1112,7 @@ describe('DeductiveReasoner — transitive fixpoint depth', () => {
 		expect(result.trace.some((entry) => entry.includes('converged'))).toBe(false)
 	})
 
-	it('a depth past completion converges — full closure plus the convergence trace', () => {
+	it('converges cleanly past completion depth with convergence trace', () => {
 		const result = expectDeductive(reasoner.reason({}, ancestry(6)))
 		expect(result.derived).toHaveLength(15)
 		expect(result.trace.some((entry) => entry.includes('converged at iteration 5'))).toBe(true)
@@ -1187,7 +1187,7 @@ describe('DeductiveReasoner — a proof of many steps', () => {
 		expect(scanProof(definition, {}, result)).toEqual([])
 	})
 
-	it('a chain longer than any guard or stack is one step each, and its own guards admit it', () => {
+	it('proves long recursive chains iteratively within guard limits', () => {
 		const length = 20_000
 		const chain = sequence(length).map((step) =>
 			createDeduction(
@@ -1210,7 +1210,7 @@ describe('DeductiveReasoner — a proof of many steps', () => {
 		expect(deductiveResultContract.is(projectResult(result))).toBe(true)
 	})
 
-	it('doubling premises share their steps, so the proof does not unfold', () => {
+	it('shares proof steps across doubling premise chains without exponential unfolding', () => {
 		const chain = sequence(40).map((step) =>
 			createDeduction(
 				`i${step}`,
@@ -1232,7 +1232,7 @@ describe('DeductiveReasoner — a proof of many steps', () => {
 })
 
 describe('DeductiveReasoner — backward answers what forward derives (B1, B2)', () => {
-	it.each(sequence(600, 1))('generated definition %i', (seed) => {
+	it.each(sequence(600, 1))('runs generated definition %i', (seed) => {
 		const random = seededRandom(seed)
 		const { definition, subject } = generateDeductiveRun(random)
 		const forward = expectDeductive(reasoner.reason(subject, definition))
@@ -1246,7 +1246,7 @@ describe('DeductiveReasoner — backward answers what forward derives (B1, B2)',
 		expect(scanProof(definition, subject, backward)).toEqual([])
 	})
 
-	it('the generated runs reach every case the claims name', () => {
+	it('covers every claimed case across generated runs', () => {
 		const runs = sequence(600, 1).map((seed) => generateDeductiveRun(seededRandom(seed)))
 		const proofs = runs.map(({ definition, subject }) =>
 			expectDeductive(reasoner.reason(subject, { ...definition, strategy: 'backward' })),
@@ -1261,7 +1261,7 @@ describe('DeductiveReasoner — backward answers what forward derives (B1, B2)',
 	})
 
 	it.each(['forward', 'backward'] as const)(
-		'a premise is matched under every binding, the ones the conclusion drops included (%s)',
+		'matches premises under every binding including variables dropped by %s',
 		(strategy) => {
 			const definition = createDeductiveDefinition(
 				'joined',
@@ -1288,7 +1288,7 @@ describe('DeductiveReasoner — backward answers what forward derives (B1, B2)',
 		},
 	)
 
-	it('two families with no shared middle prove nothing', () => {
+	it('derives nothing across disconnected premise families', () => {
 		const definition = createDeductiveDefinition(
 			'families',
 			'Families',
@@ -1313,7 +1313,7 @@ describe('DeductiveReasoner — a ? string in a fact is a constant (B5)', () => 
 	const role = createFact('p1', 'has', ['role', 'admin'])
 
 	it.each(['forward', 'backward'] as const)(
-		'a subject value is never a variable, by itself or bound to one (%s)',
+		'keeps subject values as constants rather than variables in %s',
 		(strategy) => {
 			const constant = createGrantDefinition([role], strategy)
 			expect(expectDeductive(reasoner.reason({ role: 'admin' }, constant)).derived).toHaveLength(1)
@@ -1329,7 +1329,7 @@ describe('DeductiveReasoner — a ? string in a fact is a constant (B5)', () => 
 		},
 	)
 
-	it('a derived fact whose variable no premise bound holds a constant too', () => {
+	it('retains unbound variable names as constants in derived facts', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -1373,7 +1373,7 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 			{ deduction: 'i' },
 		],
 		['a deduction with no id', { deductions: [{ premises: [premise], conclusion }] }, { index: 0 }],
-	])('%s', (_label, parts, located) => {
+	])('refuses malformed deduction %s', (_label, parts, located) => {
 		for (const strategy of ['forward', 'backward']) {
 			const definition = {
 				reasoning: 'deductive',
@@ -1400,7 +1400,7 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 		['depth', '5'],
 		['depth', null],
 		['name', 7],
-	])('a definition whose %s is %o', (member, value) => {
+	])('refuses a deductive definition whose %s is %o', (member, value) => {
 		const definition = { ...createFamilyDefinition('forward'), [member]: value }
 		const result = expectDeductive(reasoner.reason({ rank: 'first' }, definition))
 		expect(result.refusals).toEqual([{ cause: 'definition' }])
@@ -1410,7 +1410,7 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 		['name', undefined],
 		['enabled', 'no'],
 		['confidence', '1'],
-	])('a deduction whose %s is %o', (member, value) => {
+	])('refuses a deduction whose %s is %o', (member, value) => {
 		const deduction = { ...createDeduction('i', [premise], conclusion), [member]: value }
 		const result = expectDeductive(
 			reasoner.reason({}, createDeductiveDefinition('d', 'd', [fact], [deduction])),
@@ -1418,7 +1418,7 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 		expect(result.refusals).toEqual([{ cause: 'definition', deduction: 'i' }])
 	})
 
-	it('a deduction that passed its guard and throws refuses once, beside the rest', () => {
+	it('isolates a post-guard deduction throw alongside intact siblings', () => {
 		const reads = createRecorder<[]>()
 		const hostile = Object.defineProperty(
 			createDeduction('bad', [premise], conclusion),
@@ -1444,7 +1444,7 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 		])
 	})
 
-	it('a subject that throws on being read refuses as thrown', () => {
+	it('refuses as thrown when reading a subject throws', () => {
 		const result = expectDeductive(
 			reasoner.reason(HOSTILE_VALUE, createDeductiveDefinition('d', 'd', [fact], [])),
 		)
@@ -1453,7 +1453,7 @@ describe('DeductiveReasoner — a part that cannot run refuses, and is never thr
 })
 
 describe('DeductiveReasoner — recursion termination', () => {
-	it('mutually-recursive deductions over no facts derive nothing, and succeed', () => {
+	it('succeeds with no derivations for unseeded mutually-recursive deductions', () => {
 		const definition = createDeductiveDefinition(
 			'mutual',
 			'Mutual',
@@ -1478,7 +1478,7 @@ describe('DeductiveReasoner — recursion termination', () => {
 		expect(result.proof).toBeUndefined()
 	})
 
-	it('a forward self-loop converges immediately through dedup', () => {
+	it('converges immediately on a forward self-loop via dedup', () => {
 		const definition = createDeductiveDefinition(
 			'self-loop',
 			'Self-loop',
@@ -1493,7 +1493,7 @@ describe('DeductiveReasoner — recursion termination', () => {
 })
 
 describe('DeductiveReasoner — confidence extremes', () => {
-	it('a zero-confidence premise fact yields a zero derived confidence', () => {
+	it('yields zero derived confidence from a zero-confidence premise', () => {
 		const definition = createDeductiveDefinition(
 			'zero',
 			'Zero',
@@ -1512,7 +1512,7 @@ describe('DeductiveReasoner — confidence extremes', () => {
 		expect(expectDeductive(reasoner.reason({}, definition)).derived[0]?.confidence).toBe(0)
 	})
 
-	it('an out-of-[0,1] confidence still computes — the product exceeds 1', () => {
+	it('computes product confidences above 1 when inputs exceed [0, 1]', () => {
 		const definition = createDeductiveDefinition(
 			'over',
 			'Over',
@@ -1534,7 +1534,7 @@ describe('DeductiveReasoner — confidence extremes', () => {
 		expect(result.derived[0]?.confidence).toBe(3)
 	})
 
-	it('a -0 confidence propagates as -0 (signed-zero preserved through roundTo)', () => {
+	it('preserves -0 confidence through roundTo', () => {
 		const definition = createDeductiveDefinition(
 			'neg-zero',
 			'Neg-zero',
@@ -1551,7 +1551,7 @@ describe('DeductiveReasoner — confidence extremes', () => {
 		expect(Object.is(result.derived[0]?.confidence, -0)).toBe(true)
 	})
 
-	it('roundTo(4) truncates a long product to four decimal places', () => {
+	it('rounds long confidence products to four decimal places', () => {
 		const definition = createDeductiveDefinition(
 			'trunc',
 			'Trunc',
@@ -1571,7 +1571,7 @@ describe('DeductiveReasoner — confidence extremes', () => {
 		expect(expectDeductive(reasoner.reason({}, definition)).derived[0]?.confidence).toBe(0.1111)
 	})
 
-	it('a multiplicative chain underflows to 0 through the roundTo(4) truncation', () => {
+	it('underflows long fractional confidence chains to 0 at roundTo(4)', () => {
 		const definition = createDeductiveDefinition(
 			'underflow',
 			'Underflow',
@@ -1606,7 +1606,7 @@ describe('DeductiveReasoner — confidence extremes', () => {
 })
 
 describe('DeductiveReasoner — dedup quirks', () => {
-	it('+0 and -0 terms collapse to a single derivation (SameValueZero), keeping the first', () => {
+	it('deduplicates +0 and -0 terms under SameValueZero keeping the first', () => {
 		const definition = createDeductiveDefinition(
 			'signed-zero',
 			'Signed-zero',
@@ -1625,7 +1625,7 @@ describe('DeductiveReasoner — dedup quirks', () => {
 		expect(Object.is(result.derived[0]?.terms[0], -0)).toBe(true)
 	})
 
-	it('two NaN-termed facts derive once (equalValues treats NaN as self-equal)', () => {
+	it('deduplicates NaN-termed facts as self-equal', () => {
 		const definition = createDeductiveDefinition(
 			'nan',
 			'NaN',
@@ -1643,7 +1643,7 @@ describe('DeductiveReasoner — dedup quirks', () => {
 		expect(Number.isNaN(result.derived[0]?.terms[0])).toBe(true)
 	})
 
-	it('object / array terms dedupe by REFERENCE — shared refs collapse, equal values do not', () => {
+	it('deduplicates object and array terms by reference identity', () => {
 		const shared = { k: 1 }
 		const sameRef = createDeductiveDefinition(
 			'same-ref',
@@ -1693,7 +1693,7 @@ describe('DeductiveReasoner — dedup quirks', () => {
 })
 
 describe('DeductiveReasoner — extreme & unicode terms', () => {
-	it('adversarial / unicode string terms match and are preserved exactly', () => {
+	it('preserves and matches adversarial and unicode string terms', () => {
 		const definition = createDeductiveDefinition(
 			'tricky',
 			'Tricky',
@@ -1709,7 +1709,7 @@ describe('DeductiveReasoner — extreme & unicode terms', () => {
 		expect(seenTerms).toContain('')
 	})
 
-	it('EXTREME_NUMBERS terms derive, with +0 / -0 collapsing to one fewer', () => {
+	it('derives EXTREME_NUMBERS terms while collapsing +0 and -0 together', () => {
 		const definition = createDeductiveDefinition(
 			'extreme',
 			'Extreme',
@@ -1745,7 +1745,7 @@ describe('DeductiveReasoner — backward ordering & instantiated derivations', (
 		expect(result.proof?.map((step) => step.deduction)).toEqual(['first'])
 	})
 
-	it('a multi-variable backward conclusion is instantiated from the facts its premises matched', () => {
+	it('instantiates multi-variable backward conclusions from matched premise facts', () => {
 		const definition = createDeductiveDefinition(
 			'relate',
 			'Relate',
@@ -1833,7 +1833,7 @@ describe('DeductiveReasoner — sparse fact terms (post-fix factToKey)', () => {
 		expect(result.derived[0]?.terms).toEqual(['a', undefined, 'c'])
 	})
 
-	it('a premise variable at a hole position binds to undefined, not a match failure', () => {
+	it('binds premise variables at array holes to undefined', () => {
 		const sparseFact = createFact('f1', 'value', sparse(2, [[0, 'a']]))
 		const definition = createDeductiveDefinition(
 			'd',
@@ -1855,7 +1855,7 @@ describe('DeductiveReasoner — sparse fact terms (post-fix factToKey)', () => {
 })
 
 describe('DeductiveReasoner — confidence pins', () => {
-	it('a deduction confidence above 1 produces an unclamped derived confidence above 1', () => {
+	it('produces unclamped derived confidence above 1 from high rule confidence', () => {
 		const definition = createDeductiveDefinition(
 			'd',
 			'd',
@@ -1871,7 +1871,7 @@ describe('DeductiveReasoner — confidence pins', () => {
 		expect(result.derived[0]?.confidence).toBe(3)
 	})
 
-	it('backward multiplies premise confidences exactly as forward does', () => {
+	it('multiplies premise confidences identically across backward and forward modes', () => {
 		const facts = [createFact('f1', 'a', ['x'], 0.5)]
 		const chain = [
 			createDeduction('i1', [createFact('p1', 'a', ['?x'])], createFact('c1', 'b', ['?x']), {
@@ -1899,7 +1899,7 @@ describe('DeductiveReasoner — confidence pins', () => {
 		expect(backward.derived).toEqual([b])
 	})
 
-	it('a 30-step 0.1-confidence chain underflows to exactly 0 and stays there', () => {
+	it('underflows a 30-step 0.1-confidence chain to 0', () => {
 		const facts = [createFact('f0', 'p0', ['x'])]
 		const chain = sequence(30).map((step) =>
 			createDeduction(
@@ -1925,7 +1925,7 @@ describe('DeductiveReasoner — confidence pins', () => {
 })
 
 describe('DeductiveReasoner — subject injection edge fixtures', () => {
-	it('INTEGER_KEY_SUBJECT injects has() facts in Object.keys enumeration order', () => {
+	it('injects has() facts in Object.keys order for integer-key subjects', () => {
 		const definition = createDeductiveDefinition('d', 'd', [], [])
 		const result = expectDeductive(reasoner.reason(INTEGER_KEY_SUBJECT, definition))
 		// Integer-index keys enumerate ascending numerically first ("1", "2", "10"),
@@ -1942,7 +1942,7 @@ describe('DeductiveReasoner — subject injection edge fixtures', () => {
 		])
 	})
 
-	it('ADVERSARIAL_VALUE_SUBJECT: the symbol key is invisible, bigint/symbol/function kept as terms', () => {
+	it('ignores symbol keys and retains bigint, symbol, and function terms on adversarial subjects', () => {
 		const definition = createDeductiveDefinition('d', 'd', [], [])
 		const result = expectDeductive(reasoner.reason(ADVERSARIAL_VALUE_SUBJECT, definition))
 		// id skipped by name; the symbol-keyed property never surfaces through Object.keys —
@@ -1959,7 +1959,7 @@ describe('DeductiveReasoner — subject injection edge fixtures', () => {
 })
 
 describe('DeductiveReasoner — a backward run the depth stops', () => {
-	it('a 10-pass chain at depth 10 does not see itself settle, so it refuses with its proof', () => {
+	it('refuses with its partial proof when a 10-pass chain hits depth 10 without converging', () => {
 		const definition = createDeductiveDefinition(
 			'chain10',
 			'Chain10',
@@ -1982,7 +1982,7 @@ describe('DeductiveReasoner — a backward run the depth stops', () => {
 		expect(deeper.proof).toEqual(first.proof)
 	})
 
-	it('a goal past the depth gives way to the next declared deduction the run reached', () => {
+	it('falls through to the next reachable deduction when an earlier goal exceeds depth', () => {
 		const definition = createDeductiveDefinition(
 			'chain11',
 			'Chain11',
@@ -2001,7 +2001,7 @@ describe('DeductiveReasoner — a backward run the depth stops', () => {
 })
 
 describe('DeductiveReasoner — a term a template would throw on', () => {
-	it('a symbol and a null-prototype term reach the trace without throwing', () => {
+	it('records symbol and null-prototype terms in trace without throwing', () => {
 		for (const term of [Symbol('s'), Object.create(null)]) {
 			const definition = createDeductiveDefinition(
 				'd',
@@ -2015,7 +2015,7 @@ describe('DeductiveReasoner — a term a template would throw on', () => {
 })
 
 describe('DeductiveReasoner — a sparse array refuses, naming the hole', () => {
-	it('a sparse facts list derives from the present facts and refuses', () => {
+	it('derives from present entries in a sparse facts list and refuses', () => {
 		const facts = sparse(3, [
 			[0, createFact('f1', 'p', ['a'])],
 			[2, createFact('f2', 'p', ['b'])],
@@ -2041,7 +2041,7 @@ describe('DeductiveReasoner — a sparse array refuses, naming the hole', () => 
 		])
 	})
 
-	it('a sparse deductions list derives from the present deductions and refuses', () => {
+	it('derives from present entries in a sparse deductions list and refuses', () => {
 		const deductions = sparse(2, [
 			[1, createDeduction('i1', [createFact('p1', 'p', ['?x'])], createFact('c1', 'q', ['?x']))],
 		])
@@ -2065,7 +2065,7 @@ describe('DeductiveReasoner — a sparse array refuses, naming the hole', () => 
 describe('DeductiveReasoner — builder build() output passed to supports/validate/reason', () => {
 	const definition = mortality()
 
-	it('a built definition + built subject behave identically to the same data written inline (run twice)', () => {
+	it('evaluates built definitions and subjects identically to inline equivalents', () => {
 		const builtDefinition = createDefinitionBuilder(definition).build()
 		const builtSubject = createSubjectBuilder({ id: 's1' }).build()
 
@@ -2079,7 +2079,7 @@ describe('DeductiveReasoner — builder build() output passed to supports/valida
 		expect(reasoner.reason(builtSubject, builtDefinition)).toEqual(builtResult)
 	})
 
-	it('a mixed batch of plain and built subject payloads mapped through reason() individually produces equal-length, positionally correct results', () => {
+	it('maps mixed plain and built payloads to positionally identical results', () => {
 		const builtDefinition = createDefinitionBuilder(definition).build()
 		const builtSubject = createSubjectBuilder({ id: 's2' }).build()
 		const subjects = [{}, builtSubject]

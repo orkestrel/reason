@@ -137,7 +137,7 @@ import { captureError, createHostileValues } from '@orkestrel/test'
 // The subset of the adversarial values a guard accepts (empty = rejects all).
 
 describe('literal-union guards', () => {
-	it('isReasoning accepts the four strategies and rejects everything else', () => {
+	it('accepts the four strategies in isReasoning and rejects everything else', () => {
 		for (const value of ['quantitative', 'logical', 'symbolic', 'deductive']) {
 			expect(isReasoning(value)).toBe(true)
 		}
@@ -145,14 +145,14 @@ describe('literal-union guards', () => {
 		expect(accepted(isReasoning)).toEqual([])
 	})
 
-	it('isChainingStrategy accepts forward / backward only', () => {
+	it('accepts forward and backward only in isChainingStrategy', () => {
 		expect(isChainStrategy('forward')).toBe(true)
 		expect(isChainStrategy('backward')).toBe(true)
 		expect(isChainStrategy('upward')).toBe(false)
 		expect(accepted(isChainStrategy)).toEqual([])
 	})
 
-	it('isMathOperation accepts all thirteen operations and rejects strays', () => {
+	it('accepts all thirteen math operations in isMathOperation and rejects strays', () => {
 		const operations = [
 			'add',
 			'subtract',
@@ -173,7 +173,7 @@ describe('literal-union guards', () => {
 		expect(accepted(isMathOperation)).toEqual([])
 	})
 
-	it('isAggregation accepts the five aggregations only', () => {
+	it('accepts the five aggregations only in isAggregation', () => {
 		for (const value of ['sum', 'product', 'average', 'minimum', 'maximum']) {
 			expect(isAggregation(value)).toBe(true)
 		}
@@ -181,7 +181,7 @@ describe('literal-union guards', () => {
 		expect(accepted(isAggregation)).toEqual([])
 	})
 
-	it('isComparison accepts the renamed ten-operator vocabulary only', () => {
+	it('accepts only the ten comparison operators in isComparison', () => {
 		const comparisons = [
 			'equals',
 			'not',
@@ -201,7 +201,7 @@ describe('literal-union guards', () => {
 		expect(accepted(isComparison)).toEqual([])
 	})
 
-	it('isLogicalOperator accepts the five connectives only', () => {
+	it('accepts the five logical connectives only in isLogicalOperator', () => {
 		for (const value of ['and', 'or', 'not', 'implies', 'xor']) {
 			expect(isLogicalOperator(value)).toBe(true)
 		}
@@ -212,14 +212,14 @@ describe('literal-union guards', () => {
 })
 
 describe('isFieldPath / isNumberRecord', () => {
-	it('isFieldPath accepts a string key and a string array (including empty)', () => {
+	it('accepts string keys and string arrays including empty in isFieldPath', () => {
 		expect(isFieldPath('age')).toBe(true)
 		expect(isFieldPath('a.b')).toBe(true)
 		expect(isFieldPath(['address', 'city'])).toBe(true)
 		expect(isFieldPath([])).toBe(true)
 	})
 
-	it('isFieldPath rejects mixed arrays and non-strings', () => {
+	it('rejects mixed arrays and non-strings in isFieldPath', () => {
 		expect(isFieldPath(['a', 1])).toBe(false)
 		expect(isFieldPath(42)).toBe(false)
 		expect(isFieldPath({ path: 'a' })).toBe(false)
@@ -227,7 +227,7 @@ describe('isFieldPath / isNumberRecord', () => {
 		expect(accepted(isFieldPath)).toEqual(['junk', []])
 	})
 
-	it('isNumberRecord demands finite-number values on every key', () => {
+	it('requires finite-number values on every key in isNumberRecord', () => {
 		expect(isNumberRecord({})).toBe(true)
 		expect(isNumberRecord({ CA: 1.2, NY: 0.8 })).toBe(true)
 		expect(isNumberRecord({ CA: '1.2' })).toBe(false)
@@ -258,7 +258,7 @@ describe('isCheck', () => {
 		expect(accepted(isCheck)).toEqual([])
 	})
 
-	it('an OWN __proto__ key (parsed JSON) is an extra key — rejected', () => {
+	it('rejects an own __proto__ key from parsed JSON as an extra key', () => {
 		// JSON parsing creates __proto__ as an OWN key (no prototype poisoning),
 		// so exact-record semantics see and reject it like any other stray key.
 		const hostile = parseJSON(
@@ -267,44 +267,44 @@ describe('isCheck', () => {
 		expect(isCheck(hostile)).toBe(false)
 	})
 
-	it('SYMBOL-keyed extras are invisible to exactness — accepted (string keys only)', () => {
+	it('ignores symbol-keyed extras during exactness checks on string keys', () => {
 		const extra = Symbol('extra')
 		expect(isCheck({ ...createCheck('a', 'equals', 1), [extra]: 1 })).toBe(true)
 	})
 })
 
 describe('isTransform / isBounds / isFactorRange', () => {
-	it('isTransform accepts operand-less and operand-carrying transforms', () => {
+	it('accepts operand-less and operand-carrying transforms in isTransform', () => {
 		expect(isTransform(createTransform('round'))).toBe(true)
 		expect(isTransform(createTransform('multiply', 2))).toBe(true)
 	})
 
-	it('isTransform rejects non-finite operands, extra keys, and junk', () => {
+	it('rejects non-finite operands, extra keys, and junk in isTransform', () => {
 		expect(isTransform({ operation: 'multiply', operand: Number.NaN })).toBe(false)
 		expect(isTransform({ operation: 'multiply', by: 2 })).toBe(false)
 		expect(isTransform({ operation: 'modulo' })).toBe(false)
 		expect(accepted(isTransform)).toEqual([])
 	})
 
-	it('isBounds accepts empty / one-sided / two-sided bounds', () => {
+	it('accepts empty, one-sided, and two-sided bounds in isBounds', () => {
 		expect(isBounds(createBounds())).toBe(true)
 		expect(isBounds(createBounds(0))).toBe(true)
 		expect(isBounds(createBounds(undefined, 100))).toBe(true)
 		expect(isBounds(createBounds(0, 100))).toBe(true)
 	})
 
-	it('isBounds rejects non-finite sides, extra keys, and junk', () => {
+	it('rejects non-finite sides, extra keys, and junk in isBounds', () => {
 		expect(isBounds({ minimum: Number.NaN })).toBe(false)
 		expect(isBounds({ minimum: 0, maximum: 100, step: 1 })).toBe(false)
 		expect(accepted(isBounds)).toEqual([])
 	})
 
-	it('isFactorRange accepts a banded and a catch-all range', () => {
+	it('accepts banded and catch-all ranges in isFactorRange', () => {
 		expect(isFactorRange({ bounds: { maximum: 25 }, value: 1.5 })).toBe(true)
 		expect(isFactorRange({ value: 42 })).toBe(true)
 	})
 
-	it('isFactorRange rejects a missing value, malformed bounds, and junk', () => {
+	it('rejects missing values, malformed bounds, and junk in isFactorRange', () => {
 		expect(isFactorRange({ bounds: { maximum: 25 } })).toBe(false)
 		expect(isFactorRange({ bounds: { maximum: 'high' }, value: 1 })).toBe(false)
 		expect(isFactorRange({ value: 42, label: 'x' })).toBe(false)
@@ -341,7 +341,7 @@ describe('isSource', () => {
 })
 
 describe('isFactor / isFactorGroup', () => {
-	it('isFactor accepts a minimal and a fully-loaded factor', () => {
+	it('accepts minimal and full factors in isFactor', () => {
 		expect(isFactor(createStaticFactor('f1', 10))).toBe(true)
 		expect(
 			isFactor(
@@ -360,14 +360,14 @@ describe('isFactor / isFactorGroup', () => {
 		).toBe(true)
 	})
 
-	it('isFactor rejects a missing source, extra keys, and junk', () => {
+	it('rejects missing sources, extra keys, and junk in isFactor', () => {
 		expect(isFactor({ id: 'f1', name: 'f1' })).toBe(false)
 		expect(isFactor({ ...createStaticFactor('f1', 10), label: 'legacy' })).toBe(false)
 		expect(isFactor({ ...createStaticFactor('f1', 10), weight: Number.NaN })).toBe(false)
 		expect(accepted(isFactor)).toEqual([])
 	})
 
-	it('isFactorGroup accepts minimal and overridden groups', () => {
+	it('accepts minimal and overridden groups in isFactorGroup', () => {
 		expect(isFactorGroup(createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)]))).toBe(true)
 		expect(
 			isFactorGroup(
@@ -376,7 +376,7 @@ describe('isFactor / isFactorGroup', () => {
 		).toBe(true)
 	})
 
-	it('isFactorGroup rejects a bad aggregation, a bad factor, extra keys, and junk', () => {
+	it('rejects bad aggregations, bad factors, extra keys, and junk in isFactorGroup', () => {
 		expect(isFactorGroup({ id: 'g1', name: 'g1', aggregation: 'median', factors: [] })).toBe(false)
 		expect(
 			isFactorGroup({ id: 'g1', name: 'g1', aggregation: 'sum', factors: [{ id: 'broken' }] }),
@@ -533,21 +533,21 @@ describe('isEquation', () => {
 })
 
 describe('isFact / isDeduction', () => {
-	it('isFact accepts mixed unrestricted terms (confidence optional)', () => {
+	it('accepts mixed unrestricted terms with optional confidence in isFact', () => {
 		expect(isFact(createFact('f1', 'human', ['socrates']))).toBe(true)
 		expect(isFact({ id: 'f1', predicate: 'has', terms: ['age', 30, null, { deep: true }] })).toBe(
 			true,
 		)
 	})
 
-	it('isFact rejects non-array terms, a non-finite confidence, extra keys, and junk', () => {
+	it('rejects non-array terms, non-finite confidence, extra keys, and junk in isFact', () => {
 		expect(isFact({ id: 'f1', predicate: 'human', terms: 'socrates' })).toBe(false)
 		expect(isFact({ id: 'f1', predicate: 'human', terms: [], confidence: Number.NaN })).toBe(false)
 		expect(isFact({ ...createFact('f1', 'human', ['x']), arguments: ['x'] })).toBe(false)
 		expect(accepted(isFact)).toEqual([])
 	})
 
-	it('isDeduction accepts the builder output (with and without overrides)', () => {
+	it('accepts builder output with and without overrides in isDeduction', () => {
 		expect(
 			isDeduction(
 				createDeduction(
@@ -567,7 +567,7 @@ describe('isFact / isDeduction', () => {
 		).toBe(true)
 	})
 
-	it('isDeduction rejects a missing conclusion, bad premises, extra keys, and junk', () => {
+	it('rejects missing conclusions, bad premises, extra keys, and junk in isDeduction', () => {
 		expect(isDeduction({ id: 'i1', name: 'i1', premises: [] })).toBe(false)
 		expect(
 			isDeduction({ id: 'i1', name: 'i1', premises: [{}], conclusion: createFact('c', 'p', []) }),
@@ -580,7 +580,7 @@ describe('isFact / isDeduction', () => {
 })
 
 describe('definition guards', () => {
-	it('isQuantitativeDefinition accepts builder output, minimal and loaded', () => {
+	it('accepts minimal and loaded builder output in isQuantitativeDefinition', () => {
 		expect(isQuantitativeDefinition(createQuantitativeDefinition('risk', 'Risk', []))).toBe(true)
 		expect(
 			isQuantitativeDefinition(
@@ -598,7 +598,7 @@ describe('definition guards', () => {
 		).toBe(true)
 	})
 
-	it('isQuantitativeDefinition rejects the wrong reasoning, missing groups, and extras', () => {
+	it('rejects wrong reasoning, missing groups, and extras in isQuantitativeDefinition', () => {
 		expect(isQuantitativeDefinition(createLogicalDefinition('x', 'x', []))).toBe(false)
 		expect(isQuantitativeDefinition({ reasoning: 'quantitative', id: 'risk' })).toBe(false)
 		expect(
@@ -610,7 +610,7 @@ describe('definition guards', () => {
 		expect(accepted(isQuantitativeDefinition)).toEqual([])
 	})
 
-	it('isLogicalDefinition accepts builder output and rejects drift', () => {
+	it('accepts builder output and rejects drift in isLogicalDefinition', () => {
 		expect(isLogicalDefinition(createLogicalDefinition('elig', 'Eligibility', []))).toBe(true)
 		expect(
 			isLogicalDefinition(
@@ -632,7 +632,7 @@ describe('definition guards', () => {
 		expect(accepted(isLogicalDefinition)).toEqual([])
 	})
 
-	it('isSymbolicDefinition accepts builder output and rejects drift', () => {
+	it('accepts builder output and rejects drift in isSymbolicDefinition', () => {
 		expect(isSymbolicDefinition(createSymbolicDefinition('rate', 'Rate', []))).toBe(true)
 		expect(
 			isSymbolicDefinition(
@@ -654,7 +654,7 @@ describe('definition guards', () => {
 		expect(accepted(isSymbolicDefinition)).toEqual([])
 	})
 
-	it('isDeductiveDefinition accepts builder output and rejects drift', () => {
+	it('accepts builder output and rejects drift in isDeductiveDefinition', () => {
 		expect(isDeductiveDefinition(createDeductiveDefinition('birds', 'Birds', [], []))).toBe(true)
 		expect(
 			isDeductiveDefinition(
@@ -680,7 +680,7 @@ describe('definition guards', () => {
 		expect(accepted(isDeductiveDefinition)).toEqual([])
 	})
 
-	it('isDefinition unions the four (and rejects a fifth reasoning)', () => {
+	it('unions the four definition types and rejects a fifth in isDefinition', () => {
 		expect(isDefinition(createQuantitativeDefinition('a', 'a', []))).toBe(true)
 		expect(isDefinition(createLogicalDefinition('b', 'b', []))).toBe(true)
 		expect(isDefinition(createSymbolicDefinition('c', 'c', []))).toBe(true)
@@ -696,7 +696,7 @@ describe('definition guards', () => {
 // optional scalar fields and refuses every required field and every collection.
 
 describe('clearable-key guards', () => {
-	it('isQuantitativeClearKey admits the four optional quantitative fields', () => {
+	it('admits the four optional quantitative fields in isQuantitativeClearKey', () => {
 		for (const key of ['description', 'base', 'bounds', 'precision']) {
 			expect(isQuantitativeClearKey(key)).toBe(true)
 		}
@@ -706,7 +706,7 @@ describe('clearable-key guards', () => {
 		expect(accepted(isQuantitativeClearKey)).toEqual([])
 	})
 
-	it('isLogicalClearKey admits description and depth only', () => {
+	it('admits description and depth only in isLogicalClearKey', () => {
 		expect(isLogicalClearKey('description')).toBe(true)
 		expect(isLogicalClearKey('depth')).toBe(true)
 		expect(isLogicalClearKey('strategy')).toBe(false)
@@ -715,7 +715,7 @@ describe('clearable-key guards', () => {
 		expect(accepted(isLogicalClearKey)).toEqual([])
 	})
 
-	it('isSymbolicClearKey admits description and precision only', () => {
+	it('admits description and precision only in isSymbolicClearKey', () => {
 		expect(isSymbolicClearKey('description')).toBe(true)
 		expect(isSymbolicClearKey('precision')).toBe(true)
 		expect(isSymbolicClearKey('variables')).toBe(false)
@@ -724,7 +724,7 @@ describe('clearable-key guards', () => {
 		expect(accepted(isSymbolicClearKey)).toEqual([])
 	})
 
-	it('isDeductiveClearKey admits description and depth only', () => {
+	it('admits description and depth only in isDeductiveClearKey', () => {
 		expect(isDeductiveClearKey('description')).toBe(true)
 		expect(isDeductiveClearKey('depth')).toBe(true)
 		expect(isDeductiveClearKey('strategy')).toBe(false)
@@ -835,7 +835,7 @@ describe('isReasonRefusal', () => {
 })
 
 describe('the runtime guards', () => {
-	it('isRunnableCheck reads a field path, any operator, and any value', () => {
+	it('reads a field path, any operator, and any value in isRunnableCheck', () => {
 		expect(isRunnableCheck({ field: ['a', 'b'], operator: 'odd', value: undefined })).toBe(true)
 		expect(isRunnableCheck({ field: 1, operator: 'above', value: 1 })).toBe(false)
 		expect(isRunnableCheck({ field: 'a', value: 1 })).toBe(false)
@@ -843,7 +843,7 @@ describe('the runtime guards', () => {
 		expect(isRunnableCheck(null)).toBe(false)
 	})
 
-	it('isRunnableBounds reads each side as any number', () => {
+	it('reads each side as any number in isRunnableBounds', () => {
 		expect(isRunnableBounds({})).toBe(true)
 		expect(isRunnableBounds({ minimum: Number.NaN, maximum: Number.POSITIVE_INFINITY })).toBe(true)
 		for (const side of [null, true, '1', [], {}]) {
@@ -853,7 +853,7 @@ describe('the runtime guards', () => {
 		expect(isRunnableBounds([])).toBe(false)
 	})
 
-	it('isRunnableFactorGroup reads its own members and leaves its factors to their guard', () => {
+	it('reads factor group members and defers factors in isRunnableFactorGroup', () => {
 		const group = createFactorGroup('g', 'sum', [])
 		expect(isRunnableFactorGroup({ ...group, factors: [null], aggregation: 'odd' })).toBe(true)
 		for (const part of [{ factors: 'ab' }, { aggregation: null }, { base: '1' }, { strict: 1 }]) {
@@ -861,7 +861,7 @@ describe('the runtime guards', () => {
 		}
 	})
 
-	it('isRunnableRule, isRunnableEquation, and isRunnableDeduction read every member', () => {
+	it('reads every member in isRunnableRule, isRunnableEquation, and isRunnableDeduction', () => {
 		const rule = createRule('r', [createAtom('a', 'from', 1)], createAtom('b', 'equals', true))
 		const equation = createEquation('e', createVariable('x'), createConstant(1), 'x')
 		const premise = createFact('p', 'a', ['?x'])
@@ -880,7 +880,7 @@ describe('the runtime guards', () => {
 		}
 	})
 
-	it('isRunnableDefinition reads the members of each reasoning and leaves its parts', () => {
+	it('reads definition members per reasoning and leaves parts to guards in isRunnableDefinition', () => {
 		for (const { definition } of SWEPT_RUNS) expect(isRunnableDefinition(definition)).toBe(true)
 		const tier = createLogicalDefinition('t', 't', [])
 		expect(isRunnableDefinition({ ...tier, rules: [null] })).toBe(true)
@@ -888,7 +888,7 @@ describe('the runtime guards', () => {
 		expect(isRunnableDefinition({ ...tier, depth: Number.NaN })).toBe(false)
 	})
 
-	it('isRunnableTree admits a shared node, and refuses a cycle and what it cannot read', () => {
+	it('admits shared nodes and refuses cycles or unreadable values in isRunnableTree', () => {
 		const shared: unknown[] = []
 		const cycle: unknown[] = []
 		cycle.push([cycle])
@@ -903,7 +903,7 @@ describe('the runtime guards', () => {
 		).toBe(false)
 	})
 
-	it('isRunnableTree reads a shared tower once for each node', () => {
+	it('reads a shared tower once per node in isRunnableTree', () => {
 		const tower = sequence(30).reduce<unknown[]>((inner) => [inner, inner], [])
 		const reads = new ReadCounter()
 		expect(
@@ -915,7 +915,7 @@ describe('the runtime guards', () => {
 		expect(reads.count).toBe(31)
 	})
 
-	it('isRunnableExpression reads atoms and compounds, at any depth and any connective', () => {
+	it('reads atoms and compounds at any depth or connective in isRunnableExpression', () => {
 		const atom = { form: 'atom', check: { field: 'a', operator: 'equals', value: 1 } }
 		const odd = { form: 'compound', operator: 'nand', operands: [atom] }
 		expect(isRunnableExpression(deepCompound(10_000, createAtom('a', 'equals', 1)))).toBe(true)
@@ -926,7 +926,7 @@ describe('the runtime guards', () => {
 		expect(isRunnableExpression(sparse(1, []))).toBe(false)
 	})
 
-	it('isRunnableSymbolicExpression reads variables, constants, and operations', () => {
+	it('reads variables, constants, and operations in isRunnableSymbolicExpression', () => {
 		const variable = { form: 'variable', name: 'x' }
 		const one = createConstant(1)
 		const halved = { form: 'operation', operator: 'add', left: variable, right: null }
@@ -943,7 +943,7 @@ describe('the runtime guards', () => {
 		expect(isRunnableSymbolicExpression({ form: 'operation', left: variable })).toBe(false)
 	})
 
-	it('isRunnableFactor reads each member as its type declares it', () => {
+	it('reads each declared factor member in isRunnableFactor', () => {
 		const sound = { id: 'f', name: 'f', source: { origin: 'static', value: 1 } }
 		expect(isRunnableFactor(sound)).toBe(true)
 		expect(isRunnableFactor({ ...sound, weight: Number.NaN, priority: -0 })).toBe(true)
@@ -1542,7 +1542,7 @@ describe('isReasonValidationResult', () => {
 })
 
 describe('isDefinitionBuilder / isSubjectBuilder — entity brand guards', () => {
-	it('isDefinitionBuilder accepts only a value carrying DEFINITION_BUILDER_BRAND === true', () => {
+	it('accepts only DEFINITION_BUILDER_BRAND === true in isDefinitionBuilder', () => {
 		expect(isDefinitionBuilder({ [DEFINITION_BUILDER_BRAND]: true })).toBe(true)
 		expect(isDefinitionBuilder({ [DEFINITION_BUILDER_BRAND]: false })).toBe(false)
 		expect(isDefinitionBuilder({})).toBe(false)
@@ -1551,7 +1551,7 @@ describe('isDefinitionBuilder / isSubjectBuilder — entity brand guards', () =>
 		expect(accepted(isDefinitionBuilder)).toEqual([])
 	})
 
-	it('isSubjectBuilder accepts only a value carrying SUBJECT_BUILDER_BRAND === true', () => {
+	it('accepts only SUBJECT_BUILDER_BRAND === true in isSubjectBuilder', () => {
 		expect(isSubjectBuilder({ [SUBJECT_BUILDER_BRAND]: true })).toBe(true)
 		expect(isSubjectBuilder({ [SUBJECT_BUILDER_BRAND]: false })).toBe(false)
 		expect(isSubjectBuilder({})).toBe(false)
@@ -1560,12 +1560,12 @@ describe('isDefinitionBuilder / isSubjectBuilder — entity brand guards', () =>
 		expect(accepted(isSubjectBuilder)).toEqual([])
 	})
 
-	it('the two brands are distinct — neither entity guard matches the other brand', () => {
+	it('keeps builder brands distinct across entity guards', () => {
 		expect(isDefinitionBuilder({ [SUBJECT_BUILDER_BRAND]: true })).toBe(false)
 		expect(isSubjectBuilder({ [DEFINITION_BUILDER_BRAND]: true })).toBe(false)
 	})
 
-	it('a forged record — a build function field plus a fake STRING-keyed brand — narrows as neither entity', () => {
+	it('rejects a forged record with a build field and string-keyed brand', () => {
 		// The forge-negative: JSON data can carry a `build` field (a subject legally
 		// may) and string keys resembling the brand's Symbol description, but never
 		// the actual `unique symbol` key — so neither guard is fooled.
@@ -1659,7 +1659,7 @@ describe('recursion-depth boundary — isExpression / isSymbolicExpression', () 
 })
 
 describe('numeric-field guards — signed zero, safe-integer & subnormal extremes', () => {
-	it('accept -0, MAX/MIN_SAFE_INTEGER, and the smallest subnormal (all finite)', () => {
+	it('accepts -0, MAX/MIN_SAFE_INTEGER, and smallest subnormal finite values', () => {
 		for (const value of [-0, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, Number.MIN_VALUE]) {
 			expect(isBounds({ minimum: value, maximum: value })).toBe(true)
 			expect(isTransform({ operation: 'multiply', operand: value })).toBe(true)
@@ -1670,7 +1670,7 @@ describe('numeric-field guards — signed zero, safe-integer & subnormal extreme
 		}
 	})
 
-	it('still reject NaN and ±Infinity on every numeric field', () => {
+	it('rejects NaN and Infinity on every numeric field', () => {
 		for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
 			expect(isBounds({ minimum: value })).toBe(false)
 			expect(isTransform({ operation: 'multiply', operand: value })).toBe(false)
@@ -1683,13 +1683,13 @@ describe('numeric-field guards — signed zero, safe-integer & subnormal extreme
 })
 
 describe('adversarial record keys — prototype names, unicode & exactness', () => {
-	it('isNumberRecord accepts a record of adversarial & unicode OWN keys', () => {
+	it('accepts adversarial and unicode own keys in isNumberRecord', () => {
 		const record: Record<string, unknown> = {}
 		for (const key of TRICKY_KEYS) record[key] = 1
 		expect(isNumberRecord(record)).toBe(true)
 	})
 
-	it('an OWN __proto__ key (Object.create(null)) is a stray on an exact-record guard', () => {
+	it('treats an own __proto__ key on Object.create(null) as a stray on exact-record guards', () => {
 		// A null-prototype object has no __proto__ setter, so the assignment creates a
 		// plain OWN data key — exact-record semantics see it and reject it as extra.
 		const hostile: Record<string, unknown> = Object.create(null)
@@ -1699,12 +1699,12 @@ describe('adversarial record keys — prototype names, unicode & exactness', () 
 		expect(isTransform(hostile)).toBe(false)
 	})
 
-	it('a surrogate-pair / combining unicode extra key breaks exactness', () => {
+	it('rejects surrogate-pair and combining unicode extra keys during exactness checks', () => {
 		expect(isTransform({ operation: 'multiply', ['\u{1F600}']: 1 })).toBe(false)
 		expect(isBounds({ minimum: 0, é: 1 })).toBe(false)
 	})
 
-	it('a SYMBOL extra key is invisible to exactness, but a STRING tricky extra is not', () => {
+	it('ignores symbol extra keys while rejecting string tricky extras', () => {
 		const extra = Symbol('x')
 		expect(isBounds({ minimum: 0, [extra]: 1 })).toBe(true)
 		expect(isBounds({ minimum: 0, ['a.b']: 1 })).toBe(false)
@@ -1793,7 +1793,7 @@ describe('isContractShape', () => {
 		expect(isContractShape('number')).toBe(false)
 	})
 
-	it('a pattern that has been through JSON refuses', () => {
+	it('refuses a pattern after JSON serialization', () => {
 		expect(isContractShape({ category: 'string', pattern: {} })).toBe(false)
 	})
 })

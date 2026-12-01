@@ -84,7 +84,7 @@ import { VariableManager } from './managers/VariableManager.js'
  * ```
  */
 export class DefinitionBuilder implements DefinitionBuilderInterface {
-	readonly [DEFINITION_BUILDER_BRAND]: true = true
+	readonly [DEFINITION_BUILDER_BRAND] = true
 	readonly #id: string
 	readonly #emitter: Emitter<DefinitionBuilderEventMap>
 	readonly #groups: GroupManagerInterface

@@ -69,7 +69,7 @@ import {
 describe('standing guard contract table', () => {
 	const table = buildReasonContractCases()
 
-	it('canonical positives and negative controls', () => {
+	it('verifies canonical positives and negative controls', () => {
 		for (const row of table.definitions) {
 			expect(row.direction).toBe('is implies guard')
 			expect(row.project).toBeUndefined()
@@ -90,7 +90,7 @@ describe('standing guard contract table', () => {
 	})
 
 	it.each(table.definitions)(
-		'$name: generated admissions imply the structural guard without discards',
+		'generates admissions for $name that imply the structural guard without discards',
 		(row) => {
 			const admissions = sequence(100).map((seed) => {
 				const value = row.wire.generate(seededRandom(seed))
@@ -102,7 +102,7 @@ describe('standing guard contract table', () => {
 	)
 
 	it.each(table.definitions)(
-		'$name: absent, undefined, extras, non-finite and host values',
+		'agrees with the guard over absent, undefined, extras, non-finite, and host values for $name',
 		(row) => {
 			for (const value of [
 				row.positive,
@@ -124,7 +124,7 @@ describe('standing guard contract table', () => {
 	)
 
 	it.each(table.results)(
-		'$name: producer successes and refusals survive JSON projection',
+		'preserves producer successes and refusals across JSON projection for $name',
 		(row) => {
 			for (const subject of [
 				{ x: 1 },
@@ -229,7 +229,7 @@ describe('hinted engine faults', () => {
 })
 
 describe('definition contracts', () => {
-	it('admit what the factories build', () => {
+	it('admits what the factories build', () => {
 		expect(quantitativeDefinitionContract.is(quantitative)).toBe(true)
 		expect(logicalDefinitionContract.is(logical)).toBe(true)
 		expect(symbolicDefinitionContract.is(symbolic)).toBe(true)
@@ -255,7 +255,7 @@ describe('definition contracts', () => {
 		}
 	})
 
-	it('refuse what the guards refuse', () => {
+	it('refuses what the guards refuse', () => {
 		for (const junk of [
 			{},
 			null,
@@ -268,7 +268,7 @@ describe('definition contracts', () => {
 		}
 	})
 
-	it('what is admits, the guard admits', () => {
+	it('admits through the guard whatever is admits', () => {
 		for (const seed of sequence(200)) {
 			const generated = definitionContract.generate(seededRandom(seed))
 			expect(definitionContract.is(generated)).toBe(true)
@@ -276,11 +276,11 @@ describe('definition contracts', () => {
 		}
 	})
 
-	it('a schema stays small enough to travel', () => {
+	it('keeps a schema small enough to travel', () => {
 		expect(JSON.stringify(definitionContract.schema).length).toBeLessThan(50_000)
 	})
 
-	it('a deeper authored expression runs in memory and cannot cross on is', () => {
+	it('runs a deeper authored expression in memory while refusing it on is', () => {
 		const deep = createSymbolicDefinition('d', 'd', [
 			createEquation('e', createVariable('y'), buildOperationNest(SYMBOLIC_SHAPE_DEPTH + 1), 'y'),
 		])
@@ -290,7 +290,7 @@ describe('definition contracts', () => {
 		expect(result.success).toBe(true)
 	})
 
-	it('publish a schema a tool can carry', () => {
+	it('publishes a schema a tool can carry', () => {
 		const schema = logicalDefinitionContract.schema
 		expect(schema.type).toBe('object')
 		expect(schema.additionalProperties).toBe(false)
@@ -301,7 +301,7 @@ describe('definition contracts', () => {
 describe('the depth the expression shapes hold', () => {
 	const contract = createContract(createExpressionShape(EXPRESSION_SHAPE_DEPTH))
 
-	it('an expression at the bound passes, and one past it is the guard alone', () => {
+	it('passes an expression at the bound and keeps one past it on the guard alone', () => {
 		const atThe = buildCompoundNest(EXPRESSION_SHAPE_DEPTH)
 		expect(contract.is(atThe)).toBe(true)
 		expect(isExpression(atThe)).toBe(true)
@@ -310,12 +310,12 @@ describe('the depth the expression shapes hold', () => {
 		expect(isExpression(past)).toBe(true)
 	})
 
-	it('the bounds are the ruled ones', () => {
+	it('enforces the ruled bounds', () => {
 		expect(EXPRESSION_SHAPE_DEPTH).toBe(8)
 		expect(SYMBOLIC_SHAPE_DEPTH).toBe(4)
 	})
 
-	it('arity stays with validate', () => {
+	it('leaves arity checking to validate', () => {
 		const wrong = createCompound('not', [
 			createAtom('a', 'equals', 1),
 			createAtom('b', 'equals', 1),
@@ -323,7 +323,7 @@ describe('the depth the expression shapes hold', () => {
 		expect(contract.is(wrong)).toBe(true)
 	})
 
-	it('a symbolic expression holds its own bound', () => {
+	it('holds its own bound on a symbolic expression', () => {
 		const symbolicContract = createContract(createSymbolicExpressionShape(SYMBOLIC_SHAPE_DEPTH))
 		const atThe = buildOperationNest(SYMBOLIC_SHAPE_DEPTH)
 		expect(symbolicContract.is(atThe)).toBe(true)
@@ -336,7 +336,7 @@ describe('the depth the expression shapes hold', () => {
 })
 
 describe('result contracts read the JSON projection', () => {
-	it('every reasoner, settled', () => {
+	it('projects every settled reasoner result cleanly', () => {
 		const pairs = [
 			[quantitativeResultContract, createQuantitativeReasoner().reason({ x: 1 }, quantitative)],
 			[logicalResultContract, createLogicalReasoner().reason({ a: 2 }, logical)],
@@ -350,13 +350,13 @@ describe('result contracts read the JSON projection', () => {
 		}
 	})
 
-	it('a refusal, where every field carries what the engine could not read', () => {
+	it('projects a refusal where every field carries what the engine could not read', () => {
 		const result = createLogicalReasoner().reason({ a: 'x' }, logical)
 		expect(result.success).toBe(false)
 		expect(resultContract.is(projectResult(result))).toBe(true)
 	})
 
-	it('the raw result fails where the engine publishes NaN or an absent actual, and the projection passes', () => {
+	it('fails the raw result where the engine publishes NaN or an absent actual, and passes the projection', () => {
 		const missing = createLogicalReasoner().reason({}, logical)
 		expect(resultContract.is(missing)).toBe(false)
 		expect(resultContract.is(projectResult(missing))).toBe(true)
@@ -381,12 +381,12 @@ describe('result contracts read the JSON projection', () => {
 			`hostile value ${index}`,
 			value,
 		]),
-	])('%s as an actual still projects to what the contract admits', (_name, actual) => {
+	])('projects %s as an actual to what the contract admits', (_name, actual) => {
 		const projected = projectResult(createLogicalReasoner().reason({ a: actual }, logical))
 		expect(resultContract.audit(projected)).toEqual([])
 	})
 
-	it('one huge actual cannot starve the checks around it', () => {
+	it('prevents one huge actual from starving the checks around it', () => {
 		const rules = [
 			createRule('r1', [createAtom('a', 'equals', 1)], createAtom('x', 'equals', true)),
 			createRule('r2', [createAtom('b', 'equals', 1)], createAtom('y', 'equals', true)),
@@ -396,7 +396,7 @@ describe('result contracts read the JSON projection', () => {
 		expect(resultContract.audit(projectResult(result))).toEqual([])
 	})
 
-	it('a quantitative check and its value project too', () => {
+	it('projects a quantitative check and its value too', () => {
 		const gated = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g', 'sum', [
 				createStaticFactor('f', 1, { checks: [createCheck('a', 'equals', 1)] }),
@@ -406,7 +406,7 @@ describe('result contracts read the JSON projection', () => {
 		expect(resultContract.audit(projectResult(result))).toEqual([])
 	})
 
-	it('the in-memory result and its guard stay as they were', () => {
+	it('preserves the in-memory result and its guard', () => {
 		const result = createLogicalReasoner().reason({}, logical)
 		expect(isReasonResult(result)).toBe(true)
 	})

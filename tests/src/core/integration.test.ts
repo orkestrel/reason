@@ -191,7 +191,7 @@ describe('reasons — deductive forward + backward through the orchestrator', ()
 })
 
 describe('reasons — builders round-trip their guards', () => {
-	it('every builder output satisfies its guard (the exact-record contract)', () => {
+	it('satisfies the exact-record contract for every builder output', () => {
 		expect(isCheck(createCheck('age', 'from', 18))).toBe(true)
 		expect(isTransform(createTransform('multiply', 2))).toBe(true)
 		expect(isBounds(createBounds(0, 100))).toBe(true)
@@ -208,7 +208,7 @@ describe('reasons — builders round-trip their guards', () => {
 		expect(isFact(createFact('f1', 'has', ['state', 'CA']))).toBe(true)
 	})
 
-	it('every full definition fixture satisfies isDefinition', () => {
+	it('satisfies isDefinition across every full definition fixture', () => {
 		expect(isDefinition(RISK_DEFINITION)).toBe(true)
 		expect(isDefinition(ELIGIBILITY_DEFINITION)).toBe(true)
 		expect(isDefinition(RATE_DEFINITION)).toBe(true)
@@ -242,7 +242,7 @@ describe('reasons — builders round-trip their guards', () => {
 })
 
 describe('reasons — factory-created operator injection', () => {
-	it('injected operators drive the pipeline and keep their ids', () => {
+	it('runs injected operators through the pipeline and keeps their ids', () => {
 		const evaluator = createEvaluator({ id: 'test-evaluator' })
 		const calculator = createCalculator({ id: 'test-calculator' })
 		const aggregator = createAggregator({ id: 'test-aggregator' })
@@ -276,7 +276,7 @@ describe('reasons — every refused run names a cause (B3, B4)', () => {
 		])
 	})
 
-	it.each(CAUSED_RUNS)('%s', (cause, run) => {
+	it.each(CAUSED_RUNS)('refuses with cause %s across all reasoners', (cause, run) => {
 		const { result } = run()
 		expect(result.success).toBe(false)
 		expect(result.refusals.map((refusal) => refusal.cause)).toContain(cause)
@@ -287,7 +287,7 @@ describe('reasons — every refused run names a cause (B3, B4)', () => {
 		}
 	})
 
-	it('a depth that is no finite number refuses as a definition, so no refusal holds one', () => {
+	it('refuses a non-finite depth as a definition so no refusal holds one', () => {
 		const family = createFamilyDefinition('backward', Number.NaN)
 		const tier = { ...createAdultDefinition('equals', true), depth: Number.NEGATIVE_INFINITY }
 		const runs = [
@@ -297,7 +297,7 @@ describe('reasons — every refused run names a cause (B3, B4)', () => {
 		for (const { refusals } of runs) expect(refusals).toEqual([{ cause: 'definition' }])
 	})
 
-	it('the guard, the shape, and the projection of a refusal agree', () => {
+	it('matches the guard, the shape, and the projection of a refusal', () => {
 		const finite = { cause: 'depth', depth: 10, index: 0, actual: Number.NaN } as const
 		expect(isReasonRefusal(finite)).toBe(true)
 		expect(isReasonRefusal(projectRefusal(finite))).toBe(true)
@@ -311,7 +311,7 @@ describe('reasons — every refused run names a cause (B3, B4)', () => {
 		}
 	})
 
-	it('no reasoner gives a cause twice for one part, or repeats a fault', () => {
+	it('avoids giving a cause twice for one part or repeating a fault', () => {
 		for (const { result } of CAUSED_RUNS.map(([, run]) => run())) {
 			const texts = result.refusals.map((refusal) => JSON.stringify(refusal))
 			expect(new Set(texts).size).toBe(texts.length)
@@ -333,7 +333,7 @@ describe('reasons — a member its type does not allow never runs', () => {
 		['deductive, backward', 44, 284],
 	]
 
-	it.each(SWEPT_RUNS)('$name: the definition holds, and every member replaced', (run) => {
+	it.each(SWEPT_RUNS)('holds for $name across every replaced member', (run) => {
 		expect(run.reasoner.validate(run.definition)).toEqual({
 			valid: true,
 			errors: [],
@@ -347,7 +347,7 @@ describe('reasons — a member its type does not allow never runs', () => {
 		expect(counts).toContainEqual([run.name, accepted, swept.length - accepted])
 	})
 
-	it('what validate accepts refuses as a definition in one place, a deduction with no premises', () => {
+	it('refuses as a definition in one place where validate accepts a premissless deduction', () => {
 		const disputed = SWEPT_RUNS.flatMap((run) =>
 			sweepMembers(run).filter((member) => member.disputed),
 		)
@@ -359,7 +359,7 @@ describe('reasons — a member its type does not allow never runs', () => {
 })
 
 describe('reasons — the ownership proof: a result holds no sentence of this package', () => {
-	it('every text of a passing run is one it read', () => {
+	it('confirms every text of a passing run was read', () => {
 		for (const run of PASSED_RUNS) {
 			const passed = run()
 			expect(passed.result.success).toBe(true)
@@ -367,14 +367,14 @@ describe('reasons — the ownership proof: a result holds no sentence of this pa
 		}
 	})
 
-	it.each(CAUSED_RUNS)('every text of a run refused as %s is one it read', (_cause, run) => {
+	it.each(CAUSED_RUNS)('confirms every text of a run refused as %s was read', (_cause, run) => {
 		const refused = run()
 		expect(scanOwnedTexts(refused)).toEqual([])
 		const messages = refused.result.refusals.flatMap((refusal) => refusal.message ?? [])
 		expect(new Set(messages)).toEqual(new Set(refused.thrown === undefined ? [] : [refused.thrown]))
 	})
 
-	it('the scan can fail: a pushed sentence is found', () => {
+	it('catches a pushed sentence when scanning texts', () => {
 		const run = requireValue(PASSED_RUNS[0])()
 		const refusals = [{ cause: 'definition', message: 'Group "drivers" has no factors' }] as const
 		expect(scanOwnedTexts({ ...run, result: { ...run.result, refusals } })).toEqual([
@@ -382,7 +382,7 @@ describe('reasons — the ownership proof: a result holds no sentence of this pa
 		])
 	})
 
-	it('the barrel exports no name that renders or interpolates', () => {
+	it('exposes no rendering or interpolating name on the barrel', () => {
 		const names = Object.keys(barrel)
 		expect(names).toContain('createReason')
 		expect(names.filter((name) => /^(?:render|interpolate)/.test(name))).toEqual([])
@@ -390,7 +390,7 @@ describe('reasons — the ownership proof: a result holds no sentence of this pa
 })
 
 describe('reasons — error surface', () => {
-	it('bail false converts a reasoner throw into a refused result', () => {
+	it('converts a reasoner throw into a refused result when bail is false', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner('boom')], bail: false })
 		const result = expectQuantitative(
 			reason.reason({}, createQuantitativeDefinition('any', 'Any', [])),
@@ -400,12 +400,12 @@ describe('reasons — error surface', () => {
 		reason.destroy()
 	})
 
-	it('isReasonError brands ReasonErrors and rejects plain Errors', () => {
+	it('brands ReasonErrors and rejects plain Errors with isReasonError', () => {
 		expect(isReasonError(new ReasonError('DESTROYED', 'destroyed'))).toBe(true)
 		expect(isReasonError(new Error('destroyed'))).toBe(false)
 	})
 
-	it('a destroyed orchestrator surfaces the DESTROYED code through isReasonError', () => {
+	it('surfaces the DESTROYED code from a destroyed orchestrator through isReasonError', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		reason.destroy()
 		const error = captureError(() =>
@@ -494,7 +494,7 @@ describe('reasons — complex multi-step end-to-end problem', () => {
 })
 
 describe('reasons — mixed pipeline failure-recovery', () => {
-	it('a mid-stage failure does not stop the downstream stages (partial-output recovery)', () => {
+	it('continues downstream stages after a mid-stage failure for partial-output recovery', () => {
 		const reason = createReason({
 			reasoners: [
 				createQuantitativeReasoner(),

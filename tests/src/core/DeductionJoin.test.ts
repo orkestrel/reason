@@ -22,7 +22,7 @@ describe('DeductionJoin', () => {
 		expect(join.resolve([createFact('missing', 'missing', ['?person'])])).toEqual([])
 	})
 
-	it('a ? string a variable bound stays a constant for the premises after it', () => {
+	it('keeps a variable bound to a ? string constant for later premises', () => {
 		const join = new DeductionJoin(
 			indexByArity([
 				createFact('role', 'has', ['role', '?x']),

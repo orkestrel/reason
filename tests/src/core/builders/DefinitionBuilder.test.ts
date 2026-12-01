@@ -78,7 +78,7 @@ describe('DefinitionBuilder — groups & factors (quantitative)', () => {
 		expect(definition.factors.factors('g1').map((entry) => entry.id)).toEqual(['f1'])
 	})
 
-	it('a missing groupId throws TARGET with groupId in the context', () => {
+	it('throws TARGET with groupId in context for a missing groupId', () => {
 		const definition = createDefinitionBuilder(createQuantitativeDefinition('risk', 'Risk', []))
 		const error = captureError(() =>
 			definition.factors.append('missing-group', createStaticFactor('f1', 10)),
@@ -181,7 +181,7 @@ describe('DefinitionBuilder — facts & deductions (deductive)', () => {
 })
 
 describe('DefinitionBuilder — off-kind managers are inert (kind-free)', () => {
-	it('mutating every off-kind manager does not throw and build() omits their collections', () => {
+	it('allows mutating off-kind managers without throwing and omits their collections from build()', () => {
 		const [first, second] = runTwice(runOffKindScenario)
 
 		expect('rules' in first).toBe(false)
@@ -279,7 +279,7 @@ describe('DefinitionBuilder — merge', () => {
 		expect(second.built).toEqual(first.built)
 	})
 
-	it('a cross-reasoning merge throws MISMATCH', () => {
+	it('throws MISMATCH on a cross-reasoning merge', () => {
 		const definition = createDefinitionBuilder(createQuantitativeDefinition('risk', 'Risk', []))
 		const error = captureError(() => definition.merge(createLogicalDefinition('risk', 'Risk', [])))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
@@ -305,7 +305,7 @@ describe('DefinitionBuilder — clear', () => {
 		expect(events.clear.calls).toEqual([['precision']])
 	})
 
-	it('a non-clearable key for the current reasoning throws MISMATCH', () => {
+	it('throws MISMATCH for a non-clearable key on the current reasoning', () => {
 		const definition = createDefinitionBuilder(createLogicalDefinition('elig', 'Eligibility', []))
 		const error = captureError(() => definition.clear('base'))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
@@ -315,7 +315,7 @@ describe('DefinitionBuilder — clear', () => {
 })
 
 describe('DefinitionBuilder — per-manager emitter event pins', () => {
-	it('group append / prepend / replace / remove fire on the groups manager emitter', () => {
+	it('fires append, prepend, replace, and remove events on the groups manager emitter', () => {
 		const definition = createDefinitionBuilder(createQuantitativeDefinition('risk', 'Risk', []))
 		const events = createRecorders<
 			GroupManagerEventMap,
@@ -333,7 +333,7 @@ describe('DefinitionBuilder — per-manager emitter event pins', () => {
 		expect(events.remove.calls).toEqual([['g0']])
 	})
 
-	it('factor mutations fire on the factors manager emitter with the factor id', () => {
+	it('fires factor mutations with the factor id on the factors manager emitter', () => {
 		const definition = createDefinitionBuilder(createQuantitativeDefinition('risk', 'Risk', []))
 		definition.groups.append(createFactorGroup('g1', 'sum', []))
 		const events = createRecorders<
@@ -352,7 +352,7 @@ describe('DefinitionBuilder — per-manager emitter event pins', () => {
 		expect(events.remove.calls).toEqual([['f0']])
 	})
 
-	it('variables.add emits add(name) and variables.remove emits remove(name) on the variables emitter', () => {
+	it('emits add(name) and remove(name) on the variables emitter from add and remove', () => {
 		const definition = createDefinitionBuilder(createSymbolicDefinition('calc', 'Calc', []))
 		const events = createRecorders<VariableManagerEventMap, 'add' | 'remove'>(
 			definition.variables.emitter,
@@ -368,7 +368,7 @@ describe('DefinitionBuilder — per-manager emitter event pins', () => {
 })
 
 describe('DefinitionBuilder — manager lifecycle', () => {
-	it('a manager destroy emits destroy on its OWN emitter, then throws DESTROYED', () => {
+	it('emits destroy on a manager emitter before throwing DESTROYED', () => {
 		const definition = createDefinitionBuilder(createQuantitativeDefinition('risk', 'Risk', []))
 		const events = createRecorders<GroupManagerEventMap, 'destroy'>(definition.groups.emitter, [
 			'destroy',
@@ -384,7 +384,7 @@ describe('DefinitionBuilder — manager lifecycle', () => {
 		expect(error.code).toBe('DESTROYED')
 	})
 
-	it('DESTROYED: the builder destroy cascades — every entity + manager method throws', () => {
+	it('cascades destroy across every entity and manager method with DESTROYED', () => {
 		const definition = createDefinitionBuilder(createQuantitativeDefinition('risk', 'Risk', []))
 		definition.groups.append(createFactorGroup('g1', 'sum', []))
 		definition.destroy()
@@ -411,7 +411,7 @@ describe('DefinitionBuilder — manager lifecycle', () => {
 })
 
 describe('DefinitionBuilder — bring-your-own managers', () => {
-	it('an injected manager is reused and visible in build(), observing its own mutations', () => {
+	it('reuses an injected manager and surfaces its mutations in build()', () => {
 		const groups = createGroupManager({
 			groups: [createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)])],
 		})
@@ -434,7 +434,7 @@ describe('DefinitionBuilder — bring-your-own managers', () => {
 })
 
 describe('DefinitionBuilder — build determinism', () => {
-	it('build() returns a fresh, deep-equal snapshot on every call', () => {
+	it('returns a fresh deep-equal snapshot from build() on every call', () => {
 		const definition = createDefinitionBuilder(createQuantitativeDefinition('risk', 'Risk', []))
 		definition.groups.append(createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)]))
 
@@ -447,7 +447,7 @@ describe('DefinitionBuilder — build determinism', () => {
 })
 
 describe('DefinitionBuilder — id defaulting and seed protection', () => {
-	it('id defaults to seed.id, and an options.id overrides it', () => {
+	it('defaults id to seed.id and lets options.id override it', () => {
 		const seed = createQuantitativeDefinition('risk', 'Risk', [])
 		expect(createDefinitionBuilder(seed).id).toBe('risk')
 		expect(createDefinitionBuilder(seed, { id: 'custom' }).id).toBe('custom')
@@ -470,7 +470,7 @@ describe('DefinitionBuilder — id defaulting and seed protection', () => {
 })
 
 describe('DefinitionBuilder — brand soundness', () => {
-	it('a plain record forging a build() field does NOT narrow as a DefinitionBuilder', () => {
+	it('rejects a plain record forging a build() field as a DefinitionBuilder', () => {
 		const forged: unknown = createUnbrandedBuilder()
 		expect(isDefinitionBuilder(forged)).toBe(false)
 	})

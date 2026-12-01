@@ -94,7 +94,7 @@ describe('SymbolicReasoner — validate', () => {
 		expect(validation.errors).toContain('Equation "" must have a target variable')
 	})
 
-	it('duplicate equation ids are an ERROR, once per duplicated id', () => {
+	it('reports duplicate equation ids once per duplicated id', () => {
 		const validation = reasoner.validate(
 			createSymbolicDefinition('d', 'd', [
 				createEquation('dup', createVariable('x'), createConstant(1), 'x'),
@@ -270,7 +270,7 @@ describe('SymbolicReasoner — reason (evaluation)', () => {
 })
 
 describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', () => {
-	it('subject fields OVERRIDE definition variables of the same name', () => {
+	it('overrides definition variables with matching subject fields', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -287,7 +287,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		expect(expectSymbolic(reasoner.reason({ x: 41 }, definition)).solutions.y).toBe(42)
 	})
 
-	it('no string subject field binds, numeric or not, and the field is named', () => {
+	it('skips string subject fields without binding and names the field', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -306,7 +306,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		expect(unbound.faults.map((fault) => fault.path)).toEqual(['x'])
 	})
 
-	it('a non-finite subject number never binds (parseNumber rejects NaN)', () => {
+	it('rejects non-finite subject numbers rather than binding', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createVariable('y'), createVariable('x'), 'y'),
 		])
@@ -315,7 +315,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received NaN'])
 	})
 
-	it('the id subject field is traceability, not data — it never binds', () => {
+	it('leaves the subject id unbound for traceability rather than data', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createVariable('y'), createVariable('id'), 'y'),
 		])
@@ -324,7 +324,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		expect(readFaultTexts(result)).toEqual(['id: type; expected number; received 5'])
 	})
 
-	it('only the SUBJECT id is skipped — definition.variables may carry an id key', () => {
+	it('skips only the subject id while allowing definition variables to carry id', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -336,7 +336,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		expect(result.solutions).toEqual({ y: 5 })
 	})
 
-	it('a PRE-BOUND target does not count as present — the right side re-evaluates and REBINDS', () => {
+	it('re-evaluates the right side and rebinds a pre-bound target', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -349,7 +349,7 @@ describe('SymbolicReasoner — bindings (parseNumber coercion & precedence)', ()
 		expect(result.trace).toContain('Equation "e1": x = 10')
 	})
 
-	it('an UNBOUND target on BOTH equation sides is an Unbound error (x = x + 1)', () => {
+	it('errors as unbound when an unbound target appears on both equation sides', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -418,7 +418,7 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		expect(expectSymbolic(reasoner.reason({}, definition)).solutions.x).toBe(25)
 	})
 
-	it('a non-invertible operation containing the target fails that equation', () => {
+	it('fails an equation containing a non-invertible operation on the target', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -434,7 +434,7 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		])
 	})
 
-	it('a target on BOTH operands of one operation fails that equation', () => {
+	it('fails an equation where the target appears on both operands of an operation', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -450,7 +450,7 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		])
 	})
 
-	it('isolating through multiply-by-zero yields the non-finite error (x·0 = 5)', () => {
+	it('reports a non-finite error when isolating through multiply by zero', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -466,7 +466,7 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		])
 	})
 
-	it('inverting a divide-by-zero yields the non-finite error, not a bogus x = 0 (x / 0 = 5)', () => {
+	it('reports a non-finite error when inverting divide by zero rather than returning zero', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -485,7 +485,7 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 })
 
 describe('SymbolicReasoner — error containment & precision', () => {
-	it('an unbound variable is an error result, not a throw', () => {
+	it('reports an unbound variable as an error result rather than throwing', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createVariable('y'), createVariable('x'), 'y'),
 		])
@@ -497,7 +497,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		expect(result.trace).toContain('Equation "e1": FAILED — unbound variable')
 	})
 
-	it('division by zero is a non-finite error result, not Infinity', () => {
+	it('reports division by zero as a non-finite error result rather than Infinity', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -514,7 +514,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		expect(result.trace).toContain('Equation "e1": FAILED — produced non-finite value (NaN)')
 	})
 
-	it('an unknown operator fails only that equation (contained internally)', () => {
+	it('isolates an unknown operator failure to that single equation', () => {
 		const result = expectSymbolic(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
 				{},
@@ -560,7 +560,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		expect(Object.keys(result.solutions)).toEqual(['good'])
 	})
 
-	it('a FAILED equation targeting a pre-bound variable still surfaces it in solutions', () => {
+	it('retains a pre-bound target variable in solutions when its equation fails', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -574,7 +574,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		expect(result.solutions).toEqual({ a: 7 })
 	})
 
-	it('precision rounds solutions (and defaults to 4 decimal places)', () => {
+	it('rounds solutions using configured precision defaulting to four decimal places', () => {
 		const rounded = createSymbolicDefinition(
 			'd',
 			'd',
@@ -633,7 +633,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		expect(result.solutions.sum).toBe(3)
 	})
 
-	it('an empty equation list traces "No equations to solve" and succeeds', () => {
+	it('traces no equations to solve and succeeds on an empty equation list', () => {
 		const result = expectSymbolic(reasoner.reason({}, createSymbolicDefinition('d', 'd', [])))
 		expect(result.success).toBe(true)
 		expect(result.solutions).toEqual({})
@@ -642,7 +642,7 @@ describe('SymbolicReasoner — error containment & precision', () => {
 })
 
 describe('SymbolicReasoner — mismatch vs malformed shape', () => {
-	it('MISMATCH: the wrong reasoning THROWS a coded ReasonError with context', () => {
+	it('throws coded ReasonError with context on MISMATCH reasoning', () => {
 		const error = captureError(() =>
 			reasoner.reason({}, createQuantitativeDefinition('other', 'Other', [])),
 		)
@@ -652,7 +652,7 @@ describe('SymbolicReasoner — mismatch vs malformed shape', () => {
 		expect(error.context).toEqual({ definition: 'other', reasoning: 'symbolic' })
 	})
 
-	it('a malformed shape (missing equations) is a FAILURE RESULT, not a throw', () => {
+	it('returns a failure result rather than throwing on a malformed missing-equations shape', () => {
 		const result = expectSymbolic(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
 				{},
@@ -820,7 +820,7 @@ describe('SymbolicReasoner — full-operator evaluation', () => {
 		expect(evaluateExpression(createOperation('abs', createConstant(-7)))).toBe(7)
 	})
 
-	it('a unary operation IGNORES a supplied right operand', () => {
+	it('ignores any supplied right operand on a unary operation', () => {
 		expect(
 			evaluateExpression(createOperation('abs', createConstant(-7), createConstant(999))),
 		).toBe(7)
@@ -829,7 +829,7 @@ describe('SymbolicReasoner — full-operator evaluation', () => {
 		).toBe(3)
 	})
 
-	it('a binary operation with no right operand refuses, whichever operation', () => {
+	it('refuses every binary operation missing a right operand', () => {
 		for (const operator of [
 			'power',
 			'multiply',
@@ -869,7 +869,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		}
 	})
 
-	it('a round-overflow EXTREME_NUMBER is now a non-finite error, not a bound Infinity', () => {
+	it('reports round-overflow EXTREME_NUMBER values as non-finite errors rather than Infinity', () => {
 		// corrected: MAX_VALUE / ±1e308 are finite INPUTS, but roundTo(·, 4) overflows the 1e4
 		// scale factor to ±Infinity — the post-round gate fails the equation instead of binding
 		// a non-finite solution with success:true.
@@ -887,7 +887,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		}
 	})
 
-	it('MAX_SAFE_INTEGER passes through exactly at precision 0', () => {
+	it('passes MAX_SAFE_INTEGER through exactly at precision 0', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -899,7 +899,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		)
 	})
 
-	it('default-precision rounding DRIFTS MAX_SAFE_INTEGER past the safe-integer range', () => {
+	it('exhibits rounding drift on MAX_SAFE_INTEGER at default precision', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createVariable('x'), createConstant(Number.MAX_SAFE_INTEGER), 'x'),
 		])
@@ -908,7 +908,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		expect(expectSymbolic(reasoner.reason({}, definition)).solutions.x).toBe(9007199254740990)
 	})
 
-	it('an evaluation that overflows to Infinity is a non-finite error (1e308 × 10)', () => {
+	it('reports an evaluation overflowing to Infinity as a non-finite error', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -926,7 +926,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		expect('x' in result.solutions).toBe(false)
 	})
 
-	it('power producing Infinity is a non-finite error (10 ^ 400, evaluated not isolated)', () => {
+	it('reports power overflow to Infinity as a non-finite error', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -942,7 +942,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		])
 	})
 
-	it('rounding overflow is a post-round non-finite error, not a bound Infinity (constant 1e308)', () => {
+	it('reports post-round rounding overflow as a non-finite error rather than Infinity', () => {
 		// corrected: finite check now runs post-round
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createVariable('x'), createConstant(1e308), 'x'),
@@ -958,7 +958,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		expect('x' in result.solutions).toBe(false)
 	})
 
-	it('division underflow to a subnormal survives at overflow-passthrough precision (400)', () => {
+	it('preserves subnormal division underflow at overflow-passthrough precision', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -977,7 +977,7 @@ describe('SymbolicReasoner — numeric extremes', () => {
 		expect(result.solutions.x).toBe(Number.MIN_VALUE)
 	})
 
-	it('division underflow rounds a subnormal to 0 at default precision', () => {
+	it('rounds subnormal division underflow to 0 at default precision', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1023,7 +1023,7 @@ describe('SymbolicReasoner — signed-zero solutions', () => {
 })
 
 describe('SymbolicReasoner — precision extremes', () => {
-	it('precision 0 rounds to whole numbers', () => {
+	it('rounds to whole numbers at precision 0', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -1033,7 +1033,7 @@ describe('SymbolicReasoner — precision extremes', () => {
 		expect(expectSymbolic(reasoner.reason({}, definition)).solutions.x).toBe(3)
 	})
 
-	it('NEGATIVE precision rounds at whole-number scales (hundreds at -2)', () => {
+	it('rounds at whole-number scales under negative precision', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -1043,7 +1043,7 @@ describe('SymbolicReasoner — precision extremes', () => {
 		expect(expectSymbolic(reasoner.reason({}, definition)).solutions.x).toBe(1300)
 	})
 
-	it('EXTREME precision (400) overflows the scale factor and passes the value through', () => {
+	it('passes the value through when extreme precision overflows the scale factor', () => {
 		const definition = createSymbolicDefinition(
 			'd',
 			'd',
@@ -1119,9 +1119,9 @@ describe('SymbolicReasoner — unicode & adversarial variable names', () => {
 		expect(expectSymbolic(reasoner.reason({}, definition)).solutions[emoji]).toBe(99)
 	})
 
-	it('every non-__proto__ TRICKY_KEY works as a definition-bound variable name', () => {
-		for (const key of TRICKY_KEYS) {
-			if (key === '__proto__') continue
+	it.for(TRICKY_KEYS.filter((key) => key !== '__proto__'))(
+		'binds non-__proto__ TRICKY_KEY %s as a definition variable name',
+		(key) => {
 			const definition = createSymbolicDefinition(
 				'd',
 				'd',
@@ -1136,10 +1136,10 @@ describe('SymbolicReasoner — unicode & adversarial variable names', () => {
 				{ variables: { [key]: 41 } },
 			)
 			expect(expectSymbolic(reasoner.reason({}, definition)).solutions.y).toBe(42)
-		}
-	})
+		},
+	)
 
-	it('a "__proto__" SUBJECT field cannot bind — the setter drops the number', () => {
+	it('fails to bind a __proto__ subject field when setter drops the number', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createVariable('y'), createVariable('__proto__'), 'y'),
 		])
@@ -1207,7 +1207,7 @@ describe('SymbolicReasoner — bindings, and the variables that stay unbound', (
 		expect(result.solutions).toEqual({ a: 10, y: 3 })
 	})
 
-	it('a target no equation has solved yet refuses, beside a fault for the field that is missing', () => {
+	it('refuses an unsolved target beside the missing field fault', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1222,7 +1222,7 @@ describe('SymbolicReasoner — bindings, and the variables that stay unbound', (
 		expect(readFaultTexts(result)).toEqual(['rate: missing; expected number'])
 	})
 
-	it('a seed that is no number is a malformed part, and binds nothing', () => {
+	it('refuses a non-numeric seed as a malformed part without binding', () => {
 		const definition = {
 			...createSymbolicDefinition('d', 'd', [
 				createEquation('e1', createVariable('y'), createConstant(1), 'y'),
@@ -1236,7 +1236,7 @@ describe('SymbolicReasoner — bindings, and the variables that stay unbound', (
 		expect(result.bindings).toEqual({})
 	})
 
-	it('a subject that throws on being read refuses as thrown', () => {
+	it('refuses as thrown when reading a subject throws', () => {
 		const definition = createSymbolicDefinition('d', 'd', [])
 		const result = expectSymbolic(reasoner.reason(HOSTILE_VALUE, definition))
 		expect(result.refusals).toEqual([{ cause: 'thrown', message: 'boom' }])
@@ -1294,7 +1294,7 @@ describe('SymbolicReasoner — an equation that cannot run refuses, and is never
 		['no name', { id: 'e', target: 'x', left: side, right: side }, { equation: 'e' }],
 		['no id', { target: 'x', left: side, right: side }, { index: 0 }],
 		['no record', null, { index: 0 }],
-	])('%s', (_label, equation, located) => {
+	])('refuses malformed equation %s', (_label, equation, located) => {
 		const definition = {
 			reasoning: 'symbolic',
 			id: 'd',
@@ -1317,7 +1317,7 @@ describe('SymbolicReasoner — an equation that cannot run refuses, and is never
 		['variables', []],
 		['variables', 'x'],
 		['name', 7],
-	])('a definition whose %s is %o', (member, value) => {
+	])('refuses a symbolic definition whose %s is %o', (member, value) => {
 		const definition = {
 			...createSymbolicDefinition('d', 'd', [createEquation('e', side, createConstant(1), 'x')]),
 			[member]: value,
@@ -1326,7 +1326,7 @@ describe('SymbolicReasoner — an equation that cannot run refuses, and is never
 		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 
-	it('a tree too deep to evaluate passed its guard, and refuses as thrown', () => {
+	it('refuses as thrown when an over-deep expression tree exceeds stack during evaluation', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e',
@@ -1342,7 +1342,7 @@ describe('SymbolicReasoner — an equation that cannot run refuses, and is never
 })
 
 describe('SymbolicReasoner — sparse equations array', () => {
-	it('a sparse equations array solves the present equations and refuses', () => {
+	it('solves present entries in a sparse equations array and refuses', () => {
 		const equations = sparse<Equation>(3, [
 			[0, createEquation('e1', createVariable('x'), createConstant(5), 'x')],
 			[2, createEquation('e2', createVariable('y'), createConstant(7), 'y')],
@@ -1357,7 +1357,7 @@ describe('SymbolicReasoner — sparse equations array', () => {
 })
 
 describe('SymbolicReasoner — divide-by-zero inversion (zero guards)', () => {
-	it('inverting multiply on the RIGHT operand by zero yields NaN (0 × x = 5)', () => {
+	it('produces NaN when inverting multiply by zero on the right operand', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1375,7 +1375,7 @@ describe('SymbolicReasoner — divide-by-zero inversion (zero guards)', () => {
 		expect('x' in result.solutions).toBe(false)
 	})
 
-	it('inverting divide where the DIVIDEND target must equal a zero result yields NaN (20 / x = 0)', () => {
+	it('produces NaN when inverting divide whose dividend target forces zero', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1394,49 +1394,49 @@ describe('SymbolicReasoner — divide-by-zero inversion (zero guards)', () => {
 })
 
 describe('SymbolicReasoner — the binding site reads a finite number and nothing else', () => {
-	it('exponential-notation string "1e3" never binds', () => {
+	it('refuses binding exponential-notation string "1e3"', () => {
 		const result = evaluateSubjectBinding('1e3')
 		expect(result.success).toBe(false)
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "1e3"'])
 	})
 
-	it('hex-notation string "0x10" never binds', () => {
+	it('refuses binding hex-notation string "0x10"', () => {
 		const result = evaluateSubjectBinding('0x10')
 		expect(result.success).toBe(false)
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "0x10"'])
 	})
 
-	it('a numeric string with surrounding spaces never binds', () => {
+	it('refuses binding a numeric string with surrounding spaces', () => {
 		const result = evaluateSubjectBinding(' 42 ')
 		expect(result.success).toBe(false)
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received " 42 "'])
 	})
 
-	it('an empty string never binds', () => {
+	it('refuses binding an empty string', () => {
 		const result = evaluateSubjectBinding('')
 		expect(result.success).toBe(false)
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received ""'])
 	})
 
-	it('a whitespace-only string never binds', () => {
+	it('refuses binding a whitespace-only string', () => {
 		const result = evaluateSubjectBinding('   ')
 		expect(result.success).toBe(false)
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "   "'])
 	})
 
-	it('the string "Infinity" never binds (finite guard rejects it)', () => {
+	it('refuses binding string "Infinity" through the finite guard', () => {
 		const result = evaluateSubjectBinding('Infinity')
 		expect(result.success).toBe(false)
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received "Infinity"'])
 	})
 
-	it('a boolean true never binds — never coerced to 1', () => {
+	it('refuses binding boolean true without coercing to 1', () => {
 		const result = evaluateSubjectBinding(true)
 		expect(result.success).toBe(false)
 		expect(readFaultTexts(result)).toEqual(['x: type; expected number; received true'])
 	})
 
-	it('a bigint value never binds', () => {
+	it('refuses binding a bigint value', () => {
 		const result = evaluateSubjectBinding(9007199254740993n)
 		expect(result.success).toBe(false)
 		expect(result.faults.map((fault) => fault.reason)).toEqual(['type'])
@@ -1445,7 +1445,7 @@ describe('SymbolicReasoner — the binding site reads a finite number and nothin
 })
 
 describe('SymbolicReasoner — isolation edge pins', () => {
-	it('an unbound target on both sides of DIFFERENT operations fails with the exact Unbound message', () => {
+	it('fails with exact Unbound message when an unbound target spans different operations', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1460,7 +1460,7 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 		expect(result.faults).toEqual([])
 	})
 
-	it('a target on both operands of a single "multiply" fails with the exact appears-on-both-sides text', () => {
+	it('fails with exact appears-on-both-sides message when target occupies both multiply operands', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1476,7 +1476,7 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 		])
 	})
 
-	it('a non-invertible "abs" in the isolation path fails with the exact non-invertible message', () => {
+	it('fails with exact non-invertible message on abs along the isolation path', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createOperation('abs', createVariable('x')), createConstant(5), 'x'),
 		])
@@ -1487,7 +1487,7 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 		])
 	})
 
-	it('a division-inverse hitting zero deep in the isolation chain yields NaN, then the non-finite rejection', () => {
+	it('produces NaN and non-finite rejection when division-inverse hits zero deep in isolation', () => {
 		// (x / 0) + 3 = 10 — peels "add" first (x/0 = 7), then invertLeft("divide", 7, 0) = NaN.
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
@@ -1511,7 +1511,7 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 })
 
 describe('SymbolicReasoner — pre-bound target rebinding', () => {
-	it('a SUBJECT-bound target with no unbound occurrence is clobbered by the re-evaluated right side', () => {
+	it('overwrites a subject-bound target when the re-evaluated right side contains no unbound occurrence', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1588,7 +1588,7 @@ describe('SymbolicReasoner — builder build() output passed to supports/validat
 		createEquation('e1', createVariable('x'), createConstant(42), 'x'),
 	])
 
-	it('a built definition + built subject behave identically to the same data written inline (run twice)', () => {
+	it('solves built definitions and subjects identically to inline equivalents across runs', () => {
 		const builtDefinition = createDefinitionBuilder(definition).build()
 		const builtSubject = createSubjectBuilder({ id: 's1' }).build()
 
@@ -1602,7 +1602,7 @@ describe('SymbolicReasoner — builder build() output passed to supports/validat
 		expect(reasoner.reason(builtSubject, builtDefinition)).toEqual(builtResult)
 	})
 
-	it('a mixed batch of plain and built subject payloads mapped through reason() individually produces equal-length, positionally correct results', () => {
+	it('maps mixed plain and built subject payloads to positionally identical results', () => {
 		const builtDefinition = createDefinitionBuilder(definition).build()
 		const builtSubject = createSubjectBuilder({ id: 's2' }).build()
 		const subjects = [{}, builtSubject]

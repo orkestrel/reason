@@ -200,11 +200,11 @@ describe('formatField — display form of a FieldPath', () => {
 		expect(formatField(['address', 'city'])).toBe('address.city')
 	})
 
-	it('a dotted string passes through untouched (never re-split)', () => {
+	it('leaves a dotted string untouched without re-splitting', () => {
 		expect(formatField('a.b')).toBe('a.b')
 	})
 
-	it('an empty array joins to the empty string', () => {
+	it('joins an empty path array to the empty string', () => {
 		expect(formatField([])).toBe('')
 	})
 })
@@ -221,18 +221,18 @@ describe('clamp — inclusive bounds', () => {
 		expect(clamp(100, { minimum: 0, maximum: 100 })).toBe(100)
 	})
 
-	it('an absent side (or absent bounds) never constrains', () => {
+	it('applies no constraint when a bound or side is absent', () => {
 		expect(clamp(150)).toBe(150)
 		expect(clamp(150, {})).toBe(150)
 		expect(clamp(150, { minimum: 0 })).toBe(150)
 		expect(clamp(-150, { maximum: 100 })).toBe(-150)
 	})
 
-	it('NaN flows through unchanged (every comparison with NaN is false)', () => {
+	it('leaves NaN unchanged because all comparisons fail', () => {
 		expect(clamp(Number.NaN, { minimum: 0, maximum: 100 })).toBeNaN()
 	})
 
-	it('inverted bounds (minimum > maximum): the maximum WINS (applied last)', () => {
+	it('applies inverted bounds with maximum last', () => {
 		expect(clamp(5, { minimum: 10, maximum: 0 })).toBe(0)
 		expect(clamp(50, { minimum: 10, maximum: 0 })).toBe(0)
 		expect(clamp(-5, { minimum: 10, maximum: 0 })).toBe(0)
@@ -258,7 +258,7 @@ describe('roundTo — fixed decimal places', () => {
 		expect(roundTo(42, 4)).toBe(42)
 	})
 
-	it('a negative precision rounds at whole-number scales (tens / hundreds)', () => {
+	it('rounds at whole-number scales under negative precision', () => {
 		expect(roundTo(1234, -2)).toBe(1200)
 		// Halves still round toward +∞, now at the hundreds scale.
 		expect(roundTo(1250, -2)).toBe(1300)
@@ -266,7 +266,7 @@ describe('roundTo — fixed decimal places', () => {
 		expect(roundTo(-25, -1)).toBe(-20)
 	})
 
-	it('an EXTREME precision passes the value through unchanged (overflowed scale factor)', () => {
+	it('returns values unchanged when precision scale factor overflows', () => {
 		expect(roundTo(1.5, 400)).toBe(1.5) // 10^400 → Infinity
 		expect(roundTo(1.5, 100)).toBe(1.5) // finite factor, sub-ULP precision — value keeps its bits
 		expect(roundTo(1234, -400)).toBe(1234) // 10^-400 → 0
@@ -274,11 +274,11 @@ describe('roundTo — fixed decimal places', () => {
 })
 
 describe('equalValues — SameValueZero equality', () => {
-	it('NaN equals NaN (unlike ===, which is always false for NaN)', () => {
+	it('treats NaN as equal to NaN unlike strict ===', () => {
 		expect(equalValues(Number.NaN, Number.NaN)).toBe(true)
 	})
 
-	it('+0 equals -0 (unlike Object.is)', () => {
+	it('treats +0 as equal to -0 unlike Object.is', () => {
 		expect(equalValues(0, -0)).toBe(true)
 		expect(equalValues(-0, 0)).toBe(true)
 	})
@@ -307,7 +307,7 @@ describe('sortByPriority — stable ascending copy sort', () => {
 		expect(sortByPriority(items).map((item) => item.id)).toEqual(['neg', 'default', 'high'])
 	})
 
-	it('a negative priority sorts BEFORE the default-0 item', () => {
+	it('sorts negative priority items before default-0 items', () => {
 		const sorted = sortByPriority([{ id: 'default' }, { id: 'neg', priority: -5 }])
 		expect(sorted.map((item) => item.id)).toEqual(['neg', 'default'])
 	})
@@ -334,7 +334,7 @@ describe('sortByPriority — stable ascending copy sort', () => {
 		expect(sorted.map((item) => item.id)).toEqual(['a', 'z'])
 	})
 
-	it('handles empty and single-item lists', () => {
+	it('sorts empty and single-item lists without error', () => {
 		expect(sortByPriority([])).toEqual([])
 		const only: ReadonlyArray<{ readonly id: string; readonly priority?: number }> = [
 			{ id: 'only' },
@@ -342,7 +342,7 @@ describe('sortByPriority — stable ascending copy sort', () => {
 		expect(sortByPriority(only)).toEqual([{ id: 'only' }])
 	})
 
-	it('a dense, fully-valid input sorts unchanged in length and order', () => {
+	it('preserves dense fully-valid input length and order', () => {
 		const items = [
 			{ id: 'z', priority: 9 },
 			{ id: 'a', priority: 1 },
@@ -449,7 +449,7 @@ describe('roundTo — signed zero, numeric extremes & overflow boundaries', () =
 		}
 	})
 
-	it('negative precision rounds at tens / hundreds / thousands (exact)', () => {
+	it('rounds exact tens, hundreds, and thousands under negative precision', () => {
 		expect(roundTo(1234, -1)).toBe(1230)
 		expect(roundTo(1234, -2)).toBe(1200)
 		expect(roundTo(1234, -3)).toBe(1000)
@@ -497,13 +497,13 @@ describe('clamp — signed zero, extreme bounds & NaN bounds', () => {
 		expect(clamp(5, { maximum: Number.NaN })).toBe(5)
 	})
 
-	it('inverted extreme bounds: the maximum wins (applied last)', () => {
+	it('applies inverted extreme bounds with maximum last', () => {
 		expect(clamp(50, { minimum: Number.MAX_SAFE_INTEGER, maximum: 0 })).toBe(0)
 	})
 })
 
 describe('equalValues — bigint, symbol & safe-integer boundary', () => {
-	it('does NOT coerce a bigint to a number (10n vs 10 → false)', () => {
+	it('rejects bigint coercion against numbers (10n vs 10)', () => {
 		expect(equalValues(10n, 10)).toBe(false)
 		expect(equalValues(10n, 10n)).toBe(true)
 	})
@@ -578,7 +578,7 @@ describe('findDuplicates — empty-string, prototype-name & unicode ids, at scal
 		expect(findDuplicates([{ id: '' }, { id: '' }, { id: 'a' }])).toEqual([''])
 	})
 
-	it('does not pollute on prototype-name ids (Map-keyed, not object-keyed)', () => {
+	it('avoids prototype pollution for prototype-named ids via Map keys', () => {
 		expect(findDuplicates([{ id: '__proto__' }, { id: '__proto__' }])).toEqual(['__proto__'])
 		expect(
 			findDuplicates([{ id: 'constructor' }, { id: 'constructor' }, { id: 'toString' }]),
@@ -587,7 +587,7 @@ describe('findDuplicates — empty-string, prototype-name & unicode ids, at scal
 		expect(findDuplicates([{ id: 'hasOwnProperty' }])).toEqual([])
 	})
 
-	it('NFC-labile ids are distinct — string identity, no normalization (Å vs Å)', () => {
+	it('keeps NFC-labile ids distinct without Unicode normalization', () => {
 		// U+212B ANGSTROM SIGN vs U+00C5 LATIN CAPITAL A WITH RING — NFC-equal but !==.
 		const angstrom: string = 'Å'
 		const aRing: string = 'Å'
@@ -715,7 +715,7 @@ describe('termToKey — one term dedup key', () => {
 })
 
 describe('factToKey — canonical fact dedup key', () => {
-	it('equal facts (SameValueZero terms) share a key; confidence is NOT in it', () => {
+	it('keys equal SameValueZero facts identically without confidence', () => {
 		const identities = new Map<object, number>()
 		expect(factToKey(createFact('a', 'p', ['x'], 1), identities)).toBe(
 			factToKey(createFact('b', 'p', ['x'], 0.5), identities),
@@ -766,7 +766,7 @@ describe('matchFacts — one-way positional matching', () => {
 		})
 	})
 
-	it("a '?' string in the candidate is a constant, matched by the same string or a variable", () => {
+	it('treats candidate ? strings as constants matched by matching strings or variables', () => {
 		const candidate = createFact('f', 'parent', ['?y'])
 		expect(matchFacts(createFact('p', 'parent', ['alice']), candidate)).toBeUndefined()
 		expect(matchFacts(createFact('p', 'parent', ['?x']), candidate)).toEqual({ '?x': '?y' })
@@ -805,13 +805,13 @@ describe('matchFacts — one-way positional matching', () => {
 		).toEqual({ '?x': Number.NaN })
 	})
 
-	it('a constant mismatch fails to unify', () => {
+	it('fails unification on a constant mismatch', () => {
 		expect(
 			matchFacts(createFact('p', 'parent', ['a']), createFact('f', 'parent', ['b'])),
 		).toBeUndefined()
 	})
 
-	it('a predicate or arity mismatch fails to unify', () => {
+	it('fails unification on a predicate or arity mismatch', () => {
 		expect(
 			matchFacts(createFact('p', 'parent', ['?x']), createFact('f', 'human', ['x'])),
 		).toBeUndefined()
@@ -937,7 +937,7 @@ describe('containsVariable — unbound variable presence', () => {
 		expect(containsVariable(createVariable('y'), 'x', {})).toBe(false)
 	})
 
-	it('does NOT count a pre-bound target', () => {
+	it('excludes pre-bound targets from unbound checks', () => {
 		expect(containsVariable(createVariable('x'), 'x', { x: 5 })).toBe(false)
 	})
 
@@ -1013,11 +1013,11 @@ describe('applyOperation — evaluated-operand arithmetic', () => {
 		expect(applyOperation('abs', -5, 0)).toBe(5)
 	})
 
-	it('divide-by-zero is NaN', () => {
+	it('evaluates divide-by-zero as NaN', () => {
 		expect(applyOperation('divide', 1, 0)).toBeNaN()
 	})
 
-	it('an unknown operator throws ReasonError("OPERATOR")', () => {
+	it('throws ReasonError("OPERATOR") on unknown operators', () => {
 		const error = captureError(() => applyOperation('bogus', 1, 2))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
 		expect(error.code).toBe('OPERATOR')
@@ -1319,7 +1319,7 @@ describe('extractConclusions — flatten a logical conclusion', () => {
 		})
 	})
 
-	it('a later operand WINS a key clash', () => {
+	it('prefers later operands on key clashes', () => {
 		expect(
 			extractConclusions(
 				createCompound('and', [createAtom('k', 'equals', 1), createAtom('k', 'equals', 2)]),
@@ -1327,7 +1327,7 @@ describe('extractConclusions — flatten a logical conclusion', () => {
 		).toEqual({ k: 2 })
 	})
 
-	it('an array field path flattens to its dot-joined key', () => {
+	it('flattens array field paths into dot-joined keys', () => {
 		expect(extractConclusions(createAtom(['a', 'b'], 'equals', 7))).toEqual({
 			[formatField(['a', 'b'])]: 7,
 		})
@@ -1390,14 +1390,14 @@ describe('nestRefusals — the path of a composed run', () => {
 // `containsVariable`) stay total across 10,000-deep expression trees.
 
 describe('matchFacts / instantiateFact — sparse fact terms', () => {
-	it('hole-vs-hole positions unify (both read undefined), never throwing', () => {
+	it('unifies matching array hole positions cleanly as undefined', () => {
 		const pattern = createFact('p', 'r', sparse(3, [[0, 'a']]))
 		const candidate = createFact('f', 'r', sparse(3, [[0, 'a']]))
 		expect(() => matchFacts(pattern, candidate)).not.toThrow()
 		expect(matchFacts(pattern, candidate)).toEqual({})
 	})
 
-	it('hole-vs-value fails to unify (never throws)', () => {
+	it('fails unification between a hole and a value cleanly', () => {
 		const pattern = createFact('p', 'r', sparse(2, [[0, 'a']]))
 		const candidate = createFact(
 			'f',
@@ -1411,7 +1411,7 @@ describe('matchFacts / instantiateFact — sparse fact terms', () => {
 		expect(matchFacts(pattern, candidate)).toBeUndefined()
 	})
 
-	it('instantiateFact preserves holes and returns a fresh, unmutated fact', () => {
+	it('preserves holes and returns a fresh unmutated fact in instantiateFact', () => {
 		const terms = sparse(3, [
 			[0, 'a'],
 			[2, 'c'],
@@ -1428,7 +1428,7 @@ describe('matchFacts / instantiateFact — sparse fact terms', () => {
 })
 
 describe('factToKey — sparse fact terms densify', () => {
-	it('a sparse term keys IDENTICALLY to an explicit undefined element', () => {
+	it('keys sparse terms identically to explicit undefined elements', () => {
 		const identities = new Map<object, number>()
 		const sparseKey = factToKey(
 			createFact(
@@ -1445,14 +1445,14 @@ describe('factToKey — sparse fact terms densify', () => {
 		expect(sparseKey).toBe(denseKey)
 	})
 
-	it('arity/length still counts holes toward the key', () => {
+	it('counts array holes in arity when keying facts', () => {
 		const identities = new Map<object, number>()
 		const twoHoles = factToKey(createFact('a', 'p', sparse(2, [[0, 'x']])), identities)
 		const threeHoles = factToKey(createFact('b', 'p', sparse(3, [[0, 'x']])), identities)
 		expect(twoHoles).not.toBe(threeHoles)
 	})
 
-	it('same-shape sparse terms dedupe to the same key', () => {
+	it('deduplicates identical sparse term shapes to the same key', () => {
 		const identities = new Map<object, number>()
 		const first = factToKey(
 			createFact(
@@ -1510,7 +1510,7 @@ describe('subjectToFacts — enumeration order (integer-like keys first)', () =>
 })
 
 describe('subjectToFacts — ADVERSARIAL_VALUE_SUBJECT (symbol key, bigint/symbol/function values)', () => {
-	it('silently skips the symbol KEY, keeping bigint/symbol/function VALUES', () => {
+	it('skips symbol keys silently while keeping bigint, symbol, and function values', () => {
 		const facts = subjectToFacts(ADVERSARIAL_VALUE_SUBJECT).facts
 		expect(facts).toHaveLength(3)
 
@@ -1556,7 +1556,7 @@ describe('findDuplicates — integer-like strings mixed with TRICKY_KEYS (Map in
 })
 
 describe('extractConclusions — Object.entries-derived order (integer-like keys reorder)', () => {
-	it('final object surfaces integer-like keys ascending first, then string insertion order', () => {
+	it('orders integer-like keys ascending before remaining string keys', () => {
 		const expression = createCompound('and', [
 			createAtom('b', 'equals', 1),
 			createAtom('10', 'equals', 10),
@@ -1574,30 +1574,30 @@ describe('extractConclusions — Object.entries-derived order (integer-like keys
 })
 
 describe('roundTo — additional unit pins', () => {
-	it('roundTo(-2.5, 0) is -2 (Math.round half toward +∞)', () => {
+	it('rounds -2.5 toward +Infinity to -2 at precision 0', () => {
 		expect(roundTo(-2.5, 0)).toBe(-2)
 	})
 
-	it('a negative precision rounds a half at the hundreds scale toward +∞', () => {
+	it('rounds halves toward +Infinity at negative hundreds precision', () => {
 		expect(roundTo(-450, -2)).toBe(-400)
 	})
 
-	it('-0 in gives -0 out at a negative precision (Object.is)', () => {
+	it('preserves -0 at negative precision', () => {
 		expect(Object.is(roundTo(-0, -1), -0)).toBe(true)
 	})
 
-	it('Infinity and NaN pass through unchanged', () => {
+	it('passes Infinity and NaN through unchanged', () => {
 		expect(roundTo(Number.POSITIVE_INFINITY, 2)).toBe(Number.POSITIVE_INFINITY)
 		expect(roundTo(Number.NEGATIVE_INFINITY, 2)).toBe(Number.NEGATIVE_INFINITY)
 		expect(roundTo(Number.NaN, 2)).toBeNaN()
 	})
 
-	it('extreme precision (400 / -400) passes the value through unchanged', () => {
+	it('passes values unchanged at extreme precision 400 and -400', () => {
 		expect(roundTo(7, 400)).toBe(7)
 		expect(roundTo(99, -400)).toBe(99)
 	})
 
-	it('a huge finite value whose value*factor overflows resolves to the ACTUAL observed result', () => {
+	it('returns observed overflow fallback when value*factor exceeds finite range', () => {
 		// factor = 10^10 is finite (no passthrough), but 1e300 * 1e10 overflows to
 		// Infinity before the divide — the guard checks the FACTOR, not the product.
 		expect(roundTo(1e300, 10)).toBe(Number.POSITIVE_INFINITY)
@@ -1605,7 +1605,7 @@ describe('roundTo — additional unit pins', () => {
 })
 
 describe('extractAtoms / containsVariable — totality at 10,000-deep nesting', () => {
-	it('extractAtoms(deepCompound(10000, atom)) returns exactly that one atom, twice', () => {
+	it('returns the single inner atom across a 10,000-layer compound without overflowing', () => {
 		const leaf = createAtom('leaf', 'equals', true)
 		const expression = deepCompound(10000, leaf)
 		expect(() => extractAtoms(expression)).not.toThrow()
@@ -1616,7 +1616,7 @@ describe('extractAtoms / containsVariable — totality at 10,000-deep nesting', 
 		expect(first).toEqual(second)
 	})
 
-	it('containsVariable over a 10,000-deep addition finds a present name, misses an absent one, twice', () => {
+	it('detects present and absent variables across a 10,000-layer addition', () => {
 		const expression = deepAddition(10000, createVariable('x'), createConstant(1))
 		const first = readVariablePresence(expression)
 		const second = readVariablePresence(expression)
@@ -1629,7 +1629,7 @@ describe('extractAtoms / containsVariable — totality at 10,000-deep nesting', 
 // === Definitions & subjects capability layer ================================
 
 describe('appendById / prependById — dedup-then-insert primitives', () => {
-	it('appendById dedups an existing id and inserts at the end', () => {
+	it('deduplicates existing ids and appends at the end in appendById', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }, { id: 'b' }])
 		const expected = [{ id: 'b' }, { id: 'a', v: 9 }]
 		expect(appendById(items, { id: 'a', v: 9 })).toEqual(expected)
@@ -1637,14 +1637,14 @@ describe('appendById / prependById — dedup-then-insert primitives', () => {
 		expect(items).toEqual([{ id: 'a' }, { id: 'b' }]) // input untouched
 	})
 
-	it('appendById with a target inserts immediately after it', () => {
+	it('inserts immediately after target in appendById', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }, { id: 'b' }])
 		const expected = ['a', 'c', 'b']
 		expect(appendById(items, { id: 'c' }, 'a').map((item) => item.id)).toEqual(expected)
 		expect(appendById(items, { id: 'c' }, 'a').map((item) => item.id)).toEqual(expected)
 	})
 
-	it('appendById throws ReasonError("TARGET") when target names no element', () => {
+	it('throws ReasonError("TARGET") when appendById target is missing', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }])
 		const error = captureError(() => appendById(items, { id: 'b' }, 'missing'))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
@@ -1652,28 +1652,28 @@ describe('appendById / prependById — dedup-then-insert primitives', () => {
 		expect(error.context).toEqual({ id: 'b', target: 'missing', collection: 'items' })
 	})
 
-	it('prependById dedups an existing id and inserts at the start', () => {
+	it('deduplicates existing ids and prepends at the start in prependById', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }, { id: 'b' }])
 		const expected = ['b', 'a']
 		expect(prependById(items, { id: 'b', v: 9 }).map((item) => item.id)).toEqual(expected)
 		expect(prependById(items, { id: 'b', v: 9 }).map((item) => item.id)).toEqual(expected)
 	})
 
-	it('prependById with a target inserts immediately before it', () => {
+	it('inserts immediately before target in prependById', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }, { id: 'b' }])
 		const expected = ['a', 'c', 'b']
 		expect(prependById(items, { id: 'c' }, 'b').map((item) => item.id)).toEqual(expected)
 		expect(prependById(items, { id: 'c' }, 'b').map((item) => item.id)).toEqual(expected)
 	})
 
-	it('prependById throws ReasonError("TARGET") when target names no element', () => {
+	it('throws ReasonError("TARGET") when prependById target is missing', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }])
 		const error = captureError(() => prependById(items, { id: 'b' }, 'missing'))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
 		expect(error.code).toBe('TARGET')
 	})
 
-	it('appendById over a sparse array skips holes (hostile input)', () => {
+	it('skips sparse array holes in appendById', () => {
 		const items = sparse<Item>(3, [[1, { id: 'a' }]])
 		const result = invokeUnchecked<readonly Item[]>(undefined, appendById<Item>, [
 			items,
@@ -1684,7 +1684,7 @@ describe('appendById / prependById — dedup-then-insert primitives', () => {
 })
 
 describe('replaceById / removeById — position-preserving swap & filter', () => {
-	it('replaceById swaps the same-id element in place, preserving position', () => {
+	it('replaces matching ids in place while preserving position in replaceById', () => {
 		const items = deepFreeze<readonly Item[]>([
 			{ id: 'a', v: 1 },
 			{ id: 'b', v: 2 },
@@ -1697,25 +1697,25 @@ describe('replaceById / removeById — position-preserving swap & filter', () =>
 		expect(replaceById(items, { id: 'a', v: 9 })).toEqual(expected)
 	})
 
-	it('replaceById appends when no same-id element exists', () => {
+	it('appends missing ids in replaceById', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }])
 		expect(replaceById(items, { id: 'z' })).toEqual([{ id: 'a' }, { id: 'z' }])
 	})
 
-	it('removeById filters out every same-id element, never throwing', () => {
+	it('filters out matching ids cleanly in removeById', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }, { id: 'b' }])
 		expect(removeById(items, 'a')).toEqual([{ id: 'b' }])
 		expect(removeById(items, 'a')).toEqual([{ id: 'b' }])
 	})
 
-	it('removeById is a same-length no-op copy when the id is absent', () => {
+	it('returns an unchanged copy when removeById id is absent', () => {
 		const items = deepFreeze<readonly Item[]>([{ id: 'a' }])
 		const result = removeById(items, 'missing')
 		expect(result).toEqual([{ id: 'a' }])
 		expect(result).not.toBe(items)
 	})
 
-	it('removeById over a sparse array with adversarial ids never throws', () => {
+	it('survives sparse arrays and adversarial ids in removeById', () => {
 		const items = sparse<Item>(4, [
 			[1, { id: TRICKY_KEYS[0] ?? '__proto__' }],
 			[3, { id: 'b' }],
@@ -1725,7 +1725,7 @@ describe('replaceById / removeById — position-preserving swap & filter', () =>
 })
 
 describe('mergeById — incoming-order-first upsert with base-only survivors', () => {
-	it('matched ids resolve through the default (incoming-wins-wholesale), unmatched incoming leads', () => {
+	it('merges matched ids incoming-first by default with unmatched incoming leading', () => {
 		const base = deepFreeze<readonly Item[]>([
 			{ id: 'a', v: 1 },
 			{ id: 'b', v: 2 },
@@ -1743,7 +1743,7 @@ describe('mergeById — incoming-order-first upsert with base-only survivors', (
 		expect(mergeById(base, incoming)).toEqual(expected)
 	})
 
-	it('a resolve callback reconciles a matched pair instead of incoming-wins-wholesale', () => {
+	it('reconciles matched pairs via custom resolve callback', () => {
 		const base = deepFreeze<readonly Item[]>([{ id: 'a', v: 1 }])
 		const incoming = deepFreeze<readonly Item[]>([{ id: 'a', v: 2 }])
 		const merged = mergeById(base, incoming, (left, right) => ({
@@ -1785,7 +1785,7 @@ describe('mergeById — incoming-order-first upsert with base-only survivors', (
 })
 
 describe('quantitative change/extend helpers — appendGroup / prependGroup / replaceGroup / removeGroup / appendFactor / prependFactor / replaceFactor / removeFactor', () => {
-	it('appendGroup / prependGroup / replaceGroup / removeGroup round-trip on a QuantitativeDefinition', () => {
+	it('round-trips append, prepend, replace, and remove group helpers', () => {
 		const definition = deepFreeze(
 			createQuantitativeDefinition('risk', 'Risk', [createFactorGroup('g1', 'sum', [])]),
 		)
@@ -1802,7 +1802,7 @@ describe('quantitative change/extend helpers — appendGroup / prependGroup / re
 		expect(definition.groups).toEqual([createFactorGroup('g1', 'sum', [])]) // input untouched
 	})
 
-	it('appendGroup with a missing target throws ReasonError("TARGET")', () => {
+	it('throws ReasonError("TARGET") when appendGroup target is missing', () => {
 		const definition = deepFreeze(createQuantitativeDefinition('risk', 'Risk', []))
 		const error = captureError(() =>
 			appendGroup(definition, createFactorGroup('g1', 'sum', []), 'missing'),
@@ -1811,7 +1811,7 @@ describe('quantitative change/extend helpers — appendGroup / prependGroup / re
 		expect(error.code).toBe('TARGET')
 	})
 
-	it('appendFactor / prependFactor / replaceFactor / removeFactor round-trip on a FactorGroup, and compose with appendGroup', () => {
+	it('round-trips factor list helpers on a FactorGroup cleanly', () => {
 		const group = deepFreeze(createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)]))
 		const appended = appendFactor(group, createStaticFactor('f2', 20))
 		expect(appended.factors.map((f) => f.id)).toEqual(['f1', 'f2'])
@@ -1832,7 +1832,7 @@ describe('quantitative change/extend helpers — appendGroup / prependGroup / re
 		expect(composed.groups[0]?.factors.map((f) => f.id)).toEqual(['f1'])
 	})
 
-	it('appendFactor with a missing target throws ReasonError("TARGET")', () => {
+	it('throws ReasonError("TARGET") when appendFactor target is missing', () => {
 		const group = deepFreeze(createFactorGroup('g1', 'sum', []))
 		const error = captureError(() => appendFactor(group, createStaticFactor('f1', 1), 'missing'))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
@@ -1860,7 +1860,7 @@ describe('logical change/extend helpers — appendRule / prependRule / replaceRu
 		expect(definition.rules).toEqual([r1]) // input untouched
 	})
 
-	it('appendRule with a missing target throws ReasonError("TARGET")', () => {
+	it('throws ReasonError("TARGET") when appendRule target is missing', () => {
 		const definition = deepFreeze(createLogicalDefinition('e', 'E', [r1]))
 		const error = captureError(() =>
 			appendRule(definition, createRule('r2', [], createAtom('b', 'equals', true)), 'missing'),
@@ -1895,7 +1895,7 @@ describe('symbolic change/extend helpers — appendEquation / prependEquation / 
 		expect(definition.equations).toEqual([e1]) // input untouched
 	})
 
-	it('appendEquation with a missing target throws ReasonError("TARGET")', () => {
+	it('throws ReasonError("TARGET") when appendEquation target is missing', () => {
 		const definition = deepFreeze(createSymbolicDefinition('s', 'S', [e1]))
 		const error = captureError(() =>
 			appendEquation(
@@ -1908,7 +1908,7 @@ describe('symbolic change/extend helpers — appendEquation / prependEquation / 
 		expect(error.code).toBe('TARGET')
 	})
 
-	it('addVariable upserts, removeVariable omits the key entirely (never undefined)', () => {
+	it('upserts variables and deletes keys without undefined in removeVariable', () => {
 		const definition = deepFreeze(createSymbolicDefinition('s', 'S', [], { variables: { x: 1 } }))
 		expect(addVariable(definition, 'y', 2).variables).toEqual({ x: 1, y: 2 })
 		expect(addVariable(definition, 'y', 2).variables).toEqual({ x: 1, y: 2 })
@@ -1919,7 +1919,7 @@ describe('symbolic change/extend helpers — appendEquation / prependEquation / 
 		expect(definition.variables).toEqual({ x: 1 }) // input untouched
 	})
 
-	it('removeVariable over a TRICKY_KEYS-named variable is total and never throws', () => {
+	it('removes TRICKY_KEYS-named variables cleanly without throwing', () => {
 		const key = TRICKY_KEYS[0] ?? '__proto__'
 		const definition = createSymbolicDefinition('s', 'S', [], { variables: { [key]: 1 } })
 		expect(() => removeVariable(definition, key)).not.toThrow()
@@ -1948,7 +1948,7 @@ describe('deductive change/extend helpers — appendFact / prependFact / replace
 		expect(definition.facts).toEqual([f1]) // input untouched
 	})
 
-	it('appendFact with a missing target throws ReasonError("TARGET")', () => {
+	it('throws ReasonError("TARGET") when appendFact target is missing', () => {
 		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [f1], []))
 		const error = captureError(() =>
 			appendFact(definition, createFact('f2', 'human', ['plato']), 'missing'),
@@ -1978,7 +1978,7 @@ describe('deductive change/extend helpers — appendFact / prependFact / replace
 		expect(definition.deductions).toEqual([i1]) // input untouched
 	})
 
-	it('appendDeduction with a missing target throws ReasonError("TARGET")', () => {
+	it('throws ReasonError("TARGET") when appendDeduction target is missing', () => {
 		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [], [i1]))
 		const error = captureError(() =>
 			appendDeduction(
@@ -1993,7 +1993,7 @@ describe('deductive change/extend helpers — appendFact / prependFact / replace
 })
 
 describe('merge helpers — whole-definition reconciliation', () => {
-	it('mergeQuantitativeDefinition preserves base.id, recurses factors on a matched group, incoming order first', () => {
+	it('preserves base id and merges matched groups recursively incoming-first', () => {
 		const base = deepFreeze(
 			createQuantitativeDefinition('risk', 'Risk', [
 				createFactorGroup('g1', 'sum', [createStaticFactor('f1', 1)]),
@@ -2018,7 +2018,7 @@ describe('merge helpers — whole-definition reconciliation', () => {
 		]) // input untouched
 	})
 
-	it('mergeQuantitativeDefinition keeps base optional fields when incoming omits them (merge never clears)', () => {
+	it('retains omitted optional fields when merging quantitative definitions', () => {
 		const base = deepFreeze(
 			createQuantitativeDefinition('risk', 'Risk', [], { precision: 2, base: 5 }),
 		)
@@ -2027,7 +2027,7 @@ describe('merge helpers — whole-definition reconciliation', () => {
 		expect(mergeQuantitativeDefinition(base, incoming).base).toBe(5)
 	})
 
-	it('mergeLogicalDefinition preserves base.id and merges rules incoming-order-first', () => {
+	it('preserves base id and merges rules incoming-first in logical definitions', () => {
 		const base = deepFreeze(
 			createLogicalDefinition('e', 'E', [createRule('r1', [], createAtom('a', 'equals', true))]),
 		)
@@ -2041,7 +2041,7 @@ describe('merge helpers — whole-definition reconciliation', () => {
 		expect(merged.rules.map((r) => r.id)).toEqual(['r2', 'r1'])
 	})
 
-	it('mergeSymbolicDefinition preserves base.id, spread-merges variables, incoming-wins on overlap', () => {
+	it('preserves base id and merges symbolic variables with incoming overrides', () => {
 		const base = deepFreeze(createSymbolicDefinition('s', 'S', [], { variables: { x: 1, y: 1 } }))
 		const incoming = deepFreeze(
 			createSymbolicDefinition('ignored', 'S2', [], { variables: { y: 2, z: 3 } }),
@@ -2051,7 +2051,7 @@ describe('merge helpers — whole-definition reconciliation', () => {
 		expect(merged.variables).toEqual({ x: 1, y: 2, z: 3 })
 	})
 
-	it('mergeDeductiveDefinition preserves base.id and merges facts/deductions incoming-order-first', () => {
+	it('preserves base id and merges facts and deductions incoming-first', () => {
 		const base = deepFreeze(
 			createDeductiveDefinition('m', 'M', [createFact('f1', 'human', ['a'])], []),
 		)
@@ -2065,7 +2065,7 @@ describe('merge helpers — whole-definition reconciliation', () => {
 })
 
 describe('clear helpers — optional-field key-deletion', () => {
-	it('clearQuantitativeDefinition omits the key entirely (never sets undefined)', () => {
+	it('omits cleared optional keys without undefined in quantitative definitions', () => {
 		const definition = deepFreeze(
 			createQuantitativeDefinition('risk', 'Risk', [], { precision: 2 }),
 		)
@@ -2074,28 +2074,28 @@ describe('clear helpers — optional-field key-deletion', () => {
 		expect(definition.precision).toBe(2) // input untouched
 	})
 
-	it('clearLogicalDefinition omits the key entirely', () => {
+	it('omits cleared optional keys in logical definitions', () => {
 		const definition = deepFreeze(createLogicalDefinition('e', 'E', [], { depth: 5 }))
 		expect(Object.hasOwn(clearLogicalDefinition(definition, 'depth'), 'depth')).toBe(false)
 	})
 
-	it('clearSymbolicDefinition omits the key entirely', () => {
+	it('omits cleared optional keys in symbolic definitions', () => {
 		const definition = deepFreeze(createSymbolicDefinition('s', 'S', [], { precision: 2 }))
 		expect(Object.hasOwn(clearSymbolicDefinition(definition, 'precision'), 'precision')).toBe(false)
 	})
 
-	it('clearDeductiveDefinition omits the key entirely', () => {
+	it('omits cleared optional keys in deductive definitions', () => {
 		const definition = deepFreeze(createDeductiveDefinition('m', 'M', [], [], { depth: 5 }))
 		expect(Object.hasOwn(clearDeductiveDefinition(definition, 'depth'), 'depth')).toBe(false)
 	})
 
-	it('clearing an already-absent key is a total no-op fresh copy', () => {
+	it('returns a fresh copy when clearing an already-absent key', () => {
 		const definition = deepFreeze(createQuantitativeDefinition('risk', 'Risk', []))
 		expect(clearQuantitativeDefinition(definition, 'precision')).toEqual(definition)
 		expect(clearQuantitativeDefinition(definition, 'precision')).not.toBe(definition)
 	})
 
-	it('clearQuantitativeDefinition with a hostile non-listed key is total (invokeUnchecked)', () => {
+	it('survives unknown clear keys cleanly via invokeUnchecked', () => {
 		const definition = deepFreeze(createQuantitativeDefinition('risk', 'Risk', []))
 		expect(() =>
 			invokeUnchecked(undefined, clearQuantitativeDefinition, [definition, '__proto__']),
@@ -2120,7 +2120,7 @@ describe('parseDefinition — safe JSON round-trip', () => {
 })
 
 describe('subject engine — assignField / removeField / mergeSubjects / repeatSubject', () => {
-	it('assignField upserts a key through a copy-on-write spread, id-agnostic', () => {
+	it('upserts fields id-agnostically through copy-on-write in assignField', () => {
 		const subject = deepFreeze({ id: 's1', age: 30 })
 		expect(assignField(subject, 'age', 31)).toEqual({ id: 's1', age: 31 })
 		expect(assignField(subject, 'age', 31)).toEqual({ id: 's1', age: 31 })
@@ -2128,14 +2128,14 @@ describe('subject engine — assignField / removeField / mergeSubjects / repeatS
 		expect(subject).toEqual({ id: 's1', age: 30 }) // input untouched
 	})
 
-	it('removeField omits the key entirely, never setting it to undefined', () => {
+	it('removes keys cleanly without setting undefined in removeField', () => {
 		const subject = deepFreeze({ id: 's1', age: 30 })
 		const cleared = removeField(subject, 'age')
 		expect(Object.hasOwn(cleared, 'age')).toBe(false)
 		expect(cleared).toEqual({ id: 's1' })
 	})
 
-	it('removeField over TRICKY_KEYS values is total and never throws (invokeUnchecked)', () => {
+	it('removes TRICKY_KEYS cleanly without throwing in removeField', () => {
 		const key = TRICKY_KEYS[0] ?? '__proto__'
 		const subject = { id: 's1', [key]: 'x' }
 		expect(() => invokeUnchecked(undefined, removeField, [subject, key])).not.toThrow()
@@ -2144,7 +2144,7 @@ describe('subject engine — assignField / removeField / mergeSubjects / repeatS
 		).toBe(false)
 	})
 
-	it('mergeSubjects is incoming-wins per key, base id preserved when present', () => {
+	it('merges subjects incoming-wins while preserving existing base id', () => {
 		const base = deepFreeze({ id: 's1', age: 30 })
 		const incoming = deepFreeze({ id: 's2', age: 31, name: 'Alice' })
 		const expected = { id: 's1', age: 31, name: 'Alice' }
@@ -2152,13 +2152,13 @@ describe('subject engine — assignField / removeField / mergeSubjects / repeatS
 		expect(mergeSubjects(base, incoming)).toEqual(expected)
 	})
 
-	it('mergeSubjects with no base id lets incoming id (if any) through unpreserved', () => {
+	it('passes incoming id when base subject lacks an id', () => {
 		const base = deepFreeze({ age: 30 })
 		const incoming = deepFreeze({ id: 's2', age: 31 })
 		expect(mergeSubjects(base, incoming)).toEqual({ id: 's2', age: 31 })
 	})
 
-	it('repeatSubject mints deterministic baseId-index ids, run-twice equal', () => {
+	it('generates deterministic indexed ids across runs in repeatSubject', () => {
 		const subject = deepFreeze({ id: 's1', age: 30 })
 		const expected = [
 			{ id: 's1-0', age: 30 },
@@ -2169,12 +2169,12 @@ describe('subject engine — assignField / removeField / mergeSubjects / repeatS
 		expect(repeatSubject(subject, 3)).toEqual(expected)
 	})
 
-	it('repeatSubject with no string id passes clones through unchanged', () => {
+	it('clones subjects unchanged in repeatSubject when base lacks string id', () => {
 		const subject = deepFreeze({ age: 30 })
 		expect(repeatSubject(subject, 2)).toEqual([{ age: 30 }, { age: 30 }])
 	})
 
-	it('repeatSubject with count <= 0 returns an empty array', () => {
+	it('returns [] from repeatSubject when count is non-positive', () => {
 		const subject = deepFreeze({ id: 's1' })
 		expect(repeatSubject(subject, 0)).toEqual([])
 		expect(repeatSubject(subject, -3)).toEqual([])
@@ -2198,20 +2198,23 @@ describe('combineStates — strong Kleene truth tables', () => {
 		[r, m, r, m, m, r],
 		[r, u, u, r, r, r],
 		[r, r, r, r, r, r],
-	])('%s, %s: and %s, or %s, implies %s, xor %s', (left, right, and, or, implies, xor) => {
-		expect(combineStates('and', [left, right])).toBe(and)
-		expect(combineStates('or', [left, right])).toBe(or)
-		expect(combineStates('implies', [left, right])).toBe(implies)
-		expect(combineStates('xor', [left, right])).toBe(xor)
-	})
+	])(
+		'evaluates strong Kleene truth table for %s and %s (and=%s or=%s implies=%s xor=%s)',
+		(left, right, and, or, implies, xor) => {
+			expect(combineStates('and', [left, right])).toBe(and)
+			expect(combineStates('or', [left, right])).toBe(or)
+			expect(combineStates('implies', [left, right])).toBe(implies)
+			expect(combineStates('xor', [left, right])).toBe(xor)
+		},
+	)
 
-	it('not flips met and unmet and leaves unread alone', () => {
+	it('flips met and unmet with not while preserving unread', () => {
 		expect(combineStates('not', [m])).toBe(u)
 		expect(combineStates('not', [u])).toBe(m)
 		expect(combineStates('not', [r])).toBe(r)
 	})
 
-	it('and and or read any number of operands', () => {
+	it('evaluates n-ary and and or expressions across arbitrary operand counts', () => {
 		expect(combineStates('and', [m])).toBe(m)
 		expect(combineStates('and', [m, m, r])).toBe(r)
 		expect(combineStates('and', [m, r, u])).toBe(u)
@@ -2220,7 +2223,7 @@ describe('combineStates — strong Kleene truth tables', () => {
 		expect(combineStates('or', [u, r, m])).toBe(m)
 	})
 
-	it('a wrong arity reads unread, in both directions', () => {
+	it('reads wrong-arity connectives as unread in both directions', () => {
 		expect(combineStates('and', [])).toBe(r)
 		expect(combineStates('or', [])).toBe(r)
 		expect(combineStates('not', [])).toBe(r)
@@ -2231,7 +2234,7 @@ describe('combineStates — strong Kleene truth tables', () => {
 		expect(combineStates('xor', [m, u, m])).toBe(r)
 	})
 
-	it('an operand that is no state reads unread, so an evaluator returning none cannot read met', () => {
+	it('treats non-state evaluator operands as unread', () => {
 		for (const operand of [undefined, 'maybe', true, null]) {
 			expect(invokeUnchecked<CheckState>(undefined, combineStates, ['and', [operand]])).toBe(r)
 			expect(invokeUnchecked<CheckState>(undefined, combineStates, ['or', [operand]])).toBe(r)
@@ -2239,7 +2242,7 @@ describe('combineStates — strong Kleene truth tables', () => {
 		}
 	})
 
-	it('an unknown connective and a hole both read unread', () => {
+	it('reads unknown connectives and holes as unread', () => {
 		expect(combineStates('nand', [m, m])).toBe(r)
 		expect(combineStates('and', sparse<CheckState>(2, [[0, u]]))).toBe(r)
 		expect(combineStates('or', sparse<CheckState>(2, [[0, m]]))).toBe(r)
@@ -2302,7 +2305,7 @@ describe('settleComparison', () => {
 		[1n, 'equals', 1, r],
 		[1, 'equals', Number.NaN, r],
 		[1, 'not', {}, r],
-	])('%o %s %o is %s', (actual, operator, expected, state) => {
+	])('evaluates %o %s %o as %s', (actual, operator, expected, state) => {
 		expect(settleComparison(actual, operator, expected)).toBe(state)
 	})
 
@@ -2324,7 +2327,7 @@ describe('settleComparison', () => {
 		[30, 'above', '18', r],
 		[30, 'below', Number.NaN, r],
 		[30, 'from', undefined, r],
-	])('ordering: %o %s %o is %s', (actual, operator, expected, state) => {
+	])('evaluates ordering %o %s %o as %s', (actual, operator, expected, state) => {
 		expect(settleComparison(actual, operator, expected)).toBe(state)
 	})
 
@@ -2365,7 +2368,7 @@ describe('settleComparison', () => {
 		['', 'any', [''], m],
 		['', 'none', [''], u],
 		['  ', 'none', ['a'], r],
-	])('membership: %o %s %o is %s', (actual, operator, expected, state) => {
+	])('evaluates membership %o %s %o as %s', (actual, operator, expected, state) => {
 		expect(settleComparison(actual, operator, expected)).toBe(state)
 	})
 
@@ -2381,7 +2384,7 @@ describe('settleComparison', () => {
 		[5, 'between', [10, 1], r],
 		[5, 'outside', [1], r],
 		[5, 'between', [1, Number.NaN], r],
-	])('range: %o %s %o is %s', (actual, operator, expected, state) => {
+	])('evaluates range %o %s %o as %s', (actual, operator, expected, state) => {
 		expect(settleComparison(actual, operator, expected)).toBe(state)
 	})
 
@@ -2393,7 +2396,7 @@ describe('settleComparison', () => {
 })
 
 describe('readClosedState', () => {
-	it('membership reads as absent, and every comparison needing a number is unread', () => {
+	it('evaluates membership over missing values and keeps numeric comparisons unread', () => {
 		expect(readClosedState('equals')).toBe(u)
 		expect(readClosedState('any')).toBe(u)
 		expect(readClosedState('not')).toBe(m)
@@ -2590,7 +2593,7 @@ describe('scanCheck', () => {
 		['none', [true]],
 		['between', [1, 2]],
 		['outside', [2, 2]],
-	])('%s %j is well formed', (operator, value) => {
+	])('accepts well-formed %s %j', (operator, value) => {
 		expect(scanCheck(createCheck('a', operator, value))).toEqual([])
 	})
 
@@ -2608,7 +2611,7 @@ describe('scanCheck', () => {
 		['between', [2, 1], 'needs [minimum, maximum] of finite numbers in order'],
 		['outside', [1], 'needs [minimum, maximum] of finite numbers in order'],
 		['between', 1, 'needs [minimum, maximum] of finite numbers in order'],
-	])('%s %j %s', (operator, value, fault) => {
+	])('rejects malformed %s %j as %s', (operator, value, fault) => {
 		expect(scanCheck(createCheck('a', operator, value))).toEqual([
 			`Check on "a": "${operator}" ${fault}`,
 		])
@@ -2696,7 +2699,7 @@ describe('scanConclusion', () => {
 })
 
 describe('scanFactor', () => {
-	it('a fallback belongs to a source that can miss', () => {
+	it('associates fallbacks only with sources that can miss', () => {
 		expect(scanFactor(createFieldFactor('f', 'x'))).toEqual([])
 		expect(scanFactor(createStaticFactor('f', 1))).toEqual([])
 		expect(scanFactor(createLookupFactor('f', 'x', { a: 1 }, { fallback: 0 }))).toEqual([])
@@ -2717,7 +2720,7 @@ describe('scanFactor', () => {
 })
 
 describe('scanSymbolicExpression', () => {
-	it('a leaf and a unary operation need no right side', () => {
+	it('allows leaves and unary operations without right operands', () => {
 		expect(scanSymbolicExpression(createConstant(1))).toEqual([])
 		expect(scanSymbolicExpression(createVariable('x'))).toEqual([])
 		for (const operator of ['round', 'ceil', 'floor', 'abs'] as const) {
@@ -2725,7 +2728,7 @@ describe('scanSymbolicExpression', () => {
 		}
 	})
 
-	it('a binary operation does, at any depth', () => {
+	it('requires right operands on binary operations at any depth', () => {
 		expect(
 			scanSymbolicExpression(createOperation('add', createConstant(1), createConstant(2))),
 		).toEqual([])
@@ -2762,7 +2765,7 @@ describe('collectVariables', () => {
 })
 
 describe('valueToFault, valueToKind, and readExpectedKind', () => {
-	it('an absent field is missing and anything else is the wrong type', () => {
+	it('distinguishes absent fields as missing from type mismatches', () => {
 		expect(valueToFault('a', 'number', undefined)).toEqual({
 			reason: 'missing',
 			path: 'a',
@@ -2819,7 +2822,7 @@ describe('filterUniqueFields', () => {
 })
 
 describe('projectCheck, projectRefusal, projectFact, projectStep', () => {
-	it('a check keeps its state, and its value and what it read become JSON or go', () => {
+	it('projects check results into JSON-safe values or drops them', () => {
 		const check = invokeUnchecked<Check>(undefined, createCheck, ['a', 'odd', Number.NaN])
 		expect(projectCheck({ check, state: 'unread', actual: 1n })).toEqual({
 			check: { field: 'a', operator: 'odd', value: null },
@@ -2827,7 +2830,7 @@ describe('projectCheck, projectRefusal, projectFact, projectStep', () => {
 		})
 	})
 
-	it('a refusal keeps every member but an actual JSON cannot hold', () => {
+	it('keeps all refusal members except non-JSON actuals', () => {
 		const refusal = { cause: 'value', group: 'g', factor: 'f', index: 2, path: ['p'] } as const
 		expect(projectRefusal({ ...refusal, actual: Number.NaN })).toEqual({
 			...refusal,
@@ -2837,7 +2840,7 @@ describe('projectCheck, projectRefusal, projectFact, projectStep', () => {
 		expect(projectRefusal(refusal)).toEqual(refusal)
 	})
 
-	it('a fact keeps its arity, a term JSON cannot hold as null', () => {
+	it('preserves fact arity with non-JSON terms projected as null', () => {
 		const fact = { ...createFact('f', 'p', [Symbol('s'), Number.NaN, { a: 1 }], 0.5), extra: 1 }
 		expect(projectFact(fact)).toEqual({
 			id: 'f',
@@ -2853,7 +2856,7 @@ describe('projectCheck, projectRefusal, projectFact, projectStep', () => {
 		})
 	})
 
-	it('each value spends its own budget, so one wide value leaves the next whole', () => {
+	it('isolates JSON projection budgets per value', () => {
 		const wide = buildSharedNest(14)
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g', 'sum', [
@@ -2868,7 +2871,7 @@ describe('projectCheck, projectRefusal, projectFact, projectStep', () => {
 		expect(quantitativeResultContract.is(projectResult(result))).toBe(true)
 	})
 
-	it('a deductive result of many facts survives its projection', () => {
+	it('preserves deductive results with many facts through projection', () => {
 		const facts = sequence(6000).map((index) => createFact(`f${index}`, 'p', [index]))
 		const result = createDeductiveReasoner().reason(
 			{},
@@ -2896,7 +2899,7 @@ describe('projectValue', () => {
 		})
 	})
 
-	it('a hole in an array is null, so the result is JSON', () => {
+	it('projects sparse array holes to null in JSON results', () => {
 		const holes = sparse<number>(3, [[0, 1]])
 		const projected = projectValue(holes)
 		expect(projected).toEqual([1, null, null])
@@ -2912,7 +2915,7 @@ describe('projectValue', () => {
 		expect(projectValue(ring)).toEqual([1, null])
 	})
 
-	it('a value sharing its sub-objects cannot unfold without end', () => {
+	it('projects shared sub-objects cleanly during JSON projection without cycles', () => {
 		const shared = buildSharedNest(14)
 		expect(JSON.stringify(projectValue(shared)).length).toBeLessThan(1_000_000)
 	})
@@ -2927,13 +2930,13 @@ describe('projectValue', () => {
 		expect(counter.count).toBeLessThanOrEqual(PROJECTION_NODE_LIMIT)
 	})
 
-	it('a value that throws on being read is dropped, and nothing throws', () => {
+	it('drops throwing properties during JSON projection without throwing', () => {
 		expect(projectValue(HOSTILE_VALUE)).toBeUndefined()
 		expect(projectValue({ inner: HOSTILE_VALUE, keep: 1 })).toEqual({ keep: 1 })
 		expect(projectValue({ proxy: HOSTILE_PROXY, keep: 1 })).toEqual({ keep: 1 })
 	})
 
-	it('a value past the depth limit is dropped rather than overflowing', () => {
+	it('drops values past projection depth limit without stack overflow', () => {
 		expect(() => projectValue(deepCompound(5000, createAtom('a', 'equals', 1)))).not.toThrow()
 	})
 })
@@ -2988,11 +2991,11 @@ describe('findFilledPaths', () => {
 		expect(findFilledPaths({}, { n: null })).toEqual([['n']])
 	})
 
-	it('a repaired value is no fill', () => {
+	it('reports repaired values distinctly from default fills', () => {
 		expect(findFilledPaths({ a: '1' }, { a: 1 })).toEqual([])
 	})
 
-	it('a value handed back by identity holds no fill, however it shares its parts', () => {
+	it('reports no fills for identity-preserved values regardless of sharing', () => {
 		const shared = buildSharedNest(14)
 		expect(findFilledPaths({ blob: shared }, { blob: shared })).toEqual([])
 	})
@@ -3025,7 +3028,7 @@ describe('findFieldShape', () => {
 		expect(findFieldShape(shape, 'spouse').shape?.category).toBe('nullable')
 	})
 
-	it('a string is one key, and an array descends', () => {
+	it('treats strings as single keys and arrays as nested paths', () => {
 		expect(findFieldShape(shape, ['address', 'city']).shape).toEqual(city)
 		expect(findFieldShape(shape, 'address.city').declared).toBe(false)
 		expect(findFieldShape(shape, ['list', '0']).shape?.category).toBe('number')
@@ -3033,33 +3036,33 @@ describe('findFieldShape', () => {
 		expect(findFieldShape(shape, ['age', 'x']).declared).toBe(false)
 	})
 
-	it('an undeclared key is undeclared, including a name on the prototype', () => {
+	it('flags undeclared keys including prototype names as undeclared', () => {
 		expect(findFieldShape(shape, 'agee').declared).toBe(false)
 		expect(findFieldShape(shape, 'toString').declared).toBe(false)
 	})
 
-	it('past an open object, a union, raw, or json it can say nothing', () => {
+	it('withholds shape typing past open objects, unions, raw, or json', () => {
 		expect(findFieldShape(shape, ['open', 'x'])).toEqual({ declared: true })
 		expect(findFieldShape(shape, ['either', 'x'])).toEqual({ declared: true })
 		expect(findFieldShape(shape, ['raw', 'x'])).toEqual({ declared: true, shape: rawShape({}) })
 		expect(findFieldShape(shape, ['json', 'x'])).toEqual({ declared: true, shape: jsonShape() })
 	})
 
-	it('additional properties of a shape read that shape', () => {
+	it('reads shape typing from additionalProperties declarations', () => {
 		const record = objectShape({}, { additionalProperties: numberShape() })
 		expect(findFieldShape(record, 'any').shape?.category).toBe('number')
 	})
 })
 
 describe('isUntypedShape and admitsLiteral', () => {
-	it('raw and json type nothing', () => {
+	it('assigns no narrower type for raw and json shapes', () => {
 		expect(isUntypedShape(rawShape({}))).toBe(true)
 		expect(isUntypedShape(jsonShape())).toBe(true)
 		expect(isUntypedShape(numberShape())).toBe(false)
 		expect(isUntypedShape(undefined)).toBe(false)
 	})
 
-	it('a string needs a literal holding it, through nullable and union', () => {
+	it('requires a matching literal inside nullable or union shapes for strings', () => {
 		const states = literalShape(['FL', 'CA'])
 		expect(admitsLiteral(states, 'FL')).toBe(true)
 		expect(admitsLiteral(states, 'NY')).toBe(false)
@@ -3079,7 +3082,7 @@ describe('scanShape', () => {
 		expect(scanShape(shape)).toEqual([])
 	})
 
-	it('the root is an object', () => {
+	it('validates that shape root describes an object', () => {
 		expect(scanShape(numberShape())).toEqual(['Shape must describe an object'])
 		expect(scanShape(objectShape({}, { additionalProperties: numberShape() }))).toEqual([])
 		expect(
@@ -3087,7 +3090,7 @@ describe('scanShape', () => {
 		).toEqual(['Field "*" carries a pattern, which does not survive JSON'])
 	})
 
-	it('a pattern refuses, wherever it sits', () => {
+	it('refuses regex patterns anywhere in a shape tree', () => {
 		const pattern = stringShape({ pattern: /x/ })
 		const message = 'Field "a" carries a pattern, which does not survive JSON'
 		expect(scanShape(objectShape({ a: pattern }))).toEqual([message])
@@ -3100,7 +3103,7 @@ describe('scanShape', () => {
 		])
 	})
 
-	it('a required key with a default refuses, since the keyword is only an annotation there', () => {
+	it('refuses default annotations attached to required shape keys', () => {
 		// Built by hand, as a stored definition arrives.
 		const restored = { category: 'raw', schema: { type: 'number', default: 3 } } as const
 		const required = { category: 'object', properties: { a: restored } } as const
@@ -3124,7 +3127,7 @@ describe('scanShapeReads and scanCheckExpected', () => {
 	})
 	const none = new Set<string>()
 
-	it('a declared path with a fitting expected value is clean', () => {
+	it('accepts declared paths paired with compatible expected values', () => {
 		const checks = [
 			createCheck('age', 'above', 18),
 			createCheck('age', 'between', [1, 2]),
@@ -3135,7 +3138,7 @@ describe('scanShapeReads and scanCheckExpected', () => {
 		expect(scanShapeReads(shape, checks, [], none)).toEqual({ errors: [], warnings: [] })
 	})
 
-	it('a path the shape does not declare refuses, whether a check or a source reads it', () => {
+	it('refuses undeclared read paths in both checks and factor sources', () => {
 		expect(scanShapeReads(shape, [createCheck('agee', 'above', 1)], [], none).errors).toEqual([
 			'Field "agee" is read, and the shape does not declare it',
 		])
@@ -3144,7 +3147,7 @@ describe('scanShapeReads and scanCheckExpected', () => {
 		])
 	})
 
-	it('a key the definition produces itself needs no declaration', () => {
+	it('allows definition-derived keys without shape declarations', () => {
 		const known = new Set(['adult'])
 		expect(scanShapeReads(shape, [createCheck('adult', 'equals', true)], [], known).errors).toEqual(
 			[],
@@ -3156,7 +3159,7 @@ describe('scanShapeReads and scanCheckExpected', () => {
 		expect(scanShapeReads(shape, checks, ['agee'], none).errors).toHaveLength(1)
 	})
 
-	it('an expected value the field cannot hold refuses, per element of a list', () => {
+	it('refuses expected values incompatible with the declared field shape per element', () => {
 		expect(scanCheckExpected(shape, createCheck('age', 'equals', '18'), none)).toEqual([
 			'Check on "age": "18" is not a value of this field',
 		])
@@ -3168,13 +3171,13 @@ describe('scanShapeReads and scanCheckExpected', () => {
 		])
 	})
 
-	it('free text is never compared by equality', () => {
+	it('disallows equality comparisons over free text fields', () => {
 		expect(scanCheckExpected(shape, createCheck('name', 'equals', 'Ann'), none)).toEqual([
 			'Check on "name": a string compares only against a field that declares it as a literal',
 		])
 	})
 
-	it('a raw or json read warns and checks nothing, because the typed read is the backstop', () => {
+	it('warns on raw or json reads without failing static checks', () => {
 		const checks = [createCheck('raw', 'above', 1), createCheck('json', 'equals', 'x')]
 		expect(scanShapeReads(shape, checks, [], none)).toEqual({
 			errors: [],
@@ -3196,7 +3199,7 @@ describe('scanShapeConclusions', () => {
 		expect(scanShapeConclusions(objectShape({ x: numberShape() }), [rule])).toEqual([])
 	})
 
-	it('an open object says nothing about the key, so nothing refuses', () => {
+	it('permits unchecked keys past open object shapes without refusal', () => {
 		const open = objectShape({}, { additionalProperties: true })
 		expect(scanShapeConclusions(open, [rule])).toEqual([])
 	})

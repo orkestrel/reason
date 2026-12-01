@@ -65,11 +65,11 @@ describe('Evaluator — equals', () => {
 		)
 	})
 
-	it('null is a value, so null equals null is met', () => {
+	it('evaluates null equals null as met', () => {
 		expect(evaluator.evaluate(createCheck('a', 'equals', null), { a: null }).state).toBe('met')
 	})
 
-	it('an undefined field reads unread against null and undefined alike', () => {
+	it('reads an undefined field as unread against null and undefined alike', () => {
 		expect(evaluator.evaluate(createCheck('missing', 'equals', null), {}).state).toBe('unread')
 		const result = evaluator.evaluate(createCheck('missing', 'equals', undefined), {})
 		expect(result.state).toBe('unread')
@@ -81,7 +81,7 @@ describe('Evaluator — equals', () => {
 		expect(evaluator.evaluate(createCheck('a', 'equals', false), { a: '' }).state).toBe('unread')
 	})
 
-	it('an array has no value to compare', () => {
+	it('reads unread when an array has no comparable value', () => {
 		expect(evaluator.evaluate(createCheck('a', 'equals', [1, 2]), { a: [1, 2] }).state).toBe(
 			'unread',
 		)
@@ -96,17 +96,17 @@ describe('Evaluator — not', () => {
 		)
 	})
 
-	it('an undefined field reads unread, not "is not test"', () => {
+	it('reads an undefined field as unread rather than not test', () => {
 		expect(evaluator.evaluate(createCheck('missing', 'not', 'test'), {}).state).toBe('unread')
 	})
 
-	it('NaN has no value to compare', () => {
+	it('reads unread when NaN has no comparable value', () => {
 		expect(evaluator.evaluate(createCheck('a', 'not', Number.NaN), { a: Number.NaN }).state).toBe(
 			'unread',
 		)
 	})
 
-	it('undefined not undefined reads unread', () => {
+	it('reads undefined not undefined as unread', () => {
 		expect(evaluator.evaluate(createCheck('missing', 'not', undefined), {}).state).toBe('unread')
 	})
 })
@@ -158,19 +158,19 @@ describe('Evaluator — below', () => {
 })
 
 describe('Evaluator — from / to', () => {
-	it('from holds at and above the threshold, fails below', () => {
+	it('holds from at and above threshold and rejects below', () => {
 		expect(evaluator.evaluate(createCheck('age', 'from', 30), BASIC_SUBJECT).state).toBe('met')
 		expect(evaluator.evaluate(createCheck('age', 'from', 25), BASIC_SUBJECT).state).toBe('met')
 		expect(evaluator.evaluate(createCheck('age', 'from', 35), BASIC_SUBJECT).state).toBe('unmet')
 	})
 
-	it('to holds at and below the threshold, fails above', () => {
+	it('holds to at and below threshold and rejects above', () => {
 		expect(evaluator.evaluate(createCheck('age', 'to', 30), BASIC_SUBJECT).state).toBe('met')
 		expect(evaluator.evaluate(createCheck('age', 'to', 35), BASIC_SUBJECT).state).toBe('met')
 		expect(evaluator.evaluate(createCheck('age', 'to', 25), BASIC_SUBJECT).state).toBe('unmet')
 	})
 
-	it('from / to read unread without numbers on BOTH sides', () => {
+	it('reads from and to as unread unless both sides are numbers', () => {
 		expect(evaluator.evaluate(createCheck('name', 'from', 25), BASIC_SUBJECT).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('age', 'from', '18'), BASIC_SUBJECT).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('name', 'to', 25), BASIC_SUBJECT).state).toBe('unread')
@@ -195,7 +195,7 @@ describe('Evaluator — any (array membership)', () => {
 		expect(evaluator.evaluate(createCheck('state', 'any', []), BASIC_SUBJECT).state).toBe('unread')
 	})
 
-	it('an undefined field reads unread, even against a list holding undefined', () => {
+	it('reads an undefined field as unread even when matched list contains undefined', () => {
 		expect(evaluator.evaluate(createCheck('missing', 'any', [undefined]), {}).state).toBe('unread')
 	})
 
@@ -205,7 +205,7 @@ describe('Evaluator — any (array membership)', () => {
 		)
 	})
 
-	it('works through an array field path', () => {
+	it('evaluates membership checks through an array field path', () => {
 		expect(
 			evaluator.evaluate(createCheck(['scores', 'math'], 'any', [90, 100]), NESTED_SUBJECT).state,
 		).toBe('met')
@@ -229,17 +229,17 @@ describe('Evaluator — none (array non-membership)', () => {
 		)
 	})
 
-	it('an undefined field reads unread, not "none of an empty array"', () => {
+	it('reads an undefined field as unread rather than none of an empty array', () => {
 		expect(evaluator.evaluate(createCheck('missing', 'none', []), {}).state).toBe('unread')
 	})
 
-	it('membership reads unread when an element has another type and nothing hit', () => {
+	it('reads membership as unread when elements have mismatched types without a hit', () => {
 		expect(evaluator.evaluate(createCheck('a', 'none', ['x', true]), { a: 1 }).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('a', 'none', ['1', true]), { a: 1 }).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('a', 'none', ['1', null]), { a: 1 }).state).toBe('unread')
 	})
 
-	it('NaN reads unread on any / none / equals, and -0 is a member of [0]', () => {
+	it('reads unread for NaN on any, none, and equals while matching -0 in [0]', () => {
 		expect(evaluator.evaluate(createCheck('a', 'any', [Number.NaN]), { a: Number.NaN }).state).toBe(
 			'unread',
 		)
@@ -285,7 +285,7 @@ describe('Evaluator — between (inclusive)', () => {
 		)
 	})
 
-	it('handles negative, point, and huge ranges', () => {
+	it('evaluates negative, point, and huge ranges', () => {
 		expect(evaluator.evaluate(createCheck('a', 'between', [-10, -1]), { a: -5 }).state).toBe('met')
 		expect(evaluator.evaluate(createCheck('age', 'between', [30, 30]), BASIC_SUBJECT).state).toBe(
 			'met',
@@ -327,7 +327,7 @@ describe('Evaluator — outside (pure negation of between)', () => {
 })
 
 describe('Evaluator — missing fields & field paths', () => {
-	it('a missing field yields an undefined actual, reads unread, and carries its check', () => {
+	it('returns unread with undefined actual and original check for a missing field', () => {
 		const check = createCheck('missing', 'equals', 'x')
 		const result = evaluator.evaluate(check, BASIC_SUBJECT)
 		expect(result.state).toBe('unread')
@@ -335,7 +335,7 @@ describe('Evaluator — missing fields & field paths', () => {
 		expect(result.check).toBe(check)
 	})
 
-	it('an ARRAY field path descends into nested objects', () => {
+	it('descends into nested objects along an array field path', () => {
 		const result = evaluator.evaluate(
 			createCheck(['address', 'city'], 'equals', 'NY'),
 			NESTED_SUBJECT,
@@ -344,7 +344,7 @@ describe('Evaluator — missing fields & field paths', () => {
 		expect(result.actual).toBe('NY')
 	})
 
-	it('a missing nested path resolves to undefined and reads unread', () => {
+	it('resolves a missing nested path to undefined and reads unread', () => {
 		const result = evaluator.evaluate(
 			createCheck(['address', 'state'], 'equals', 'NY'),
 			NESTED_SUBJECT,
@@ -359,7 +359,7 @@ describe('Evaluator — missing fields & field paths', () => {
 		).toBe('met')
 	})
 
-	it('a dotted STRING is ONE key, never a path', () => {
+	it('reads a dotted string as one flat key rather than a path', () => {
 		// The flat 'a.b' key resolves; the nested { a: { b } } shape does NOT.
 		expect(evaluator.evaluate(createCheck('a.b', 'equals', 1), { 'a.b': 1 }).state).toBe('met')
 		expect(evaluator.evaluate(createCheck('a.b', 'equals', 1), { a: { b: 1 } }).state).toBe(
@@ -367,13 +367,13 @@ describe('Evaluator — missing fields & field paths', () => {
 		)
 	})
 
-	it('an empty-string field name resolves the "" key', () => {
+	it('resolves the empty-string key for an empty-string field name', () => {
 		expect(evaluator.evaluate(createCheck('', 'equals', 'blank'), { '': 'blank' }).state).toBe(
 			'met',
 		)
 	})
 
-	it('an EMPTY-array field path resolves the WHOLE subject, which is no comparable value', () => {
+	it('resolves an empty-array field path to the whole non-comparable subject', () => {
 		const subject = { a: 1 }
 		const result = evaluator.evaluate(createCheck([], 'equals', subject), subject)
 		expect(result.state).toBe('unread')
@@ -387,7 +387,7 @@ describe('Evaluator — missing fields & field paths', () => {
 		).toBe('met')
 	})
 
-	it('a path hitting null mid-way resolves undefined and reads unread (total, no crash)', () => {
+	it('resolves paths traversing null to undefined and unread without throwing', () => {
 		const result = evaluator.evaluate(createCheck(['a', 'b'], 'equals', undefined), { a: null })
 		expect(result.actual).toBeUndefined()
 		expect(result.state).toBe('unread')
@@ -445,13 +445,11 @@ describe('Evaluator — a difference of type never settles', () => {
 		)
 	})
 
-	for (const [name, operator, actual, expected] of ROWS) {
-		it(`reads unread: ${name}`, () => {
-			expect(evaluator.evaluate(createCheck('a', operator, expected), { a: actual }).state).toBe(
-				'unread',
-			)
-		})
-	}
+	it.each(ROWS)('reads unread for %s', (_name, operator, actual, expected) => {
+		expect(evaluator.evaluate(createCheck('a', operator, expected), { a: actual }).state).toBe(
+			'unread',
+		)
+	})
 
 	const CONTROLS = [
 		['the number and the number', 'equals', 1, 1, 'met'],
@@ -465,13 +463,11 @@ describe('Evaluator — a difference of type never settles', () => {
 		['an exact hit in a mixed list', 'any', '1', ['1', 1], 'met'],
 		['an exact hit in a mixed list, under none', 'none', 1, ['1', 1], 'unmet'],
 	] as const
-	for (const [name, operator, actual, expected, state] of CONTROLS) {
-		it(`settles: ${name}`, () => {
-			expect(evaluator.evaluate(createCheck('a', operator, expected), { a: actual }).state).toBe(
-				state,
-			)
-		})
-	}
+	it.each(CONTROLS)('settles %s as %s', (_name, operator, actual, expected, state) => {
+		expect(evaluator.evaluate(createCheck('a', operator, expected), { a: actual }).state).toBe(
+			state,
+		)
+	})
 })
 
 describe('Evaluator — a blank or padded string reads unread unless a list holds it exactly', () => {
@@ -487,13 +483,11 @@ describe('Evaluator — a blank or padded string reads unread unless a list hold
 		['blank beside a list', 'any', '', ['CA']],
 		['blank beside a list, under none', 'none', '', ['CA']],
 	] as const
-	for (const [name, operator, actual, expected] of ROWS) {
-		it(`reads unread: ${name}`, () => {
-			expect(evaluator.evaluate(createCheck('a', operator, expected), { a: actual }).state).toBe(
-				'unread',
-			)
-		})
-	}
+	it.each(ROWS)('reads unread for blank or padded %s', (_name, operator, actual, expected) => {
+		expect(evaluator.evaluate(createCheck('a', operator, expected), { a: actual }).state).toBe(
+			'unread',
+		)
+	})
 })
 
 describe('Evaluator — null is a value', () => {
@@ -506,18 +500,16 @@ describe('Evaluator — null is a value', () => {
 		['false not null', 'not', false, 'met'],
 		['zero not null', 'not', 0, 'met'],
 	] as const
-	for (const [name, operator, actual, state] of ROWS) {
-		it(`${name} is ${state}`, () => {
-			expect(evaluator.evaluate(createCheck('a', operator, null), { a: actual }).state).toBe(state)
-		})
-	}
+	it.each(ROWS)('evaluates %s to %s', (_name, operator, actual, state) => {
+		expect(evaluator.evaluate(createCheck('a', operator, null), { a: actual }).state).toBe(state)
+	})
 
-	it('an absent field is not null, so it stays unread', () => {
+	it('keeps an absent field unread against null', () => {
 		expect(evaluator.evaluate(createCheck('a', 'equals', null), {}).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('a', 'not', null), {}).state).toBe('unread')
 	})
 
-	it('an ordering on null stays unread', () => {
+	it('keeps ordering operators unread on null', () => {
 		for (const operator of ['above', 'below', 'from', 'to'] as const) {
 			expect(evaluator.evaluate(createCheck('a', operator, 1), { a: null }).state).toBe('unread')
 		}
@@ -526,7 +518,7 @@ describe('Evaluator — null is a value', () => {
 		)
 	})
 
-	it('membership reads it per element', () => {
+	it('evaluates membership per element against null', () => {
 		expect(evaluator.evaluate(createCheck('a', 'any', [null, 'x']), { a: null }).state).toBe('met')
 		expect(evaluator.evaluate(createCheck('a', 'none', [null]), { a: null }).state).toBe('unmet')
 		expect(evaluator.evaluate(createCheck('a', 'any', ['x']), { a: null }).state).toBe('unread')
@@ -556,24 +548,21 @@ describe('Evaluator — every comparison reads an unreadable input alike', () =>
 		['an array', { a: [1] }],
 		['a bigint', { a: 1n }],
 	] as const
-	for (const [operator, expected] of COMPARISONS) {
-		for (const [name, subject] of VALUES) {
-			it(`${operator} reads unread on ${name}`, () => {
-				expect(evaluator.evaluate(createCheck('a', operator, expected), subject).state).toBe(
-					'unread',
-				)
-			})
-		}
-	}
+	const CASES = COMPARISONS.flatMap(([operator, expected]) =>
+		VALUES.map(([name, subject]) => [operator, expected, name, subject] as const),
+	)
+	it.each(CASES)('reads unread for %s on %s', (operator, expected, _name, subject) => {
+		expect(evaluator.evaluate(createCheck('a', operator, expected), subject).state).toBe('unread')
+	})
 })
 
 describe('Evaluator — error handling', () => {
-	it('a CheckResult is its check, its state, and what it read', () => {
+	it('includes check, state, and actual in a CheckResult', () => {
 		const result = evaluator.evaluate(ageFrom18, BASIC_SUBJECT)
 		expect(Object.keys(result)).toEqual(['check', 'state', 'actual'])
 	})
 
-	it('an unknown operator reads unread, and its check names the operator', () => {
+	it('reads unread on an unknown operator and keeps the operator name in check', () => {
 		const result = invokeUnchecked<CheckResult>(evaluator, evaluator.evaluate, [
 			{ field: 'age', operator: 'invalid', value: 1 },
 			BASIC_SUBJECT,
@@ -596,13 +585,13 @@ describe('Evaluator — batch', () => {
 		expect(evaluator.batch([], BASIC_SUBJECT)).toEqual([])
 	})
 
-	it('undefined equals undefined reads unread against an empty subject', () => {
+	it('reads undefined equals undefined as unread against an empty subject', () => {
 		expect(evaluator.batch([createCheck('missing', 'equals', undefined)], {})[0]?.state).toBe(
 			'unread',
 		)
 	})
 
-	it('a 100-check batch over age 30 meets exactly 30 (above 0..99)', () => {
+	it('meets exactly 30 checks in a 100-check batch over age 30', () => {
 		const checks = Array.from({ length: 100 }, (_, index) => createCheck('age', 'above', index))
 		const results = evaluator.batch(checks, BASIC_SUBJECT)
 		expect(results.filter((result) => result.state === 'met')).toHaveLength(30)
@@ -635,7 +624,7 @@ describe('Evaluator — batch', () => {
 })
 
 describe('Evaluator — edge cases', () => {
-	it('NaN reads unread on equals / above / below', () => {
+	it('reads unread for NaN across equals, above, and below', () => {
 		expect(
 			evaluator.evaluate(createCheck('a', 'equals', Number.NaN), { a: Number.NaN }).state,
 		).toBe('unread')
@@ -643,11 +632,11 @@ describe('Evaluator — edge cases', () => {
 		expect(evaluator.evaluate(createCheck('a', 'below', 0), { a: Number.NaN }).state).toBe('unread')
 	})
 
-	it('-0 equals 0 (raw ===)', () => {
+	it('matches -0 equal to 0 under strict equality', () => {
 		expect(evaluator.evaluate(createCheck('a', 'equals', 0), { a: -0 }).state).toBe('met')
 	})
 
-	it('an object reads unread, whichever reference it is', () => {
+	it('reads objects as unread regardless of reference identity', () => {
 		const shared = { nested: true }
 		expect(evaluator.evaluate(createCheck('a', 'equals', shared), { a: shared }).state).toBe(
 			'unread',
@@ -659,30 +648,30 @@ describe('Evaluator — edge cases', () => {
 })
 
 describe('Evaluator — shared checks against shared subjects', () => {
-	it('all three shared checks are met against the basic subject', () => {
+	it('evaluates all three shared checks as met against the basic subject', () => {
 		expect(evaluator.evaluate(ageFrom18, BASIC_SUBJECT).state).toBe('met')
 		expect(evaluator.evaluate(scoreAbove50, BASIC_SUBJECT).state).toBe('met')
 		expect(evaluator.evaluate(nameEqualsAlice, BASIC_SUBJECT).state).toBe('met')
 	})
 
-	it('each fails against its failing subject', () => {
+	it('rejects each shared check against its failing subject', () => {
 		expect(evaluator.evaluate(ageFrom18, { age: 16 }).state).toBe('unmet')
 		expect(evaluator.evaluate(scoreAbove50, { score: 30 }).state).toBe('unmet')
 		expect(evaluator.evaluate(nameEqualsAlice, { name: 'Bob' }).state).toBe('unmet')
 	})
 
-	it('all read unread against an empty subject', () => {
+	it('reads all shared checks as unread against an empty subject', () => {
 		for (const shared of [ageFrom18, scoreAbove50, nameEqualsAlice]) {
 			expect(evaluator.evaluate(shared, {}).state).toBe('unread')
 		}
 	})
 
-	it('a batch of all three is fully met against the basic subject', () => {
+	it('evaluates a batch of all three shared checks as met against the basic subject', () => {
 		const results = evaluator.batch([ageFrom18, scoreAbove50, nameEqualsAlice], BASIC_SUBJECT)
 		expect(results.every((result) => result.state === 'met')).toBe(true)
 	})
 
-	it('nested paths resolve against the nested subject', () => {
+	it('resolves nested paths against the nested subject', () => {
 		expect(
 			evaluator.evaluate(createCheck(['address', 'city'], 'equals', 'NY'), NESTED_SUBJECT).state,
 		).toBe('met')
@@ -694,7 +683,7 @@ describe('Evaluator — shared checks against shared subjects', () => {
 		).toBe('unread')
 	})
 
-	it('the driver subject satisfies its scoring checks', () => {
+	it('satisfies scoring checks on the driver subject', () => {
 		expect(evaluator.evaluate(createCheck('driverAge', 'below', 25), DRIVER_SUBJECT).state).toBe(
 			'met',
 		)
@@ -708,7 +697,7 @@ describe('Evaluator — shared checks against shared subjects', () => {
 })
 
 describe('Evaluator — numeric threshold precision', () => {
-	it('above / from resolve exactly at the MAX_SAFE_INTEGER boundary', () => {
+	it('resolves above and from accurately at MAX_SAFE_INTEGER', () => {
 		const max = Number.MAX_SAFE_INTEGER
 		// Equal is not strictly above; the next representable integer IS above.
 		expect(evaluator.evaluate(createCheck('a', 'above', max), { a: max }).state).toBe('unmet')
@@ -717,7 +706,7 @@ describe('Evaluator — numeric threshold precision', () => {
 		expect(evaluator.evaluate(createCheck('a', 'from', max), { a: max }).state).toBe('met')
 	})
 
-	it('below / above resolve at MIN_VALUE (the smallest positive denormal)', () => {
+	it('resolves below and above accurately at MIN_VALUE', () => {
 		const min = Number.MIN_VALUE
 		// 0 is below the smallest positive; the value itself is not below itself.
 		expect(evaluator.evaluate(createCheck('a', 'below', min), { a: 0 }).state).toBe('met')
@@ -726,7 +715,7 @@ describe('Evaluator — numeric threshold precision', () => {
 		expect(evaluator.evaluate(createCheck('a', 'above', 0), { a: min }).state).toBe('met')
 	})
 
-	it('EPSILON: 0.1 + 0.2 diverges from 0.3 under equals but stays within EPSILON', () => {
+	it('diverges on 0.1 + 0.2 under equals while remaining within EPSILON', () => {
 		const subject = { a: 0.1 + 0.2 }
 		// The float sum is not exactly 0.3 — equals (raw ===) fails, above holds.
 		expect(evaluator.evaluate(createCheck('a', 'equals', 0.3), subject).state).toBe('unmet')
@@ -740,7 +729,7 @@ describe('Evaluator — numeric threshold precision', () => {
 		)
 	})
 
-	it('every EXTREME_NUMBERS value equals itself, and -0 keeps its sign in actual', () => {
+	it('matches every EXTREME_NUMBERS entry to itself and retains -0 sign in actual', () => {
 		for (const value of EXTREME_NUMBERS) {
 			expect(evaluator.evaluate(createCheck('a', 'equals', value), { a: value }).state).toBe('met')
 		}
@@ -752,7 +741,7 @@ describe('Evaluator — numeric threshold precision', () => {
 })
 
 describe('Evaluator — between / outside range edge cases', () => {
-	it('a reversed range [40, 20] is malformed, so both read unread', () => {
+	it('reads between and outside as unread on a reversed range', () => {
 		expect(evaluator.evaluate(createCheck('a', 'between', [40, 20]), { a: 30 }).state).toBe(
 			'unread',
 		)
@@ -761,7 +750,7 @@ describe('Evaluator — between / outside range edge cases', () => {
 		)
 	})
 
-	it('a NaN bound is malformed, so both read unread', () => {
+	it('reads between and outside as unread on a NaN bound', () => {
 		expect(evaluator.evaluate(createCheck('a', 'between', [Number.NaN, 40]), { a: 30 }).state).toBe(
 			'unread',
 		)
@@ -770,7 +759,7 @@ describe('Evaluator — between / outside range edge cases', () => {
 		)
 	})
 
-	it('a point range at MAX_VALUE includes only that exact value', () => {
+	it('matches only MAX_VALUE within a point range at MAX_VALUE', () => {
 		const max = Number.MAX_VALUE
 		expect(evaluator.evaluate(createCheck('a', 'between', [max, max]), { a: max }).state).toBe(
 			'met',
@@ -780,7 +769,7 @@ describe('Evaluator — between / outside range edge cases', () => {
 		)
 	})
 
-	it('an infinite bound is no finite number, so both read unread', () => {
+	it('reads between and outside as unread on an infinite bound', () => {
 		const range = [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]
 		expect(evaluator.evaluate(createCheck('a', 'between', range), { a: 1e308 }).state).toBe(
 			'unread',
@@ -803,31 +792,31 @@ describe('Evaluator — unicode / surrogate / combining-mark equals', () => {
 		)
 	})
 
-	it('ANGSTROM SIGN U+212B is not === the composed U+00C5', () => {
+	it('distinguishes ANGSTROM SIGN U+212B from composed U+00C5', () => {
 		// Raw === does no unicode normalization — the two Å code points are distinct.
 		expect(evaluator.evaluate(createCheck('a', 'equals', 'Å'), { a: 'Å' }).state).toBe('unmet')
 		expect(evaluator.evaluate(createCheck('a', 'equals', 'Å'), { a: 'Å' }).state).toBe('met')
 	})
 
-	it('a combining sequence e + U+0301 is not === the precomposed U+00E9', () => {
+	it('distinguishes combining sequence e + U+0301 from precomposed U+00E9', () => {
 		expect(evaluator.evaluate(createCheck('a', 'equals', 'é'), { a: 'é' }).state).toBe('unmet')
 		expect(evaluator.evaluate(createCheck('a', 'equals', 'é'), { a: 'é' }).state).toBe('met')
 	})
 })
 
 describe('Evaluator — Symbol and bigint field values (no coercion)', () => {
-	it('a bigint reads unread on equals', () => {
+	it('reads a bigint as unread on equals', () => {
 		expect(evaluator.evaluate(createCheck('a', 'equals', 10), { a: 10n }).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('a', 'equals', 10n), { a: 10n }).state).toBe('unread')
 	})
 
-	it('ordering operators read unread on a bigint on either side', () => {
+	it('reads ordering operators as unread with a bigint on either side', () => {
 		expect(evaluator.evaluate(createCheck('a', 'above', 5), { a: 10n }).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('a', 'above', 5n), { a: 10 }).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('a', 'from', 10n), { a: 10n }).state).toBe('unread')
 	})
 
-	it('a Symbol reads unread on equals and any', () => {
+	it('reads a Symbol as unread on equals and any', () => {
 		const token = Symbol('token')
 		expect(evaluator.evaluate(createCheck('a', 'equals', token), { a: token }).state).toBe('unread')
 		expect(
@@ -861,7 +850,7 @@ describe('Evaluator — array-of-arrays and string-index paths', () => {
 		)
 	})
 
-	it('a partial array path yields the inner array, which reads unread; out-of-range too', () => {
+	it('resolves partial and out-of-range array paths to unread values', () => {
 		const inner = [10, 20]
 		const subject = { a: [inner] }
 		// The resolved value IS the same inner array, and an array has no value to compare.
@@ -896,7 +885,7 @@ describe('Evaluator — prototype-pollution-safe key resolution', () => {
 		expect(evaluator.evaluate(createCheck('own', 'equals', 1), subject).state).toBe('met')
 	})
 
-	it('cannot descend through a function value (constructor.prototype is undefined)', () => {
+	it('stops path descent at function values', () => {
 		// `constructor` is inherited, so the first segment already resolves to
 		// undefined and Object.prototype is unreachable through it.
 		const result = evaluator.evaluate(
@@ -909,7 +898,7 @@ describe('Evaluator — prototype-pollution-safe key resolution', () => {
 		expect(result.state).toBe('unread')
 	})
 
-	it('an Object.create(null) subject exposes no inherited keys, only own fields', () => {
+	it('exposes only own fields on an Object.create(null) subject', () => {
 		const nullProto: Subject = Object.create(null)
 		// `Subject`'s index signature is readonly; set the own field reflectively.
 		Reflect.set(nullProto, 'real', 5)
@@ -923,7 +912,7 @@ describe('Evaluator — prototype-pollution-safe key resolution', () => {
 })
 
 describe('Evaluator — empty-string key present vs absent', () => {
-	it('an absent "" key reads unread; a present one resolves its value', () => {
+	it('reads an absent empty key as unread and resolves a present one', () => {
 		// Absent — no '' own key on the basic subject.
 		expect(evaluator.evaluate(createCheck('', 'equals', undefined), BASIC_SUBJECT).state).toBe(
 			'unread',
@@ -984,7 +973,7 @@ describe('Evaluator — any / none over a large expected array', () => {
 // deterministic handling of sparse expected arrays across any / none / between /
 // outside — the only check kinds whose `expected` is read as an array.
 describe('Evaluator — a Map / Set / Date / class instance has no value to compare', () => {
-	it('a Map reads unread on equals and not, whichever reference', () => {
+	it('reads Map values as unread on equals and not regardless of reference', () => {
 		const map = new Map([['x', 1]])
 		expect(evaluator.evaluate(createCheck('a', 'equals', map), { a: map }).state).toBe('unread')
 		expect(
@@ -995,7 +984,7 @@ describe('Evaluator — a Map / Set / Date / class instance has no value to comp
 		)
 	})
 
-	it('a Set reads unread on equals and not, whichever reference', () => {
+	it('reads Set values as unread on equals and not regardless of reference', () => {
 		const set = new Set([1, 2, 3])
 		expect(evaluator.evaluate(createCheck('a', 'equals', set), { a: set }).state).toBe('unread')
 		expect(
@@ -1006,7 +995,7 @@ describe('Evaluator — a Map / Set / Date / class instance has no value to comp
 		)
 	})
 
-	it('a Date reads unread on equals and not, whichever reference', () => {
+	it('reads Date values as unread on equals and not regardless of reference', () => {
 		const date = new Date(2024, 0, 1)
 		expect(evaluator.evaluate(createCheck('a', 'equals', date), { a: date }).state).toBe('unread')
 		expect(
@@ -1017,7 +1006,7 @@ describe('Evaluator — a Map / Set / Date / class instance has no value to comp
 		).toBe('unread')
 	})
 
-	it('a class instance reads unread on equals and not, whichever reference', () => {
+	it('reads class instances as unread on equals and not regardless of reference', () => {
 		class Point {
 			readonly x: number
 			readonly y: number
@@ -1038,7 +1027,7 @@ describe('Evaluator — a Map / Set / Date / class instance has no value to comp
 })
 
 describe('Evaluator — ordering operators read unread on non-number sides without throwing', () => {
-	it('above / below / from / to read unread on a Date actual against a number expected', () => {
+	it('reads ordering operators as unread for Date actuals against numbers', () => {
 		const date = new Date(2024, 0, 1)
 		expect(() => evaluator.evaluate(createCheck('a', 'above', 0), { a: date })).not.toThrow()
 		expect(evaluator.evaluate(createCheck('a', 'above', 0), { a: date }).state).toBe('unread')
@@ -1047,7 +1036,7 @@ describe('Evaluator — ordering operators read unread on non-number sides witho
 		expect(evaluator.evaluate(createCheck('a', 'to', 0), { a: date }).state).toBe('unread')
 	})
 
-	it('above / below / from / to read unread on a numeric string on EITHER side — no coercion', () => {
+	it('reads ordering operators as unread on numeric strings without coercion', () => {
 		// Numeric-string actual against a real number expected.
 		expect(evaluator.evaluate(createCheck('a', 'above', 5), { a: '10' }).state).toBe('unread')
 		expect(evaluator.evaluate(createCheck('a', 'below', 20), { a: '10' }).state).toBe('unread')
@@ -1066,7 +1055,7 @@ describe('Evaluator — sparse expected arrays (any / none / between / outside)'
 	// array: any, none, between, outside. All four are exercised below with a
 	// real-hole sparse array (never `[undefined, ...]`), each scenario run
 	// twice to pin deterministic, total behavior. A hole makes the list malformed.
-	it('any / none read unread over a sparse array, for any actual', () => {
+	it('reads any and none as unread over sparse arrays', () => {
 		const expected = sparse<number | undefined>(3, [
 			[0, 7],
 			[2, 9],
@@ -1080,7 +1069,7 @@ describe('Evaluator — sparse expected arrays (any / none / between / outside)'
 		expect(evaluator.evaluate(createCheck('a', 'any', expected), { a: 100 }).state).toBe('unread')
 	})
 
-	it('between / outside with a hole at index 0 or 1 read unread', () => {
+	it('reads between and outside as unread when range index 0 or 1 is a hole', () => {
 		const holeAtStart = sparse<number | undefined>(2, [[1, 40]])
 		expect(evaluateArray('between', holeAtStart, 30)).toBe('unread')
 		expect(evaluateArray('between', holeAtStart, 30)).toBe('unread')
@@ -1096,7 +1085,7 @@ describe('Evaluator — sparse expected arrays (any / none / between / outside)'
 		)
 	})
 
-	it('between / outside with a hole at index 2+ read unread, since a range has two elements', () => {
+	it('reads between and outside as unread even when trailing range indices hold holes', () => {
 		const trailingHole = sparse<number | undefined>(3, [
 			[0, 20],
 			[1, 40],

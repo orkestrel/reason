@@ -77,7 +77,7 @@ describe('Reason — constructor', () => {
 		expect(reason.supports('logical')).toBe(true)
 	})
 
-	it('a later same-reasoning entry in options wins', () => {
+	it('prefers a later same-reasoning entry in constructor options', () => {
 		const first = createQuantitativeReasoner({ id: 'first' })
 		const second = createQuantitativeReasoner({ id: 'second' })
 		const reason = new Reason({ reasoners: [first, second] })
@@ -87,7 +87,7 @@ describe('Reason — constructor', () => {
 })
 
 describe('Reason — registry', () => {
-	it('registering a second reasoner of the same reasoning replaces the first', () => {
+	it('replaces the earlier reasoner when registering a duplicate reasoning', () => {
 		const reason = createReason()
 		const first = createQuantitativeReasoner({ id: 'first' })
 		const second = createQuantitativeReasoner({ id: 'second' })
@@ -97,11 +97,11 @@ describe('Reason — registry', () => {
 		expect(reason.reasoner('quantitative')).toBe(second)
 	})
 
-	it('reasoner() returns undefined when nothing is registered', () => {
+	it('returns undefined from reasoner() when unregistered', () => {
 		expect(createReason().reasoner('quantitative')).toBeUndefined()
 	})
 
-	it('reasoners() returns a fresh array snapshot per call', () => {
+	it('returns a fresh array snapshot from reasoners() on each call', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const first = reason.reasoners()
 		const second = reason.reasoners()
@@ -135,7 +135,7 @@ describe('Reason — validate', () => {
 		expect(validation.errors).toEqual([])
 	})
 
-	it('a missing reasoner is an invalid RESULT here (never a throw)', () => {
+	it('reports a missing reasoner as an invalid result rather than throwing', () => {
 		const validation = createReason().validate(buildStaticDefinition())
 		expect(validation.valid).toBe(false)
 		expect(validation.errors).toContain('No reasoner registered for reasoning "quantitative"')
@@ -157,14 +157,14 @@ describe('Reason — reason (dispatch)', () => {
 		expect(result.conclusion).toBe('met')
 	})
 
-	it('a batch subject array maps to an equal-length, order-preserving result array', () => {
+	it('maps a batch subject array to an order-preserving result array', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const results = reason.reason([{ age: 10 }, { age: 20 }, { age: 30 }], AGE_DEFINITION)
 		expect(results).toHaveLength(3)
 		expect(results.map((result) => expectQuantitative(result).value)).toEqual([110, 120, 130])
 	})
 
-	it('an EMPTY batch returns [] — bypassing even the MISSING throw and every event', () => {
+	it('returns [] for an empty batch while bypassing MISSING and events', () => {
 		const reason = createReason() // empty registry — a single dispatch would throw MISSING
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const results = reason.reason([], buildStaticDefinition())
@@ -173,7 +173,7 @@ describe('Reason — reason (dispatch)', () => {
 		expect(events.error.count).toBe(0)
 	})
 
-	it('MISSING: no reasoner registered throws a coded ReasonError with context', () => {
+	it('throws MISSING ReasonError with context when no reasoner is registered', () => {
 		const error = captureError(() => createReason().reason({}, buildStaticDefinition('orphan')))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
 		expect(error.name).toBe('ReasonError')
@@ -187,7 +187,7 @@ describe('Reason — options (validate / bail)', () => {
 	// A shape-valid definition the quantitative reasoner's validate() rejects.
 	const invalid = createQuantitativeDefinition('invalid', 'Invalid', [])
 
-	it('INVALID: validate true + an invalid definition throws pre-run with context', () => {
+	it('throws INVALID ReasonError pre-run with context when validate is true', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()], validate: true })
 		const error = captureError(() => reason.reason({}, invalid))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
@@ -197,21 +197,21 @@ describe('Reason — options (validate / bail)', () => {
 		expect(error.context).toEqual({ definition: 'invalid', reasoning: 'quantitative' })
 	})
 
-	it('validate defaults to true — the same invalid definition refuses', () => {
+	it('defaults validate to true and refuses an invalid definition', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const error = captureError(() => reason.reason({}, invalid))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
 		expect(error.code).toBe('INVALID')
 	})
 
-	it('validate false runs the invalid definition, and the reasoner still refuses it', () => {
+	it('runs with validate false and still refuses the invalid definition inside the reasoner', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()], validate: false })
 		const result = expectQuantitative(reason.reason({}, invalid))
 		expect(result.success).toBe(false)
 		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 
-	it('a definition holding a null rule refuses as INVALID, never a raw TypeError', () => {
+	it('refuses a definition with a null rule as INVALID rather than a TypeError', () => {
 		const reason = createReason({ reasoners: [createLogicalReasoner()] })
 		const error = captureError(() =>
 			invokeUnchecked<unknown>(reason, reason.reason, [
@@ -224,7 +224,7 @@ describe('Reason — options (validate / bail)', () => {
 		expect(error.message).toContain('Rule at index 0 is malformed')
 	})
 
-	it('default bail (true) rethrows the reasoner throw untouched (not a ReasonError)', () => {
+	it('rethrows reasoner throws untouched under default bail true', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner('boom')] })
 		const error = captureError(() => reason.reason({}, buildStaticDefinition()))
 		expect(error).toBeInstanceOf(Error)
@@ -233,7 +233,7 @@ describe('Reason — options (validate / bail)', () => {
 		expect(error.message).toBe('boom')
 	})
 
-	it('bail false converts the throw into a type-shaped failure result', () => {
+	it('converts a reasoner throw into a typed failure result when bail is false', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner('boom')], bail: false })
 		const result = expectQuantitative(reason.reason({}, buildStaticDefinition()))
 		expect(result.success).toBe(false)
@@ -244,7 +244,7 @@ describe('Reason — options (validate / bail)', () => {
 		expect(result.trace).toEqual([])
 	})
 
-	it('bail false shapes the failure result per reasoning — logical / symbolic / deductive', () => {
+	it('shapes failure results per reasoning for logical, symbolic, and deductive when bail is false', () => {
 		const logical = createReason({
 			reasoners: [createThrowingReasoner('boom', 'logical')],
 			bail: false,
@@ -297,7 +297,7 @@ describe('Reason — options (validate / bail)', () => {
 		expect('proof' in result).toBe(false)
 	})
 
-	it('a NON-Error throw stringifies into the failure result (the raw value still emits)', () => {
+	it('stringifies a non-Error throw into the failure result while emitting the raw value', () => {
 		const thrower = createStringThrower()
 		const reason = createReason({ reasoners: [thrower], bail: false })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
@@ -306,7 +306,7 @@ describe('Reason — options (validate / bail)', () => {
 		expect(events.error.calls[0]?.[0]).toBe('string-throw')
 	})
 
-	it('validate: true validates one definition once, remembering it by identity', () => {
+	it('validates one definition once per identity when validate is true', () => {
 		const validations = createRecorder<[Definition]>()
 		// A REAL counting reasoner (recorder-style, not a mock) — its validate
 		// tallies calls, its reason returns a fixed real result.
@@ -322,7 +322,7 @@ describe('Reason — options (validate / bail)', () => {
 		expect(validations.count).toBe(2)
 	})
 
-	it('validate: true remembers per engine, and never remembers an invalid definition', () => {
+	it('caches validation per engine and never caches an invalid definition', () => {
 		const validations = createRecorder<[Definition]>()
 		const definition = buildStaticDefinition()
 		const first = createReason({ reasoners: [createRecordedReasoner(validations)] })
@@ -339,7 +339,7 @@ describe('Reason — options (validate / bail)', () => {
 })
 
 describe('Reason — destroy', () => {
-	it('DESTROYED: every method throws a coded ReasonError afterwards', () => {
+	it('throws DESTROYED ReasonError on every method after destroy', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		reason.destroy()
 		for (const call of createDestroyedCalls(reason)) {
@@ -351,13 +351,13 @@ describe('Reason — destroy', () => {
 		}
 	})
 
-	it('destroy is idempotent', () => {
+	it('keeps destroy idempotent across repeated calls', () => {
 		const reason = createReason()
 		reason.destroy()
 		expect(() => reason.destroy()).not.toThrow()
 	})
 
-	it('the emitter getter keeps working after destroy (and reports destroyed)', () => {
+	it('keeps the emitter getter working after destroy and reports destroyed', () => {
 		const reason = createReason()
 		reason.destroy()
 		expect(reason.emitter.destroyed).toBe(true)
@@ -365,14 +365,14 @@ describe('Reason — destroy', () => {
 })
 
 describe('Reason — errors (isReasonError narrowing)', () => {
-	it('isReasonError accepts a ReasonError and rejects a plain Error and junk', () => {
+	it('accepts ReasonError and rejects plain Error or junk in isReasonError', () => {
 		expect(isReasonError(new ReasonError('DESTROYED', 'gone'))).toBe(true)
 		expect(isReasonError(new Error('gone'))).toBe(false)
 		expect(isReasonError({ code: 'DESTROYED', message: 'gone' })).toBe(false)
 		expect(isReasonError(undefined)).toBe(false)
 	})
 
-	it('a ReasonError carries its code, optional context, and the ReasonError name', () => {
+	it('carries code, optional context, and ReasonError name on a ReasonError', () => {
 		const error = new ReasonError('MISMATCH', 'wrong shape', { definition: 'd1' })
 		expect(error.code).toBe('MISMATCH')
 		expect(error.context).toEqual({ definition: 'd1' })
@@ -383,14 +383,14 @@ describe('Reason — errors (isReasonError narrowing)', () => {
 })
 
 describe('Reason — emitter (push observation surface)', () => {
-	it('register fires with the reasoner reasoning', () => {
+	it('emits register with the reasoner reasoning', () => {
 		const reason = createReason()
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		reason.register(createQuantitativeReasoner())
 		expect(events.register.calls).toEqual([['quantitative']])
 	})
 
-	it('constructor seeding emits NO register events (hooks are wired first)', () => {
+	it('suppresses register events during constructor seeding', () => {
 		const register = createRecorder<readonly [Reasoning]>()
 		createReason({
 			reasoners: [createQuantitativeReasoner()],
@@ -399,7 +399,7 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(register.count).toBe(0)
 	})
 
-	it('reason fires once with the EXACT produced result (identity)', () => {
+	it('emits reason once with the exact produced result', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const result = reason.reason({}, buildStaticDefinition())
@@ -407,7 +407,7 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(events.reason.calls[0]?.[0]).toBe(result)
 	})
 
-	it('a batch fires reason once per subject, in subject order (identity per result)', () => {
+	it('emits reason once per batch subject in order with exact result identity', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const results = reason.reason([{}, {}, {}], buildStaticDefinition())
@@ -417,7 +417,7 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(events.reason.calls[2]?.[0]).toBe(results[2])
 	})
 
-	it('re-registering the same reasoning fires register AGAIN (replacement still emits)', () => {
+	it('emits register again when replacing an existing reasoning', () => {
 		const reason = createReason()
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		reason.register(createQuantitativeReasoner({ id: 'first' }))
@@ -425,7 +425,7 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(events.register.calls).toEqual([['quantitative'], ['quantitative']])
 	})
 
-	it('error fires once under bail false — and reason does NOT fire for the failure result', () => {
+	it('emits error once under bail false without emitting reason for the failure result', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner()], bail: false })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		reason.reason({}, buildStaticDefinition())
@@ -434,14 +434,14 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(events.reason.count).toBe(0)
 	})
 
-	it('error fires BEFORE the rethrow under default bail too', () => {
+	it('emits error before rethrowing under default bail', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner()] })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		expect(captureError(() => reason.reason({}, buildStaticDefinition()))).toBeInstanceOf(Error)
 		expect(events.error.count).toBe(1)
 	})
 
-	it('MISSING and INVALID bypass bail and emit NOTHING', () => {
+	it('bypasses bail and emits nothing for MISSING and INVALID', () => {
 		const missing = createReason({ bail: false })
 		const missingEvents = createRecorders<ReasonEventMap, ReasonEvent>(
 			missing.emitter,
@@ -467,7 +467,7 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(invalidEvents.reason.count).toBe(0)
 	})
 
-	it('destroy fires exactly once, even across a repeated destroy', () => {
+	it('emits destroy exactly once across repeated destroy calls', () => {
 		const reason = createReason()
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		reason.destroy()
@@ -475,7 +475,7 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(events.destroy.count).toBe(1)
 	})
 
-	it('off unsubscribes a listener (terrain emitters: on returns void, off detaches)', () => {
+	it('detaches a listener when off unsubscribes it', () => {
 		const reason = createReason()
 		const register = createRecorder<readonly [Reasoning]>()
 		reason.emitter.on('register', register.handler)
@@ -491,7 +491,7 @@ describe('Reason — emitter (push observation surface)', () => {
 		expect(register.calls).toEqual([['logical']])
 	})
 
-	it('EMIT SAFETY: a throwing listener is isolated and routed to the error option', () => {
+	it('isolates a throwing listener and routes it to the error option', () => {
 		const listenerErrors = createRecorder<readonly [error: unknown, event: string]>()
 		const reason = createReason({ error: listenerErrors.handler })
 		const sibling = createRecorder<readonly [Reasoning]>()
@@ -566,7 +566,7 @@ describe('Reason — large-batch orchestration & event ordering at scale', () =>
 		expect(events.error.count).toBe(60)
 	})
 
-	it('bail true rethrows on the first failing subject after emitting the prior successes', () => {
+	it('rethrows on the first failing batch subject under bail true after prior emissions', () => {
 		const reason = createReason({ reasoners: [conditional], bail: true })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		// 50 successes, then a failing subject, then a trailing subject that is
@@ -592,7 +592,7 @@ describe('Reason — event semantics (post-guide-correction pins)', () => {
 	// A REAL minimal reasoner (createThrowingReasoner's style) whose `reason`
 	// RETURNS a success:false failure result without throwing.
 
-	it('a RETURNED success:false result fires reason exactly once (never error)', () => {
+	it('emits reason once and never error when a reasoner returns success false', () => {
 		const reason = createReason({ reasoners: [REAL_FAILURE_REASONER] })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const result = expectQuantitative(reason.reason({}, buildStaticDefinition()))
@@ -602,7 +602,7 @@ describe('Reason — event semantics (post-guide-correction pins)', () => {
 		expect(events.error.count).toBe(0)
 	})
 
-	it('createThrowingReasoner under bail false: error fires once, a failure result returns, NO reason fires', () => {
+	it('emits error once and returns a failure result without emitting reason when throwing under bail false', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner('boom')], bail: false })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const result = expectQuantitative(reason.reason({}, buildStaticDefinition()))
@@ -613,7 +613,7 @@ describe('Reason — event semantics (post-guide-correction pins)', () => {
 		expect(events.reason.count).toBe(0)
 	})
 
-	it('createThrowingReasoner under bail true: error fires then the throw propagates', () => {
+	it('emits error before propagating the throw when throwing under bail true', () => {
 		const reason = createReason({ reasoners: [createThrowingReasoner('boom')], bail: true })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const error = captureError(() => reason.reason({}, buildStaticDefinition()))
@@ -626,7 +626,7 @@ describe('Reason — event semantics (post-guide-correction pins)', () => {
 })
 
 describe('Reason — error taxonomy exactness', () => {
-	it('MISSING: no reasoner registered — context carries definition and reasoning, bypasses bail, emits nothing', () => {
+	it('carries definition and reasoning in MISSING context while bypassing bail without emitting', () => {
 		const reason = createReason({ bail: false })
 		const events = createRecorders<ReasonEventMap, ReasonEvent>(reason.emitter, REASON_EVENTS)
 		const error = captureError(() => reason.reason({}, buildStaticDefinition('orphan-2')))
@@ -637,7 +637,7 @@ describe('Reason — error taxonomy exactness', () => {
 		expect(events.reason.count).toBe(0)
 	})
 
-	it('INVALID: validate on + a malformed definition — context carries definition and reasoning, bypasses bail, emits nothing', () => {
+	it('carries definition and reasoning in INVALID context while bypassing bail without emitting', () => {
 		const malformed = createQuantitativeDefinition('malformed-invalid', 'Malformed', [])
 		const reason = createReason({
 			reasoners: [createQuantitativeReasoner()],
@@ -653,7 +653,7 @@ describe('Reason — error taxonomy exactness', () => {
 		expect(events.reason.count).toBe(0)
 	})
 
-	it('MISMATCH: a reasoner handed a definition of the wrong reasoning — emits error, respects bail', () => {
+	it('emits error and respects bail on MISMATCH reasoning definition', () => {
 		// Registered under 'logical' (the map key), but its `reason` internally
 		// validates for 'quantitative' — mirroring QuantitativeReasoner's own
 		// MISMATCH guard so a definition routed to it (reasoning: 'logical')
@@ -671,7 +671,7 @@ describe('Reason — error taxonomy exactness', () => {
 		expect(events.reason.count).toBe(0)
 	})
 
-	it('DESTROYED: after destroy() every throw carries NO context', () => {
+	it('omits context from DESTROYED errors after destroy()', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		reason.destroy()
 		const error = captureError(() => reason.reason({}, buildStaticDefinition()))
@@ -682,7 +682,7 @@ describe('Reason — error taxonomy exactness', () => {
 })
 
 describe('Reason — no input mutation', () => {
-	it('a deep-frozen definition and subject run cleanly — no throw, exact result, inputs unchanged', () => {
+	it('evaluates a deep-frozen definition and subject without mutating or throwing', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const definition = deepFreeze(buildStaticDefinition('frozen-def', 7))
 		const subject = deepFreeze({ age: 5, nested: { detail: { value: 1 } } })
@@ -718,7 +718,7 @@ describe('Reason — registry scale: several hundred distinct definitions in one
 describe('Reason — batch scale beyond 1500: 7500 subjects', () => {
 	// Scale/perf regression guard: 7500 subjects pins order preservation and
 	// per-subject emission well past the 1500-subject batch above.
-	it('7500 subjects by using buildSubjects through a static definition — exact count, values, and order', () => {
+	it('evaluates 7500 subjects from buildSubjects in exact count, value, and order', () => {
 		const first = runSubjectScale()
 		const second = runSubjectScale()
 
@@ -743,7 +743,7 @@ describe('Reason — batch scale beyond 1500: 7500 subjects', () => {
 })
 
 describe('Reason — registry replace & fresh-snapshot at scale', () => {
-	it('register REPLACE mid-lifecycle swaps the reasoner while the registry size holds', () => {
+	it('swaps the reasoner mid-lifecycle on register while preserving registry size', () => {
 		const reason = createReason({
 			reasoners: [
 				createQuantitativeReasoner(),
@@ -762,7 +762,7 @@ describe('Reason — registry replace & fresh-snapshot at scale', () => {
 		expect(reason.reasoner('quantitative')?.id).toBe('replacement')
 	})
 
-	it('reasoners() is an independent fresh snapshot each call — a replacement never mutates a prior one', () => {
+	it('returns independent snapshots from reasoners() across replacements', () => {
 		const original = createQuantitativeReasoner({ id: 'original' })
 		const reason = createReason({ reasoners: [original] })
 
@@ -786,7 +786,7 @@ describe('Reason — registry replace & fresh-snapshot at scale', () => {
 })
 
 describe('Reason — builder build() output passed to reason()', () => {
-	it('a built definition + built subject reasons identically to the same data written inline (run twice)', () => {
+	it('evaluates built definitions and subjects identically to inline equivalents', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const plainSubject = { age: 25 }
 		const plainDefinition = AGE_DEFINITION
@@ -801,7 +801,7 @@ describe('Reason — builder build() output passed to reason()', () => {
 		expect(reason.reason(builtSubject, builtDefinition)).toEqual(builtResult)
 	})
 
-	it('a built definition validates identically to the same data written inline (run twice)', () => {
+	it('validates built definitions identically to inline equivalents', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const builtDefinition = createDefinitionBuilder(AGE_DEFINITION).build()
 
@@ -812,7 +812,7 @@ describe('Reason — builder build() output passed to reason()', () => {
 		expect(reason.validate(builtDefinition)).toEqual(builtValidation)
 	})
 
-	it('a mixed batch of plain and built subject payloads maps correctly (run twice)', () => {
+	it('maps a mixed batch of plain and built subject payloads accurately', () => {
 		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
 		const plainSubject = { age: 10 }
 		const builtSubject = createSubjectBuilder({ id: 'subject-2', age: 20 }).build()

@@ -103,7 +103,7 @@ describe('QuantitativeReasoner — validate', () => {
 		expect(validation.errors).toContain('Factor must have an id')
 	})
 
-	it('a factorless group is an ERROR', () => {
+	it('reports a factorless group as a validation error', () => {
 		const validation = reasoner.validate(
 			createQuantitativeDefinition('d', 'd', [createFactorGroup('g1', 'sum', [])]),
 		)
@@ -111,7 +111,7 @@ describe('QuantitativeReasoner — validate', () => {
 		expect(validation.errors).toContain('Group "g1" has no factors')
 	})
 
-	it('a factor without a source is an error (malformed shape past the types)', () => {
+	it('reports a factor without a source as a validation error', () => {
 		const validation = invokeUnchecked<ReasonValidationResult>(reasoner, reasoner.validate, [
 			{
 				reasoning: 'quantitative',
@@ -127,7 +127,7 @@ describe('QuantitativeReasoner — validate', () => {
 		])
 	})
 
-	it('duplicate group and factor ids are ERRORS, once per duplicated id', () => {
+	it('reports duplicate group and factor ids once per duplicated id', () => {
 		const validation = reasoner.validate(
 			createQuantitativeDefinition('d', 'd', [
 				createFactorGroup('g', 'sum', [
@@ -144,7 +144,7 @@ describe('QuantitativeReasoner — validate', () => {
 		expect(validation.errors.filter((error) => error === 'Duplicate factor id "f"')).toHaveLength(1)
 	})
 
-	it('the same factor id in DIFFERENT groups does not warn (uniqueness is per group)', () => {
+	it('permits duplicate factor ids across different groups without warning', () => {
 		const validation = reasoner.validate(
 			createQuantitativeDefinition('d', 'd', [
 				createFactorGroup('g1', 'sum', [createStaticFactor('base', 1)]),
@@ -299,7 +299,7 @@ describe('QuantitativeReasoner — reason (core pipeline)', () => {
 		expect(result.trace).toContain('Factor "f1": checks not met')
 	})
 
-	it('ANDs every check on a factor', () => {
+	it('requires all checks on a factor with logical conjunction', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('f1', 100, {
@@ -313,7 +313,7 @@ describe('QuantitativeReasoner — reason (core pipeline)', () => {
 })
 
 describe('QuantitativeReasoner — a readable value the source has no answer for', () => {
-	it('a lookup miss with no fallback is a refusal, not a fault of the input', () => {
+	it('returns a refusal without input fault on a lookup miss lacking fallback', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createLookupFactor('f1', 'state', { CA: 1 })]),
 		])
@@ -332,7 +332,7 @@ describe('QuantitativeReasoner — a readable value the source has no answer for
 		})
 	})
 
-	it('a range miss with no fallback is a refusal, not a fault of the input', () => {
+	it('returns a refusal without input fault on a range miss lacking fallback', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createRangeFactor('f1', 'age', [{ bounds: createBounds(0, 10), value: 1 }]),
@@ -345,7 +345,7 @@ describe('QuantitativeReasoner — a readable value the source has no answer for
 		expect(result.faults).toEqual([])
 	})
 
-	it('an unreadable value is still a fault', () => {
+	it('records an unreadable value as a fault', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createLookupFactor('f1', 'state', { CA: 1 })]),
 		])
@@ -361,7 +361,7 @@ describe('QuantitativeReasoner — lookup & range sources', () => {
 		]),
 	])
 
-	it('a lookup hit maps through the table; a miss takes the fallback; a missing field refuses', () => {
+	it('maps lookup hits, uses fallback on misses, and refuses missing fields', () => {
 		expect(expectQuantitative(reasoner.reason({ state: 'CA' }, stateLookup)).value).toBe(1.2)
 		const missed = expectQuantitative(reasoner.reason({ state: 'FL' }, stateLookup))
 		expect(missed.value).toBe(1)
@@ -372,14 +372,14 @@ describe('QuantitativeReasoner — lookup & range sources', () => {
 		expect(absent.faults.map((fault) => fault.path)).toEqual(['state'])
 	})
 
-	it('a numeric field value coerces to a string table key', () => {
+	it('converts numeric field values into lookup table keys', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createLookupFactor('f1', 'code', { '42': 99 })]),
 		])
 		expect(expectQuantitative(reasoner.reason({ code: 42 }, definition)).value).toBe(99)
 	})
 
-	it('a missing or null field refuses — neither the fallback nor an "" table key answers it', () => {
+	it('refuses missing or null lookup fields rather than using fallback or empty key', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createLookupFactor('f1', 'missing', { '': 9 }, { fallback: 3 }),
@@ -398,7 +398,7 @@ describe('QuantitativeReasoner — lookup & range sources', () => {
 		expect(expectQuantitative(reasoner.reason({ missing: '' }, definition)).value).toBe(9)
 	})
 
-	it('only OWN table keys hit — an inherited key (toString / constructor) falls back', () => {
+	it('falls back on inherited property names rather than matching prototype keys', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createLookupFactor('f1', 'key', {}, { fallback: 7 })]),
 		])
@@ -418,13 +418,13 @@ describe('QuantitativeReasoner — lookup & range sources', () => {
 		]),
 	])
 
-	it('range bands are inclusive with open missing sides', () => {
+	it('evaluates inclusive range bands with open missing bounds', () => {
 		expect(expectQuantitative(reasoner.reason({ age: 20 }, ageBands)).value).toBe(1.5)
 		expect(expectQuantitative(reasoner.reason({ age: 30 }, ageBands)).value).toBe(1)
 		expect(expectQuantitative(reasoner.reason({ age: 70 }, ageBands)).value).toBe(1.3)
 	})
 
-	it('no matching band takes the fallback', () => {
+	it('uses fallback when no range band matches', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createRangeFactor('f1', 'age', [{ bounds: createBounds(100), value: 5 }], { fallback: 0 }),
@@ -433,14 +433,14 @@ describe('QuantitativeReasoner — lookup & range sources', () => {
 		expect(expectQuantitative(reasoner.reason({ age: 30 }, definition)).value).toBe(0)
 	})
 
-	it('a boundless band is a catch-all', () => {
+	it('matches any numeric value with a boundless range band', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createRangeFactor('f1', 'age', [{ value: 42 }])]),
 		])
 		expect(expectQuantitative(reasoner.reason({ age: 999 }, definition)).value).toBe(42)
 	})
 
-	it('overlapping bands resolve to the FIRST match', () => {
+	it('selects the first matching band when range bands overlap', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createRangeFactor('f1', 'age', [
@@ -454,7 +454,7 @@ describe('QuantitativeReasoner — lookup & range sources', () => {
 })
 
 describe('QuantitativeReasoner — strict groups & required factors', () => {
-	it('a strict group contributes nothing when any factor fails its checks', () => {
+	it('excludes a strict group when any factor check fails', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup(
 				'g1',
@@ -472,7 +472,7 @@ describe('QuantitativeReasoner — strict groups & required factors', () => {
 		expect(result.trace).toContain('Group "g1" strict mode: not all factors applied')
 	})
 
-	it('a strict group passes when every factor applies', () => {
+	it('includes a strict group when all factors apply', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10), createStaticFactor('f2', 20)], {
 				strict: true,
@@ -481,7 +481,7 @@ describe('QuantitativeReasoner — strict groups & required factors', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(30)
 	})
 
-	it('an unresolvable source fails the run, required or not', () => {
+	it('fails the run on an unresolvable source regardless of required flag', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'missing', { required: true })]),
 		])
@@ -492,7 +492,7 @@ describe('QuantitativeReasoner — strict groups & required factors', () => {
 		expect(result.trace).toContain('Factor "f1": could not resolve source')
 	})
 
-	it('a required factor with unmet checks fails the run (checks, not conditions)', () => {
+	it('fails the run when a required factor fails its checks', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('f1', 10, { required: true, checks: [createCheck('age', 'from', 18)] }),
@@ -503,7 +503,7 @@ describe('QuantitativeReasoner — strict groups & required factors', () => {
 		expect(result.refusals).toEqual([{ cause: 'required', group: 'g1', factor: 'f1' }])
 	})
 
-	it('a required failure does NOT zero the other factors', () => {
+	it('preserves other factor values when a required factor fails', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createFieldFactor('gone', 'missing', { required: true }),
@@ -517,7 +517,7 @@ describe('QuantitativeReasoner — strict groups & required factors', () => {
 })
 
 describe('QuantitativeReasoner — result shape, bases & weights', () => {
-	it('factor results expose raw / value / applied', () => {
+	it('exposes raw, value, and applied fields on factor results', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)]),
 		])
@@ -532,7 +532,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 		expect(result.count).toBe(1)
 	})
 
-	it('group base adds to the group aggregation and group bounds clamp it', () => {
+	it('adds group base before clamping with group bounds', () => {
 		const based = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', 5)], { base: 100 }),
 		])
@@ -553,7 +553,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 		expect(expectQuantitative(reasoner.reason({}, baseAndFactors)).value).toBe(130)
 	})
 
-	it('definition base and group base STACK', () => {
+	it('adds definition base atop group bases', () => {
 		const definition = createQuantitativeDefinition(
 			'd',
 			'd',
@@ -595,7 +595,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(50)
 	})
 
-	it('mixed group aggregations combine at the top level', () => {
+	it('combines heterogeneous group aggregations at definition level', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'product', [
 				createStaticFactor('f1', 2),
@@ -609,7 +609,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(21)
 	})
 
-	it('product / minimum / maximum groups aggregate their factors', () => {
+	it('aggregates factors with product, minimum, and maximum modes', () => {
 		const product = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'product', [
 				createStaticFactor('f1', 3),
@@ -650,7 +650,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 		expect(fastAt).toBeLessThan(slowAt)
 	})
 
-	it('a NEGATIVE priority sorts before the default-0 factor', () => {
+	it('orders negative priority factors before default-0 factors', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('unprioritized', 1),
@@ -664,7 +664,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 		expect(negativeAt).toBeLessThan(defaultAt)
 	})
 
-	it('EQUAL priorities keep declaration order (the sort is stable)', () => {
+	it('preserves declaration order on equal factor priorities', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('first', 1, { priority: 1 }),
@@ -681,7 +681,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 		expect(positions[1]).toBeLessThan(positions[2] ?? -1)
 	})
 
-	it('duplicate factor ids: the weight lookup takes the FIRST twin (runtime quirk, warned by validate)', () => {
+	it('resolves duplicate factor weights from the first matching twin', () => {
 		// Values 10 and 100 with declared weights 2 and 5 — BOTH resolve weight 2
 		// (the by-id lookup finds the first twin): 10·2 + 100·2 = 220, not 520.
 		const definition = createQuantitativeDefinition('d', 'd', [
@@ -695,7 +695,7 @@ describe('QuantitativeReasoner — result shape, bases & weights', () => {
 })
 
 describe('QuantitativeReasoner — field paths (FieldPath semantics)', () => {
-	it('an ARRAY path descends into nested objects', () => {
+	it('descends into nested objects via an array path', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createFieldFactor('f1', ['data', 'score'])]),
 		])
@@ -707,7 +707,7 @@ describe('QuantitativeReasoner — field paths (FieldPath semantics)', () => {
 		expect(expectQuantitative(reasoner.reason({ a: { b: { c: { d: 42 } } } }, deep)).value).toBe(42)
 	})
 
-	it('a dotted STRING is ONE key — it reads the flat key, never the nested shape', () => {
+	it('reads a dotted string path as a single flat key', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'data.score')]),
 		])
@@ -752,7 +752,7 @@ describe('QuantitativeReasoner — a field source reads a finite number and noth
 })
 
 describe('QuantitativeReasoner — non-finite guard', () => {
-	it('a static NaN source errors with the NaN description', () => {
+	it('errors with NaN description on a static NaN source', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', Number.NaN)]),
 		])
@@ -765,7 +765,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		expect(result.trace).toContain('Factor "f1": source produced non-finite value (NaN)')
 	})
 
-	it('static ±Infinity sources error with their signed description', () => {
+	it('errors with signed description on static Infinity sources', () => {
 		const positive = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('f1', Number.POSITIVE_INFINITY)]),
 		])
@@ -781,7 +781,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		])
 	})
 
-	it('a non-finite factor does not contaminate its siblings', () => {
+	it('isolates non-finite factor errors from sibling factors', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('bad', Number.POSITIVE_INFINITY),
@@ -794,7 +794,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		expect(result.refusals).toHaveLength(1)
 	})
 
-	it('a divide-by-zero transform trips the post-transform finite recheck', () => {
+	it('catches divide-by-zero transforms in the post-transform finite recheck', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('f1', 10, { transforms: [createTransform('divide', 0)] }),
@@ -808,7 +808,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		expect(result.trace).toContain('Factor "f1": produced non-finite value (NaN)')
 	})
 
-	it('a NaN fallback feeds the non-finite error path (it IS the resolved value)', () => {
+	it('feeds a NaN fallback into the non-finite value error path', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createLookupFactor('f1', 'code', {}, { fallback: Number.NaN }),
@@ -822,7 +822,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		expect(result.value).toBe(0)
 	})
 
-	it('minimum/maximum over ZERO applied groups is a definition-level non-finite error, value NaN', () => {
+	it('reports NaN as a definition-level finite error for minimum or maximum over zero applied groups', () => {
 		for (const aggregation of ['minimum', 'maximum'] as const) {
 			const result = expectQuantitative(
 				reasoner.reason({}, createQuantitativeDefinition('d', 'd', [], { aggregation })),
@@ -836,7 +836,7 @@ describe('QuantitativeReasoner — non-finite guard', () => {
 		}
 	})
 
-	it('an UNAPPLIED group may carry a NaN value — excluded from the definition aggregate', () => {
+	it('excludes unapplied groups carrying NaN from the definition aggregate', () => {
 		// The gated-out factor leaves a minimum aggregation over zero values:
 		// base 0 + NaN. The group is unapplied, so the definition (sum) ignores it.
 		const definition = createQuantitativeDefinition('d', 'd', [
@@ -864,7 +864,7 @@ describe('QuantitativeReasoner — precision, scale & scenarios', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(8)
 	})
 
-	it('GROUP values are never rounded — only the definition value rounds', () => {
+	it('rounds only the definition value while leaving group values unrounded', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('f1', 0.1),
@@ -876,7 +876,7 @@ describe('QuantitativeReasoner — precision, scale & scenarios', () => {
 		expect(result.value).toBe(0.3)
 	})
 
-	it('precision 0 rounds to an integer; the default precision is 4 decimal places', () => {
+	it('rounds precision 0 to integers and defaults to four decimal places', () => {
 		const integer = createQuantitativeDefinition(
 			'd',
 			'd',
@@ -891,7 +891,7 @@ describe('QuantitativeReasoner — precision, scale & scenarios', () => {
 		expect(expectQuantitative(reasoner.reason({}, defaulted)).value).toBe(0.1235)
 	})
 
-	it('50 factors of 1 sum to 50', () => {
+	it('sums 50 unit factors to 50', () => {
 		const factors = Array.from({ length: 50 }, (_, index) => createStaticFactor(`f${index}`, 1))
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', factors),
@@ -899,7 +899,7 @@ describe('QuantitativeReasoner — precision, scale & scenarios', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(50)
 	})
 
-	it('all four source origins combine in one definition', () => {
+	it('combines all four factor source origins in one definition', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('static', 10),
@@ -911,7 +911,7 @@ describe('QuantitativeReasoner — precision, scale & scenarios', () => {
 		expect(expectQuantitative(reasoner.reason(BASIC_SUBJECT, definition)).value).toBe(102)
 	})
 
-	it('the driver scenario spans two groups (sum + product)', () => {
+	it('evaluates the driver scenario across sum and product groups', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('penalties', 'sum', [
 				createFieldFactor('age', 'driverAge'),
@@ -924,7 +924,7 @@ describe('QuantitativeReasoner — precision, scale & scenarios', () => {
 		expect(result.groups).toHaveLength(2)
 	})
 
-	it('a group with no ENABLED factors leaves only the definition base', () => {
+	it('retains only definition base when all group factors are disabled', () => {
 		const definition = createQuantitativeDefinition(
 			'd',
 			'd',
@@ -936,7 +936,7 @@ describe('QuantitativeReasoner — precision, scale & scenarios', () => {
 })
 
 describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
-	it('MISMATCH: the wrong reasoning THROWS a coded ReasonError with context', () => {
+	it('throws coded ReasonError with context on MISMATCH reasoning', () => {
 		const error = captureError(() =>
 			reasoner.reason({}, createLogicalDefinition('other', 'Other', [])),
 		)
@@ -946,7 +946,7 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 		expect(error.context).toEqual({ definition: 'other', reasoning: 'quantitative' })
 	})
 
-	it('a malformed shape (missing groups) is a FAILURE RESULT, not a throw', () => {
+	it('returns a failure result rather than throwing on missing groups shape', () => {
 		const result = expectQuantitative(
 			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
 				{},
@@ -957,7 +957,7 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 
-	it('an empty-factors group traces "no factors defined" and stays unapplied', () => {
+	it('traces no factors defined and stays unapplied for empty factor groups', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('empty', 'sum', []),
 		])
@@ -966,7 +966,7 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 		expect(result.groups[0]?.applied).toBe(false)
 	})
 
-	it('a factor with NO source refuses as a definition, never a crash', () => {
+	it('refuses a factor lacking a source as a definition refusal', () => {
 		const malformed = {
 			reasoning: 'quantitative',
 			id: 'd',
@@ -1005,7 +1005,7 @@ describe('QuantitativeReasoner — mismatch vs malformed shape', () => {
 		expect(requiredResult.refusals).toEqual(result.refusals)
 	})
 
-	it('an unresolved-source factor result OMITS the raw key entirely', () => {
+	it('omits raw on unresolved-source factor results', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'missing')]),
 		])
@@ -1112,7 +1112,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(result.success).toBe(true)
 	})
 
-	it('a MIN_VALUE subnormal survives the group but rounds to 0 at the definition', () => {
+	it('keeps MIN_VALUE subnormal through group aggregation and rounds to 0 at definition', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('tiny', Number.MIN_VALUE)]),
 		])
@@ -1124,7 +1124,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(result.success).toBe(true)
 	})
 
-	it('an overflow-scale precision passes the MIN_VALUE subnormal through untouched', () => {
+	it('preserves MIN_VALUE subnormal under overflow-scale precision', () => {
 		// 10^400 is Infinity, so roundTo short-circuits to the value unchanged.
 		const definition = createQuantitativeDefinition(
 			'd',
@@ -1135,7 +1135,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(Number.MIN_VALUE)
 	})
 
-	it('a factor transform overflowing to Infinity trips the post-transform finite recheck', () => {
+	it('catches factor transforms overflowing to Infinity in finite recheck', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('over', 1e308, { transforms: [createTransform('multiply', 10)] }),
@@ -1156,7 +1156,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(factorResult?.raw).toBe(1e308)
 	})
 
-	it('a group sum overflowing to Infinity is a DEFINITION-level finite error', () => {
+	it('reports group sum overflow to Infinity as a definition finite error', () => {
 		// Each 1e308 factor is finite (passes its own recheck); the overflow happens
 		// in the group aggregation, so the group applies with an Infinity value and the
 		// error surfaces at the definition finite-check after rounding.
@@ -1175,7 +1175,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(result.refusals).toEqual([{ cause: 'value', actual: Number.POSITIVE_INFINITY }])
 	})
 
-	it('catastrophic cancellation [1e16, 1, -1e16] loses the 1 to exactly 0', () => {
+	it('loses unit precision in catastrophic cancellation [1e16, 1, -1e16]', () => {
 		// 1e16 + 1 === 1e16 in IEEE double, so the middle term vanishes before the
 		// subtraction — the sum is +0, not 1.
 		const definition = createQuantitativeDefinition('d', 'd', [
@@ -1191,7 +1191,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 		expect(result.success).toBe(true)
 	})
 
-	it('summing every EXTREME_NUMBERS factor overflows to Infinity (each applies first)', () => {
+	it('overflows to Infinity when summing all EXTREME_NUMBERS factors', () => {
 		// MAX_VALUE + 1e308 overflows during aggregation, though all 14 factors are
 		// individually finite and applied.
 		const factors = EXTREME_NUMBERS.map((value, index) => createStaticFactor(`e${index}`, value))
@@ -1208,7 +1208,7 @@ describe('QuantitativeReasoner — numeric extremes', () => {
 })
 
 describe('QuantitativeReasoner — signed zero', () => {
-	it('a multiply-by-(-0) transform yields a -0 FACTOR value that the group base washes to +0', () => {
+	it('washes a -0 factor value from multiply-by-(-0) to +0 via group base', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('z', 5, { transforms: [createTransform('multiply', -0)] }),
@@ -1221,7 +1221,7 @@ describe('QuantitativeReasoner — signed zero', () => {
 		expect(Object.is(result.groups[0]?.value, 0)).toBe(true)
 	})
 
-	it('clamping to a minimum of -0 produces a -0 factor value', () => {
+	it('yields -0 when clamping to a minimum of -0', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createStaticFactor('c', -5, { bounds: createBounds(-0) })]),
 		])
@@ -1229,7 +1229,7 @@ describe('QuantitativeReasoner — signed zero', () => {
 		expect(Object.is(result.groups[0]?.factors[0]?.value, -0)).toBe(true)
 	})
 
-	it('a -0 propagates all the way to the definition value under product aggregation', () => {
+	it('propagates -0 to definition value under product aggregation', () => {
 		// Product reduce starts at 1 (1 * -0 === -0) and every base is -0, so no +0
 		// addition ever washes the sign — the final rounded value is -0.
 		const definition = createQuantitativeDefinition(
@@ -1245,7 +1245,7 @@ describe('QuantitativeReasoner — signed zero', () => {
 })
 
 describe('QuantitativeReasoner — deep & adversarial field paths', () => {
-	it('an array path descends ~100 levels to the leaf number', () => {
+	it('descends roughly 100 nested levels along an array path', () => {
 		const deepKeys = sequence(100).map((index) => `level${index}`)
 		const deepSubject = deepKeys.reduceRight<Record<string, unknown>>(
 			(inner, key) => ({ [key]: inner }),
@@ -1257,7 +1257,7 @@ describe('QuantitativeReasoner — deep & adversarial field paths', () => {
 		expect(expectQuantitative(reasoner.reason(deepSubject, definition)).value).toBe(42)
 	})
 
-	it('a dotted STRING key "a.b" reads flat and NEVER equals the array path ["a", "b"]', () => {
+	it('reads dotted string key "a.b" flat without matching array path ["a", "b"]', () => {
 		const subject: Record<string, unknown> = { 'a.b': 11, a: { b: 22 } }
 		const flat = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'a.b')]),
@@ -1292,7 +1292,7 @@ describe('QuantitativeReasoner — adversarial lookup keys', () => {
 		TRICKY_KEYS.map((key, index): [string, number] => [key, index * 10]),
 	)
 
-	it('an OWN "__proto__" table key and a unicode key both hit through the lookup', () => {
+	it('matches own __proto__ and unicode keys in lookup tables', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createLookupFactor('f1', 'code', trickyTable, { fallback: -1 }),
@@ -1303,14 +1303,14 @@ describe('QuantitativeReasoner — adversarial lookup keys', () => {
 		expect(expectQuantitative(reasoner.reason({ code: '' }, definition)).value).toBe(50)
 	})
 
-	it('a "__proto__" field value against a table WITHOUT that own key takes the fallback', () => {
+	it('falls back when subject __proto__ has no own lookup entry', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [createLookupFactor('f1', 'code', {}, { fallback: 7 })]),
 		])
 		expect(expectQuantitative(reasoner.reason({ code: '__proto__' }, definition)).value).toBe(7)
 	})
 
-	it('a numeric field and its numeric-string twin collide on the same String() key', () => {
+	it('maps numbers and matching numeric strings to the same lookup key', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createLookupFactor('f1', 'code', { '42': 99 }, { fallback: -1 }),
@@ -1320,7 +1320,7 @@ describe('QuantitativeReasoner — adversarial lookup keys', () => {
 		expect(expectQuantitative(reasoner.reason({ code: '42' }, definition)).value).toBe(99)
 	})
 
-	it('a 1000-key lookup table resolves a hit and falls back on a miss', () => {
+	it('resolves hits and falls back on misses in a 1000-key lookup table', () => {
 		const table: Readonly<Record<string, number>> = Object.fromEntries(
 			sequence(1000).map((value): [string, number] => [String(value), value * 2]),
 		)
@@ -1331,7 +1331,7 @@ describe('QuantitativeReasoner — adversarial lookup keys', () => {
 		expect(expectQuantitative(reasoner.reason({ code: 9999 }, definition)).value).toBe(-1)
 	})
 
-	it('an OWN "toString" table key DOES hit (unlike the inherited method)', () => {
+	it('matches an own toString entry in a lookup table', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createLookupFactor('f1', 'key', { toString: 55 }, { fallback: 7 }),
@@ -1342,7 +1342,7 @@ describe('QuantitativeReasoner — adversarial lookup keys', () => {
 })
 
 describe('QuantitativeReasoner — range band quirks', () => {
-	it('a reversed band (minimum > maximum) never matches, so the fallback wins', () => {
+	it('falls back when a reversed band has minimum > maximum', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createRangeFactor('f1', 'age', [{ bounds: createBounds(50, 10), value: 5 }], {
@@ -1355,7 +1355,7 @@ describe('QuantitativeReasoner — range band quirks', () => {
 		expect(expectQuantitative(reasoner.reason({ age: 5 }, definition)).value).toBe(0)
 	})
 
-	it('a NaN band bound is dead (every comparison false) — a later catch-all wins', () => {
+	it('skips bands with NaN bounds so a later catch-all matches', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createRangeFactor('f1', 'age', [
@@ -1367,7 +1367,7 @@ describe('QuantitativeReasoner — range band quirks', () => {
 		expect(expectQuantitative(reasoner.reason({ age: 30 }, definition)).value).toBe(9)
 	})
 
-	it('a boundless band placed FIRST short-circuits every later band', () => {
+	it('matches a leading boundless band ahead of subsequent bands', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createRangeFactor('f1', 'age', [{ value: 1 }, { bounds: createBounds(0, 100), value: 2 }]),
@@ -1378,7 +1378,7 @@ describe('QuantitativeReasoner — range band quirks', () => {
 })
 
 describe('QuantitativeReasoner — weight & priority extremes', () => {
-	it('a NaN weight poisons the weighted sum into a definition NaN error', () => {
+	it('produces a definition NaN error on a NaN factor weight', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('a', 10, { weight: Number.NaN }),
@@ -1391,7 +1391,7 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 		expect(result.refusals).toContainEqual({ cause: 'value', actual: Number.NaN })
 	})
 
-	it('an Infinity weight drives the sum to a definition Infinity error', () => {
+	it('produces a definition Infinity error on an Infinity factor weight', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('a', 10, { weight: Number.POSITIVE_INFINITY }),
@@ -1404,7 +1404,7 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 		expect(result.refusals).toEqual([{ cause: 'value', actual: Number.POSITIVE_INFINITY }])
 	})
 
-	it('a -0 weight zeroes its factor contribution (5·-0 + 20·1 = 20)', () => {
+	it('zeroes factor contribution on a -0 weight', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('a', 5, { weight: -0 }),
@@ -1414,7 +1414,7 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(20)
 	})
 
-	it('fractional priorities sort ascending (0.1 before 0.5)', () => {
+	it('sorts fractional priorities in ascending order', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('high', 1, { priority: 0.5 }),
@@ -1428,7 +1428,7 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 		expect(lowAt).toBeLessThan(highAt)
 	})
 
-	it('a NaN priority neither throws nor drops a factor — both still apply', () => {
+	it('applies all factors without throwing when a priority is NaN', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createStaticFactor('normal', 1, { priority: 5 }),
@@ -1443,7 +1443,7 @@ describe('QuantitativeReasoner — weight & priority extremes', () => {
 })
 
 describe('QuantitativeReasoner — sparse range sources', () => {
-	it('a sparse ranges array is a malformed factor, refused and never read past its holes (twice)', () => {
+	it('refuses sparse ranges arrays without reading past holes', () => {
 		const first = evaluateSparseRanges()
 		expect(first).toEqual([{ cause: 'definition', group: 'g1', factor: 'f1' }])
 		const second = evaluateSparseRanges()
@@ -1452,7 +1452,7 @@ describe('QuantitativeReasoner — sparse range sources', () => {
 })
 
 describe('QuantitativeReasoner — sparse groups & factors arrays', () => {
-	it('a sparse groups array aggregates the present groups, and refuses', () => {
+	it('aggregates present entries in a sparse groups array and refuses', () => {
 		const groups = sparse<FactorGroup>(3, [
 			[0, createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10)])],
 			[2, createFactorGroup('g2', 'sum', [createStaticFactor('f2', 20)])],
@@ -1466,7 +1466,7 @@ describe('QuantitativeReasoner — sparse groups & factors arrays', () => {
 		expect(result.refusals).toEqual([{ cause: 'definition', index: 1 }])
 	})
 
-	it('a sparse factors array aggregates the present factors, and refuses', () => {
+	it('aggregates present entries in a sparse factors array and refuses', () => {
 		const factors = sparse<Factor>(3, [
 			[0, createStaticFactor('f1', 10)],
 			[2, createStaticFactor('f2', 20)],
@@ -1492,7 +1492,7 @@ describe('QuantitativeReasoner — what a factor carries', () => {
 		]),
 	])
 
-	it('the checks of an applied factor, with no value read for a static source', () => {
+	it('records checks on applied factors without reading values for static sources', () => {
 		const result = expectQuantitative(reasoner.reason({ age: 20, state: 'CA' }, definition))
 		expect(result.groups[0]?.factors).toEqual([
 			{
@@ -1508,7 +1508,7 @@ describe('QuantitativeReasoner — what a factor carries', () => {
 		expect(Object.keys(result.groups[0]?.factors[0] ?? {})).not.toContain('actual')
 	})
 
-	it('the checks of a gated factor, and a fallback beside the value it stood in for', () => {
+	it('records checks on gated factors alongside fallback substitutions', () => {
 		const result = expectQuantitative(reasoner.reason({ age: 10, state: 'NY' }, definition))
 		expect(result.success).toBe(true)
 		expect(result.groups[0]?.factors).toEqual([
@@ -1523,7 +1523,7 @@ describe('QuantitativeReasoner — what a factor carries', () => {
 		])
 	})
 
-	it('a factor that declared no checks carries none', () => {
+	it('emits no check results for factors declaring no checks', () => {
 		const empty = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g', 'sum', [createStaticFactor('flat', 1, { checks: [] })]),
 		])
@@ -1548,7 +1548,7 @@ describe('QuantitativeReasoner — an injected evaluator that contradicts its co
 		['a result with no state', [{ actual: 5 }]],
 		['a result that is no record', [null]],
 		['no batch at all', undefined],
-	])('%s is malformed, with its factor and its group', (_label, answers) => {
+	])('refuses %s as malformed with factor and group context', (_label, answers) => {
 		const evaluator = createBatchEvaluator(() => answers)
 		const injected = new QuantitativeReasoner({ evaluator })
 		const result = expectQuantitative(injected.reason({ a: 5 }, definition))
@@ -1557,7 +1557,7 @@ describe('QuantitativeReasoner — an injected evaluator that contradicts its co
 		expect(result.value).toBe(1)
 	})
 
-	it('a throw is thrown, with the message it threw', () => {
+	it('surfaces a thrown evaluator error as thrown with its message', () => {
 		const evaluator = createBatchEvaluator(() => {
 			throw new Error('batch read failed')
 		})
@@ -1570,7 +1570,7 @@ describe('QuantitativeReasoner — an injected evaluator that contradicts its co
 		expect(result.value).toBe(1)
 	})
 
-	it('an aggregator that throws refuses its group, and the definition', () => {
+	it('refuses group and definition when an aggregator throws', () => {
 		const injected = new QuantitativeReasoner({ aggregator: THROWING_AGGREGATOR })
 		const result = expectQuantitative(injected.reason({ a: 5 }, definition))
 		expect(result.refusals).toEqual([
@@ -1584,7 +1584,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 	it.each<readonly [string, unknown, object]>([
 		['a null factor', null, { index: 0 }],
 		['a factor with no id', { name: 'f', source: { origin: 'static', value: 1 } }, { index: 0 }],
-	])('%s', (_label, factor, located) => {
+	])('refuses malformed factor %s', (_label, factor, located) => {
 		const result = runUncheckedFactor(factor)
 		expect(result.success).toBe(false)
 		expect(result.faults).toEqual([])
@@ -1613,7 +1613,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		['a priority of text', { priority: '1' }],
 		['an enabled that is no boolean', { enabled: 'no' }],
 		['a required that is no boolean', { required: 'no' }],
-	])('%s', (_label, part) => {
+	])('refuses malformed factor field %s', (_label, part) => {
 		const result = runUncheckedFactor({ ...createStaticFactor('f', 1), ...part }, 'average')
 		expect(result.success).toBe(false)
 		expect(result.faults).toEqual([])
@@ -1627,7 +1627,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		['null', null],
 		['an array', []],
 		['a boolean', true],
-	])('a band whose bounds is %s is no catch-all', (_label, bounds) => {
+	])('refuses a range band whose bounds is %s instead of catching all', (_label, bounds) => {
 		const ranges = [
 			{ bounds, value: 3 },
 			{ bounds: { minimum: 51 }, value: 1 },
@@ -1638,7 +1638,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g', factor: 'f' }])
 	})
 
-	it('an aggregation that is no text is a definition, and one that is text is an operator', () => {
+	it('classifies non-text aggregation as definition refusal and unknown text as operator refusal', () => {
 		const plain = createStaticFactor('f', 1)
 		for (const aggregation of [null, [], {}, 7, true]) {
 			expect(runUncheckedFactor(plain, aggregation).refusals).toEqual([
@@ -1661,7 +1661,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		['precision', '2'],
 		['precision', null],
 		['name', undefined],
-	])('a definition whose %s is %o', (member, value) => {
+	])('refuses a quantitative definition whose %s is %o', (member, value) => {
 		const definition = {
 			...createQuantitativeDefinition('d', 'd', [
 				createFactorGroup('g', 'sum', [createStaticFactor('f', 1)]),
@@ -1680,7 +1680,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		['strict', 'no'],
 		['enabled', 'no'],
 		['name', 7],
-	])('a group whose %s is %o', (member, value) => {
+	])('refuses a group whose %s is %o', (member, value) => {
 		const group = {
 			...createFactorGroup('g', 'sum', [createStaticFactor('f', 1)]),
 			[member]: value,
@@ -1692,7 +1692,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		expect(result.refusals).toEqual([{ cause: 'definition', group: 'g' }])
 	})
 
-	it('a number that is not finite still reaches the cause that names it', () => {
+	it('routes non-finite numbers to their named refusal cause', () => {
 		const nan = runUncheckedFactor(createStaticFactor('f', Number.NaN))
 		expect(nan.refusals.map((refusal) => refusal.cause)).toEqual(['value'])
 		const open = { ...createStaticFactor('f', 1), bounds: { maximum: Number.POSITIVE_INFINITY } }
@@ -1702,7 +1702,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 	it.each<readonly [string, unknown, object]>([
 		['factors that are no list', { id: 'g', factors: 'ab' }, { group: 'g' }],
 		['a group with no id', { factors: [] }, { index: 0 }],
-	])('%s', (_label, group, located) => {
+	])('refuses malformed group %s', (_label, group, located) => {
 		const definition = {
 			reasoning: 'quantitative',
 			id: 'd',
@@ -1716,7 +1716,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 		expect(result.refusals).toEqual([{ cause: 'definition', ...located }])
 	})
 
-	it('a factor that passed its guard and throws refuses alone', () => {
+	it('isolates a post-guard factor throw to that factor refusal alone', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g', 'sum', [createHostileFactor(), createStaticFactor('kept', 1)]),
 		])
@@ -1731,7 +1731,7 @@ describe('QuantitativeReasoner — a part that cannot run refuses, and is never 
 describe('QuantitativeReasoner — an operator the engine does not know', () => {
 	const plain = createStaticFactor('f', 1)
 
-	it('a check, with its field', () => {
+	it('reports unknown check operator with its field path', () => {
 		const checks = [{ field: 'a', operator: 'odd', value: 1 }]
 		const result = runUncheckedFactor({ ...plain, checks })
 		expect(result.faults).toEqual([])
@@ -1740,14 +1740,14 @@ describe('QuantitativeReasoner — an operator the engine does not know', () => 
 		])
 	})
 
-	it('a transform', () => {
+	it('reports unknown transform operator', () => {
 		const result = runUncheckedFactor({ ...plain, transforms: [{ operation: 'cube' }] })
 		expect(result.refusals).toEqual([
 			{ cause: 'operator', group: 'g', factor: 'f', operator: 'cube', actual: Number.NaN },
 		])
 	})
 
-	it('an aggregation, of a group and of the definition', () => {
+	it('reports unknown group and definition aggregation operators', () => {
 		expect(runUncheckedFactor(plain, 'median').refusals[0]).toEqual({
 			cause: 'operator',
 			group: 'g',
@@ -1765,13 +1765,13 @@ describe('QuantitativeReasoner — a field source refuses what it cannot read', 
 		createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'when')]),
 	])
 
-	it('a Date field value does not coerce to a timestamp', () => {
+	it('rejects a Date field value without coercing it to a timestamp', () => {
 		const result = expectQuantitative(reasoner.reason({ when: new Date(2020, 0, 1) }, definition))
 		expect(result.success).toBe(false)
 		expect(result.faults.map((fault) => fault.path)).toEqual(['when'])
 	})
 
-	it('a non-numeric string field value refuses', () => {
+	it('refuses a non-numeric string field value', () => {
 		const result = expectQuantitative(reasoner.reason({ when: 'not-a-number' }, definition))
 		expect(result.success).toBe(false)
 		expect(result.faults.map((fault) => fault.path)).toEqual(['when'])
@@ -1779,7 +1779,7 @@ describe('QuantitativeReasoner — a field source refuses what it cannot read', 
 })
 
 describe('QuantitativeReasoner — a lookup key is a string, a finite number, or a boolean', () => {
-	it('an array field value refuses, even with a table key its text would hit', () => {
+	it('refuses an array field value even when its text matches a lookup key', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
 				createLookupFactor('f1', 'code', { '1,2': 77 }, { fallback: -1 }),
@@ -1790,7 +1790,7 @@ describe('QuantitativeReasoner — a lookup key is a string, a finite number, or
 		expect(result.faults.map((fault) => fault.path)).toEqual(['code'])
 	})
 
-	it('a plain-object field value refuses — pin both the table hit and the miss', () => {
+	it('refuses a plain-object field value on both table hit and miss paths', () => {
 		const hitTable = { '[object Object]': 88 }
 		const hitDefinition = createQuantitativeDefinition('d', 'd', [
 			createFactorGroup('g1', 'sum', [
@@ -1830,7 +1830,7 @@ describe('QuantitativeReasoner — large lookup table (2000 keys, TRICKY_KEYS mi
 })
 
 describe('QuantitativeReasoner — precision drift then roundTo', () => {
-	it('1000 factors of 0.1 drift below 100 raw, but the definition value rounds to EXACTLY 100', () => {
+	it('rounds 1000 factors of 0.1 from raw drift to exactly 100 at definition level', () => {
 		const factors = repeatValue(1000, 0.1).map((value, index) =>
 			createStaticFactor(`f${index}`, value),
 		)
@@ -1866,7 +1866,7 @@ describe('QuantitativeReasoner — scale: 300 groups × 30 factors, arithmetic s
 })
 
 describe('QuantitativeReasoner — empty min/max aggregate over unapplied groups', () => {
-	it('a minimum definition over only-unapplied groups is a NaN finite error', () => {
+	it('reports NaN finite error for a minimum definition over unapplied groups only', () => {
 		// The group exists but its sole factor is gated out, so zero groups apply and
 		// the minimum aggregation signals "no data" with NaN.
 		const definition = createQuantitativeDefinition(
@@ -1893,7 +1893,7 @@ describe('QuantitativeReasoner — builder build() output passed to supports/val
 		createFactorGroup('g1', 'sum', [createFieldFactor('age', 'age')]),
 	])
 
-	it('a built definition + built subject behave identically to the same data written inline (run twice)', () => {
+	it('evaluates built definitions and subjects identically to inline equivalents', () => {
 		const builtDefinition = createDefinitionBuilder(definition).build()
 		const builtSubject = createSubjectBuilder({ id: 's1', age: 25 }).build()
 
@@ -1907,7 +1907,7 @@ describe('QuantitativeReasoner — builder build() output passed to supports/val
 		expect(reasoner.reason(builtSubject, builtDefinition)).toEqual(builtResult)
 	})
 
-	it('a mixed batch of plain and built subject payloads mapped through reason() individually produces equal-length, positionally correct results', () => {
+	it('maps mixed plain and built payloads to positionally identical results', () => {
 		const builtDefinition = createDefinitionBuilder(definition).build()
 		const builtSubject = createSubjectBuilder({ id: 's2', age: 2 }).build()
 		const subjects = [{ age: 1 }, builtSubject]

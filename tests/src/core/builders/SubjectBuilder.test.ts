@@ -35,7 +35,7 @@ describe('SubjectBuilder — set / field / fields round-trip', () => {
 		expect(subject.fields()).toEqual({ id: 's1', age: 40 })
 	})
 
-	it('set is id-agnostic at the helper level but the entity method throws on "id"', () => {
+	it('accepts id in the helper set while refusing it on the entity method', () => {
 		const subject = createSubjectBuilder({ id: 's1', age: 30 })
 		const error = captureError(() => subject.set('id', 'other'))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
@@ -46,7 +46,7 @@ describe('SubjectBuilder — set / field / fields round-trip', () => {
 })
 
 describe('SubjectBuilder — remove', () => {
-	it('the array-first overload removes many keys and returns true only when all existed', () => {
+	it('removes many keys with the array-first overload and returns true only when all existed', () => {
 		const seed = deepFreeze<Subject>({ id: 's1', age: 30, name: 'Alice', extra: true })
 
 		const [first, second] = runTwice(() => runRemoveScenario(seed))
@@ -60,14 +60,14 @@ describe('SubjectBuilder — remove', () => {
 		expect(subject.build()).toEqual({ id: 's1', name: 'Alice', extra: true })
 	})
 
-	it('the single-key overload removes one key and returns whether it existed', () => {
+	it('removes one key with the single-key overload and returns whether it existed', () => {
 		const subject = createSubjectBuilder({ id: 's1', age: 30 })
 		expect(subject.remove('age')).toBe(true)
 		expect(subject.remove('age')).toBe(false)
 		expect(subject.build()).toEqual({ id: 's1' })
 	})
 
-	it('the no-argument overload removes every field in key order and refuses a destroyed builder', () => {
+	it('removes every field in key order with no arguments and refuses a destroyed builder', () => {
 		const subject = createSubjectBuilder({ second: 2, first: 1, third: 3 })
 		const events = createRecorders<SubjectBuilderEventMap, 'remove'>(subject.emitter, ['remove'])
 
@@ -83,7 +83,7 @@ describe('SubjectBuilder — remove', () => {
 		expect(error.message).toBe('SubjectBuilder has been destroyed')
 	})
 
-	it('removing "id" throws MISMATCH and leaves the id intact', () => {
+	it('throws MISMATCH when removing "id" and leaves the id intact', () => {
 		const subject = createSubjectBuilder({ id: 's1', age: 30 })
 		const error = captureError(() => subject.remove('id'))
 		if (!isReasonError(error)) throw new Error('expected a ReasonError')
@@ -142,7 +142,7 @@ describe('SubjectBuilder — repeat', () => {
 })
 
 describe('SubjectBuilder — emitter event pins per verb', () => {
-	it('set / remove / merge / clear each carry the documented payload', () => {
+	it('carries the documented payload on set, remove, merge, and clear events', () => {
 		const subject = createSubjectBuilder({ id: 's1', age: 30 })
 		const events = createRecorders<SubjectBuilderEventMap, 'set' | 'remove' | 'merge' | 'clear'>(
 			subject.emitter,
@@ -162,7 +162,7 @@ describe('SubjectBuilder — emitter event pins per verb', () => {
 })
 
 describe('SubjectBuilder — destroy', () => {
-	it('DESTROYED: every method throws afterwards (except emitter/destroy)', () => {
+	it('throws DESTROYED from every method afterwards except emitter and destroy', () => {
 		const subject = createSubjectBuilder({ id: 's1', age: 30 })
 		subject.destroy()
 
@@ -186,7 +186,7 @@ describe('SubjectBuilder — destroy', () => {
 })
 
 describe('SubjectBuilder — build determinism', () => {
-	it('build() returns a fresh, deep-equal snapshot on every call', () => {
+	it('returns a fresh deep-equal snapshot from build() on every call', () => {
 		const subject = createSubjectBuilder({ id: 's1', age: 30 })
 		subject.set('name', 'Alice')
 
@@ -199,7 +199,7 @@ describe('SubjectBuilder — build determinism', () => {
 })
 
 describe('SubjectBuilder — id defaulting, requirement, and seed protection', () => {
-	it('id defaults to seed.id, and an options.id overrides it', () => {
+	it('defaults id to seed.id and lets options.id override it', () => {
 		const seed = { id: 's1', age: 30 }
 		expect(createSubjectBuilder(seed).id).toBe('s1')
 		expect(createSubjectBuilder(seed, { id: 'custom' }).id).toBe('custom')
@@ -232,7 +232,7 @@ describe('SubjectBuilder — id defaulting, requirement, and seed protection', (
 		expect(subject.id).toBeUndefined()
 	})
 
-	it('a non-string seed.id never leaks an "id" key into build()', () => {
+	it('never leaks an "id" key into build() from a non-string seed.id', () => {
 		const subject = createSubjectBuilder({ id: 42, age: 1 })
 		expect(subject.id).toBeUndefined()
 		const built = subject.build()
@@ -240,7 +240,7 @@ describe('SubjectBuilder — id defaulting, requirement, and seed protection', (
 		expect(built).toEqual({ age: 1 })
 	})
 
-	it('merging an id-carrying subject into an anonymous builder never leaks an "id" key', () => {
+	it('never leaks an "id" key when merging an id-carrying subject into an anonymous builder', () => {
 		const subject = createSubjectBuilder({ age: 30 })
 		subject.merge({ id: 's1', name: 'Alice' })
 		const built = subject.build()
@@ -248,7 +248,7 @@ describe('SubjectBuilder — id defaulting, requirement, and seed protection', (
 		expect(built).toEqual({ age: 30, name: 'Alice' })
 	})
 
-	it('repeat() on an anonymous builder never leaks an "id" key', () => {
+	it('never leaks an "id" key from repeat() on an anonymous builder', () => {
 		const subject = createSubjectBuilder({ age: 30 })
 		const clones = subject.repeat(2)
 		for (const clone of clones) expect(Object.hasOwn(clone, 'id')).toBe(false)
@@ -271,7 +271,7 @@ describe('SubjectBuilder — id defaulting, requirement, and seed protection', (
 })
 
 describe('SubjectBuilder — brand soundness', () => {
-	it('a plain record forging a build() field does NOT narrow as a SubjectBuilder', () => {
+	it('rejects a plain record forging a build() field as a SubjectBuilder', () => {
 		const forged: unknown = createUnbrandedBuilder()
 		expect(isSubjectBuilder(forged)).toBe(false)
 	})

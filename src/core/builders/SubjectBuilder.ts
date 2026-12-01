@@ -54,7 +54,7 @@ import { ReasonError } from '../errors.js'
  * ```
  */
 export class SubjectBuilder implements SubjectBuilderInterface {
-	readonly [SUBJECT_BUILDER_BRAND]: true = true
+	readonly [SUBJECT_BUILDER_BRAND] = true
 	readonly #id: string | undefined
 	readonly #emitter: Emitter<SubjectBuilderEventMap>
 	#subject: Subject

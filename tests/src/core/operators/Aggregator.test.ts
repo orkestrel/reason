@@ -145,7 +145,7 @@ describe('Aggregator — average', () => {
 		expect(aggregator.aggregate([10, 20], 'average', [1, 3])).toBe(17.5)
 	})
 
-	it('equal weights reduce to the plain mean', () => {
+	it('reduces equal weights to the plain mean', () => {
 		expect(aggregator.aggregate([10, 20, 30], 'average', [1, 1, 1])).toBe(20)
 	})
 
@@ -157,11 +157,11 @@ describe('Aggregator — average', () => {
 		expect(aggregator.aggregate([10, 20, 30], 'average', [1, 2])).toBeNaN()
 	})
 
-	it('a dominant weight pulls the mean to its value (exact FP)', () => {
+	it('pulls the mean toward a dominant weight in exact floating point', () => {
 		expect(aggregator.aggregate([100, 0], 'average', [100, 1])).toBe(10000 / 101)
 	})
 
-	it('a huge weight approaches its value (exact FP)', () => {
+	it('approaches a huge-weight value in exact floating point', () => {
 		expect(aggregator.aggregate([100, 0], 'average', [1000000, 1])).toBe(100000000 / 1000001)
 	})
 
@@ -169,7 +169,7 @@ describe('Aggregator — average', () => {
 		expect(aggregator.aggregate([10, 20], 'average', [-1, 2])).toBe(30)
 	})
 
-	it('identical values average to that value; all-zero values weight to 0', () => {
+	it('averages identical values to that value and weights all-zero values to 0', () => {
 		expect(aggregator.aggregate([5, 5, 5], 'average')).toBe(5)
 		expect(aggregator.aggregate([0, 0], 'average', [3, 7])).toBe(0)
 	})
@@ -197,7 +197,7 @@ describe('Aggregator — minimum', () => {
 		expect(aggregator.aggregate([], 'minimum')).toBeNaN()
 	})
 
-	it('handles negatives, singles, and identical values', () => {
+	it('aggregates negatives, singles, and identical values', () => {
 		expect(aggregator.aggregate([-3, -1, -5], 'minimum')).toBe(-5)
 		expect(aggregator.aggregate([42], 'minimum')).toBe(42)
 		expect(aggregator.aggregate([5, 5, 5], 'minimum')).toBe(5)
@@ -233,7 +233,7 @@ describe('Aggregator — maximum', () => {
 		expect(aggregator.aggregate([], 'maximum')).toBeNaN()
 	})
 
-	it('handles negatives, singles, and identical values', () => {
+	it('aggregates negatives, singles, and identical values', () => {
 		expect(aggregator.aggregate([-3, -1, -5], 'maximum')).toBe(-1)
 		expect(aggregator.aggregate([42], 'maximum')).toBe(42)
 		expect(aggregator.aggregate([5, 5, 5], 'maximum')).toBe(5)
@@ -261,14 +261,14 @@ describe('Aggregator — maximum', () => {
 })
 
 describe('Aggregator — edge cases', () => {
-	it('an unknown aggregation has no answer, for empty and populated arrays alike (never throws)', () => {
+	it('returns NaN for an unknown aggregation on empty and populated arrays without throwing', () => {
 		expect(invokeUnchecked<number>(aggregator, aggregator.aggregate, [[], 'unknown'])).toBeNaN()
 		expect(
 			invokeUnchecked<number>(aggregator, aggregator.aggregate, [[1, 2, 3], 'unknown']),
 		).toBeNaN()
 	})
 
-	it('handles 10000 ones across every aggregation', () => {
+	it('aggregates 10000 ones across every aggregation', () => {
 		const ones = Array.from({ length: 10000 }, () => 1)
 		expect(aggregator.aggregate(ones, 'sum')).toBe(10000)
 		expect(aggregator.aggregate(ones, 'product')).toBe(1)
@@ -314,7 +314,7 @@ describe('Aggregator — pairwise-reduce min/max (no spread RangeError)', () => 
 })
 
 describe('Aggregator — safe-integer accumulation', () => {
-	it('a running sum that crosses 2^53 yields the real lossy IEEE result', () => {
+	it('yields the real lossy IEEE result when a running sum crosses 2^53', () => {
 		// MAX_SAFE + 1 = 2^53; each further +1 rounds back to 2^53 (round-to-even).
 		expect(aggregator.aggregate([Number.MAX_SAFE_INTEGER, 1, 1], 'sum')).toBe(9007199254740992)
 		expect(aggregator.aggregate([Number.MAX_SAFE_INTEGER, 1, 1, 1, 1], 'sum')).toBe(
@@ -328,12 +328,12 @@ describe('Aggregator — safe-integer accumulation', () => {
 })
 
 describe('Aggregator — signed zero', () => {
-	it('a product with a lone -0 factor stays -0; a negative factor flips it to +0', () => {
+	it('keeps -0 in a lone-factor product and flips it to +0 with a negative factor', () => {
 		expect(Object.is(aggregator.aggregate([-0, 5], 'product'), -0)).toBe(true)
 		expect(Object.is(aggregator.aggregate([-1, -0], 'product'), 0)).toBe(true)
 	})
 
-	it('minimum keeps -0 below +0, maximum keeps +0 above -0 (Math.min/max sign rules)', () => {
+	it('keeps -0 below +0 in minimum and +0 above -0 in maximum', () => {
 		expect(Object.is(aggregator.aggregate([-0, 0], 'minimum'), -0)).toBe(true)
 		expect(Object.is(aggregator.aggregate([-0, 0], 'maximum'), 0)).toBe(true)
 		expect(Object.is(aggregator.aggregate([-0, -0], 'minimum'), -0)).toBe(true)
@@ -342,66 +342,66 @@ describe('Aggregator — signed zero', () => {
 })
 
 describe('Aggregator — weighted product exponent edge cases', () => {
-	it('a -1 weight inverts its value (v^-1)', () => {
+	it('inverts a value under a -1 exponent weight', () => {
 		expect(aggregator.aggregate([2], 'product', [-1])).toBe(0.5)
 		expect(aggregator.aggregate([2, 4], 'product', [-1, -1])).toBe(0.125)
 	})
 
-	it('a fractional weight over a negative value is NaN (Math.pow of a negative base)', () => {
+	it('returns NaN for a fractional weight over a negative value', () => {
 		expect(aggregator.aggregate([-4], 'product', [0.5])).toBeNaN()
 	})
 
-	it('a 0 weight neutralizes its value to 1 (v^0)', () => {
+	it('neutralizes a value to 1 under a 0 exponent weight', () => {
 		expect(aggregator.aggregate([5, 7], 'product', [0, 0])).toBe(1)
 		expect(aggregator.aggregate([5, 7], 'product', [0, 1])).toBe(7)
 	})
 })
 
 describe('Aggregator — extreme weights', () => {
-	it('a NaN weight poisons a weighted sum', () => {
+	it('propagates NaN in a weighted sum when a weight is NaN', () => {
 		expect(aggregator.aggregate([1, 2], 'sum', [Number.NaN, 1])).toBeNaN()
 	})
 
-	it('an infinite weight drives a weighted sum to Infinity', () => {
+	it('drives a weighted sum to Infinity on an infinite weight', () => {
 		expect(aggregator.aggregate([1, 2], 'sum', [Number.POSITIVE_INFINITY, 1])).toBe(
 			Number.POSITIVE_INFINITY,
 		)
 	})
 
-	it('a -0 exponent weight neutralizes a product factor to 1 (v^-0 = 1)', () => {
+	it('neutralizes a product factor to 1 under a -0 exponent weight', () => {
 		expect(aggregator.aggregate([5], 'product', [-0])).toBe(1)
 	})
 
-	it('a -0 sum weight is washed to +0 by the additive-identity accumulator seed', () => {
+	it('washes a -0 sum weight to +0 through the additive accumulator seed', () => {
 		// 5 × -0 = -0, but the reduce seed 0 makes 0 + (-0) = +0 — the sign is lost.
 		expect(Object.is(aggregator.aggregate([5], 'sum', [-0]), 0)).toBe(true)
 	})
 })
 
 describe('Aggregator — weighted average sign & negative totals', () => {
-	it('a single negative weight preserves the value (weightedSum / weight)', () => {
+	it('preserves the value under a single negative weight', () => {
 		expect(aggregator.aggregate([5], 'average', [-1])).toBe(5)
 		expect(aggregator.aggregate([-10], 'average', [-2])).toBe(-10)
 	})
 
-	it('uniformly negative weights reduce to the plain mean', () => {
+	it('reduces uniformly negative weights to the plain mean', () => {
 		expect(aggregator.aggregate([10, 20], 'average', [-1, -1])).toBe(15)
 	})
 })
 
 describe('Aggregator — catastrophic cancellation & precision', () => {
-	it('a large-then-cancel sum loses the small addend (real IEEE cancellation)', () => {
+	it('loses the small addend in a large-then-cancel sum under IEEE rounding', () => {
 		// (1e16 + 1) rounds to 1e16 (ulp = 2 there), then + (-1e16) = 0 — the 1 vanishes.
 		expect(aggregator.aggregate([1e16, 1, -1e16], 'sum')).toBe(0)
 	})
 
-	it('an EPSILON-scale addend survives at 1 but a half-EPSILON one rounds away', () => {
+	it('keeps an EPSILON-scale addend at 1 while rounding half-EPSILON away', () => {
 		expect(aggregator.aggregate([1, Number.EPSILON], 'sum')).toBe(1 + Number.EPSILON)
 		// EPSILON / 2 is below one ulp at 1.0, so it rounds off entirely.
 		expect(aggregator.aggregate([1, Number.EPSILON / 2], 'sum')).toBe(1)
 	})
 
-	it('duplicate extrema return the correct value regardless of position', () => {
+	it('returns the expected extremum when duplicate extrema appear at any position', () => {
 		expect(aggregator.aggregate([3, 1, 1, 5], 'minimum')).toBe(1)
 		expect(aggregator.aggregate([5, 9, 9, 2], 'maximum')).toBe(9)
 	})
