@@ -633,11 +633,14 @@ describe('SymbolicReasoner — error containment & precision', () => {
 		expect(result.solutions.sum).toBe(3)
 	})
 
-	it('traces no equations to solve and succeeds on an empty equation list', () => {
-		const result = expectSymbolic(reasoner.reason({}, createSymbolicDefinition('d', 'd', [])))
-		expect(result.success).toBe(true)
+	it('traces no equations to solve and refuses on an empty equation list', () => {
+		const definition = createSymbolicDefinition('d', 'd', [])
+		expect(reasoner.validate(definition).valid).toBe(false)
+		const result = expectSymbolic(reasoner.reason({}, definition))
+		expect(result.success).toBe(false)
 		expect(result.solutions).toEqual({})
 		expect(result.trace).toContain('No equations to solve')
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 })
 
@@ -1237,7 +1240,9 @@ describe('SymbolicReasoner — bindings, and the variables that stay unbound', (
 	})
 
 	it('refuses as thrown when reading a subject throws', () => {
-		const definition = createSymbolicDefinition('d', 'd', [])
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation('e1', createVariable('y'), createConstant(1), 'y'),
+		])
 		const result = expectSymbolic(reasoner.reason(HOSTILE_VALUE, definition))
 		expect(result.refusals).toEqual([{ cause: 'thrown', message: 'boom' }])
 	})
@@ -1526,6 +1531,35 @@ describe('SymbolicReasoner — pre-bound target rebinding', () => {
 		// right side (3 + 4 = 7) is evaluated directly and rebinds the target.
 		expect(result.solutions).toEqual({ x: 7 })
 	})
+
+	it('refuses an unread malformed left side when the target is pre-bound', () => {
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation('e1', createOperation('add', createVariable('x')), createConstant(10), 'x'),
+		])
+		expect(reasoner.validate(definition).valid).toBe(false)
+		const result = expectSymbolic(reasoner.reason({ x: 5 }, definition))
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', equation: 'e1' }])
+	})
+
+	it('refuses an unread unknown operator on the left side when the target is pre-bound', () => {
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				invokeUnchecked<ReturnType<typeof createOperation>>(undefined, createOperation, [
+					'modulo',
+					createVariable('x'),
+					createConstant(2),
+				]),
+				createConstant(10),
+				'x',
+			),
+		])
+		expect(reasoner.validate(definition).valid).toBe(false)
+		const result = expectSymbolic(reasoner.reason({ x: 5 }, definition))
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'operator', equation: 'e1', operator: 'modulo' }])
+	})
 })
 
 describe('SymbolicReasoner — deep invertible isolation (750-peel)', () => {
@@ -1641,5 +1675,23 @@ describe('SymbolicReasoner — assignment before trace failure', () => {
 		expect(readFaultTexts(result)).toEqual(['x: missing; expected number'])
 		expect(result.success).toBe(false)
 		expect(reads.calls).toEqual([[]])
+	})
+
+	it('refuses callable function equations passed to reason() alongside validate()', () => {
+		const equation = createEquation('e1', createVariable('x'), createConstant(5), 'x')
+		const fnEquation = Object.assign(() => 0, {
+			id: equation.id,
+			left: equation.left,
+			right: equation.right,
+			target: equation.target,
+		})
+		const result = expectSymbolic(
+			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
+				{},
+				{ reasoning: 'symbolic', id: 'd', name: 'd', variables: {}, equations: [fnEquation] },
+			]),
+		)
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', index: 0 }])
 	})
 })

@@ -247,9 +247,9 @@ describe('QuantitativeReasoner — reason (core pipeline)', () => {
 		expect(expectQuantitative(reasoner.reason({}, definition)).value).toBe(50)
 	})
 
-	it('refuses a missing field and names it, and a field source cannot use a fallback', () => {
+	it('refuses a missing field and names it', () => {
 		const definition = createQuantitativeDefinition('d', 'd', [
-			createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'missing', { fallback: 25 })]),
+			createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'missing')]),
 		])
 		const result = expectQuantitative(reasoner.reason({}, definition))
 		expect(result.value).toBe(0)
@@ -257,9 +257,28 @@ describe('QuantitativeReasoner — reason (core pipeline)', () => {
 		expect(result.refusals).toEqual([])
 		expect(readFaultTexts(result)).toEqual(['missing: missing; expected number'])
 		expect(result.faults.map((fault) => fault.path)).toEqual(['missing'])
-		expect(reasoner.validate(definition).errors).toEqual([
+	})
+
+	it('refuses a fallback on a static or field source to match validate', () => {
+		const fieldFactor = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g1', 'sum', [createFieldFactor('f1', 'missing', { fallback: 25 })]),
+		])
+		const fieldResult = expectQuantitative(reasoner.reason({ missing: 10 }, fieldFactor))
+		expect(reasoner.validate(fieldFactor).errors).toEqual([
 			'Factor "f1": a "field" source cannot use a fallback',
 		])
+		expect(fieldResult.success).toBe(false)
+		expect(fieldResult.refusals).toEqual([{ cause: 'definition', group: 'g1', factor: 'f1' }])
+
+		const staticFactor = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g1', 'sum', [createStaticFactor('f1', 10, { fallback: 25 })]),
+		])
+		const staticResult = expectQuantitative(reasoner.reason({}, staticFactor))
+		expect(reasoner.validate(staticFactor).errors).toEqual([
+			'Factor "f1": a "static" source cannot use a fallback',
+		])
+		expect(staticResult.success).toBe(false)
+		expect(staticResult.refusals).toEqual([{ cause: 'definition', group: 'g1', factor: 'f1' }])
 	})
 
 	it('produces a non-empty trace with the pipeline formats', () => {
@@ -1740,6 +1759,52 @@ describe('QuantitativeReasoner — an operator the engine does not know', () => 
 		])
 	})
 
+	it.each<
+		readonly [
+			string,
+			NonNullable<Factor['checks']>,
+			Record<string, unknown>,
+			Record<string, unknown>,
+		]
+	>([
+		[
+			'empty any beside an unmet check',
+			[createCheck('age', 'from', 18), createCheck('tier', 'any', [])],
+			{ age: 10, tier: 'gold' },
+			{ cause: 'definition', group: 'g', factor: 'f' },
+		],
+		[
+			'invalid between bounds beside an unmet check',
+			[createCheck('age', 'from', 18), createCheck('score', 'between', [10, 5])],
+			{ age: 10, score: 7 },
+			{ cause: 'definition', group: 'g', factor: 'f' },
+		],
+		[
+			'unknown operator beside an unmet check',
+			[
+				createCheck('age', 'from', 18),
+				invokeUnchecked<ReturnType<typeof createCheck>>(undefined, createCheck, ['a', 'odd', 1]),
+			],
+			{ age: 10 },
+			{ cause: 'operator', group: 'g', factor: 'f', operator: 'odd', field: 'a' },
+		],
+		[
+			'standalone empty any check',
+			[createCheck('tier', 'any', [])],
+			{ tier: 'gold' },
+			{ cause: 'definition', group: 'g', factor: 'f' },
+		],
+	])('refuses malformed sibling or standalone check %s', (_label, checks, subject, refusal) => {
+		const definition = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g', 'sum', [createStaticFactor('f', 1, { checks })]),
+		])
+		expect(reasoner.validate(definition).valid).toBe(false)
+		const result = expectQuantitative(reasoner.reason(subject, definition))
+		expect(result.success).toBe(false)
+		expect(result.faults).toEqual([])
+		expect(result.refusals).toEqual([refusal])
+	})
+
 	it('reports unknown transform operator', () => {
 		const result = runUncheckedFactor({ ...plain, transforms: [{ operation: 'cube' }] })
 		expect(result.refusals).toEqual([
@@ -1917,5 +1982,13 @@ describe('QuantitativeReasoner — builder build() output passed to supports/val
 			reasoner.reason(builtSubject, definition),
 		]
 		expect(results).toEqual(expected)
+	})
+})
+
+describe('QuantitativeReasoner — malformed factor with fallback and non-object source', () => {
+	it('refuses cleanly with a definition refusal instead of throwing TypeError', () => {
+		const result = runUncheckedFactor({ id: 'bad', fallback: 1, source: null })
+		expect(result.success).toBe(false)
+		expect(result.refusals).toContainEqual({ cause: 'definition', group: 'g', factor: 'bad' })
 	})
 })

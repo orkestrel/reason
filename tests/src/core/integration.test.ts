@@ -27,6 +27,7 @@ import {
 	sweepMembers,
 } from '../../setup.js'
 import * as barrel from '@src/core'
+import type { Definition, Subject } from '@src/core'
 import {
 	createAggregator,
 	createAtom,
@@ -347,14 +348,11 @@ describe('reasons — a member its type does not allow never runs', () => {
 		expect(counts).toContainEqual([run.name, accepted, swept.length - accepted])
 	})
 
-	it('refuses as a definition in one place where validate accepts a premissless deduction', () => {
+	it('agrees between validate() and reason() across every swept member', () => {
 		const disputed = SWEPT_RUNS.flatMap((run) =>
 			sweepMembers(run).filter((member) => member.disputed),
 		)
-		expect(disputed.map(({ path, replacement }) => [path, replacement])).toEqual([
-			['deductions.0.premises', 'an array'],
-			['deductions.0.premises', 'an array'],
-		])
+		expect(disputed).toEqual([])
 	})
 })
 
@@ -823,4 +821,112 @@ describe('reasons — mixed pipeline at scale (5000 subjects, quantitative feedi
 		expect(first.conclusions[0]).toBe('unmet')
 		expect(first.conclusions[4999]).toBe('met')
 	})
+})
+
+describe('reasons — validate() and reason() parity (Item 6)', () => {
+	const parityCases: ReadonlyArray<readonly [string, Definition, Subject]> = [
+		['logical empty rules', createLogicalDefinition('d', 'd', []), {}],
+		[
+			'logical conclusion asserting false',
+			createLogicalDefinition('d', 'd', [
+				createRule('r', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', false)),
+			]),
+			{ age: 30 },
+		],
+		[
+			'logical conclusion asserting non-comparable object',
+			createLogicalDefinition('d', 'd', [
+				createRule('r', [createAtom('age', 'from', 18)], createAtom('ok', 'equals', { bad: true })),
+			]),
+			{ age: 30 },
+		],
+		[
+			'logical conclusion asserting two distinct values for one key',
+			createLogicalDefinition('d', 'd', [
+				createRule(
+					'r',
+					[createAtom('age', 'from', 18)],
+					createCompound('and', [createAtom('k', 'equals', 1), createAtom('k', 'equals', 2)]),
+				),
+			]),
+			{ age: 30 },
+		],
+		[
+			'logical unread malformed branch in settled rule',
+			createLogicalDefinition('d', 'd', [
+				createRule(
+					'r',
+					[createCompound('or', [createAtom('age', 'from', 18), createAtom('tier', 'any', [])])],
+					createAtom('ok', 'equals', true),
+				),
+			]),
+			{ age: 30 },
+		],
+		[
+			'quantitative unread malformed sibling check beside unmet check',
+			createQuantitativeDefinition('d', 'd', [
+				createFactorGroup('g', 'sum', [
+					createStaticFactor('f', 1, {
+						checks: [createCheck('age', 'from', 18), createCheck('tier', 'any', [])],
+					}),
+				]),
+			]),
+			{ age: 10, tier: 'gold' },
+		],
+		[
+			'quantitative fallback on static/field source',
+			createQuantitativeDefinition('d', 'd', [
+				createFactorGroup('g', 'sum', [createFieldFactor('f', 'age', { fallback: 0 })]),
+			]),
+			{ age: 10 },
+		],
+		['symbolic empty equations', createSymbolicDefinition('d', 'd', []), {}],
+		[
+			'symbolic unread malformed left side when target is pre-bound',
+			createSymbolicDefinition('d', 'd', [
+				createEquation('e1', createOperation('add', createVariable('x')), createConstant(10), 'x'),
+			]),
+			{ x: 5 },
+		],
+		[
+			'deductive zero-premises deduction',
+			createDeductiveDefinition(
+				'd',
+				'd',
+				[],
+				[createDeduction('i1', [], createFact('c1', 'p', []))],
+			),
+			{},
+		],
+	]
+
+	it.each(parityCases)(
+		'agrees between validate() and unvalidated reason() for %s across single and batch subjects',
+		(_label, definition, subject) => {
+			const reason = createReason({
+				reasoners: [
+					createQuantitativeReasoner(),
+					createLogicalReasoner(),
+					createSymbolicReasoner(),
+					createDeductiveReasoner(),
+				],
+				validate: false,
+			})
+			const validation = reason.validate(definition)
+			expect(validation.valid).toBe(false)
+
+			const single = reason.reason(subject, definition)
+			expect(single.success).toBe(false)
+			expect(single.refusals.length).toBeGreaterThan(0)
+
+			const batch = reason.reason([subject, { ...subject, extra: 1 }], definition)
+			expect(batch).toHaveLength(2)
+			for (const entry of batch) {
+				expect(entry.success).toBe(false)
+				expect(entry.refusals.length).toBeGreaterThan(0)
+			}
+
+			reason.destroy()
+		},
+	)
 })

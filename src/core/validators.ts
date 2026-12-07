@@ -63,7 +63,6 @@ import {
 	isSuccess,
 	lazyOf,
 	literalOf,
-	objectOf,
 	orOf,
 	recordOf,
 	tupleOf,
@@ -997,13 +996,17 @@ export const isDeductiveClearKey: Guard<DeductiveClearKey> = literalOf(
  * ```
  */
 export function isRunnableCheck(value: unknown): boolean {
-	return holds(
-		() =>
-			isObject(value) &&
-			isFieldPath(Reflect.get(value, 'field')) &&
-			isString(Reflect.get(value, 'operator')) &&
-			Reflect.has(value, 'value'),
-	)
+	try {
+		if (!isObject(value)) return false
+		const field: unknown = Reflect.get(value, 'field')
+		return (
+			(typeof field === 'string' || isFieldPath(field)) &&
+			typeof Reflect.get(value, 'operator') === 'string' &&
+			Reflect.has(value, 'value')
+		)
+	} catch {
+		return false
+	}
 }
 
 /**
@@ -1075,6 +1078,13 @@ export function isRunnableTree(
  * ```
  */
 export function isRunnableExpression(value: unknown): boolean {
+	try {
+		if (isObject(value) && Reflect.get(value, 'form') === 'atom') {
+			return isRunnableCheck(Reflect.get(value, 'check'))
+		}
+	} catch {
+		return false
+	}
 	return isRunnableTree(value, (node) => {
 		const form = Reflect.get(node, 'form')
 		if (form === 'atom') return isRunnableCheck(Reflect.get(node, 'check')) ? [] : undefined
@@ -1103,6 +1113,15 @@ export function isRunnableExpression(value: unknown): boolean {
  * ```
  */
 export function isRunnableSymbolicExpression(value: unknown): boolean {
+	try {
+		if (isObject(value)) {
+			const form = Reflect.get(value, 'form')
+			if (form === 'constant') return typeof Reflect.get(value, 'value') === 'number'
+			if (form === 'variable') return typeof Reflect.get(value, 'name') === 'string'
+		}
+	} catch {
+		return false
+	}
 	return isRunnableTree(value, (node) => {
 		const form = Reflect.get(node, 'form')
 		if (form === 'constant') return isNumber(Reflect.get(node, 'value')) ? [] : undefined
@@ -1127,10 +1146,18 @@ export function isRunnableSymbolicExpression(value: unknown): boolean {
  * isRunnableBounds({ minimum: true }) // false
  * ```
  */
-export const isRunnableBounds: Guard<Bounds> = objectOf(
-	{ minimum: isNumber, maximum: isNumber },
-	true,
-)
+export function isRunnableBounds(value: unknown): value is Bounds {
+	try {
+		if ((!isObject(value) && typeof value !== 'function') || Array.isArray(value)) return false
+		const minimum: unknown = Reflect.get(value, 'minimum')
+		if (minimum !== undefined && typeof minimum !== 'number') return false
+		const maximum: unknown = Reflect.get(value, 'maximum')
+		if (maximum !== undefined && typeof maximum !== 'number') return false
+		return true
+	} catch {
+		return false
+	}
+}
 
 /**
  * Determines whether a value can run as a {@link Factor} — each member of the type the engine
@@ -1147,46 +1174,81 @@ export const isRunnableBounds: Guard<Bounds> = objectOf(
  * isRunnableFactor({ ...createStaticFactor('base', 1), weight: 'twice' }) // false
  * ```
  */
-export const isRunnableFactor: (value: unknown) => boolean = objectOf(
-	{
-		id: isString,
-		name: isString,
-		description: isString,
-		source: unionOf(
-			objectOf({ origin: literalOf('static'), value: isNumber }),
-			objectOf({ origin: literalOf('field'), field: isFieldPath }),
-			objectOf({
-				origin: literalOf('lookup'),
-				field: isFieldPath,
-				table: whereOf(isRecord, (table) => Object.values(table).every(isNumber)),
-			}),
-			objectOf({
-				origin: literalOf('range'),
-				field: isFieldPath,
-				ranges: arrayOf(objectOf({ bounds: isRunnableBounds, value: isNumber }, ['bounds'])),
-			}),
-		),
-		fallback: isNumber,
-		checks: arrayOf(isRunnableCheck),
-		transforms: arrayOf(objectOf({ operation: isString, operand: isNumber }, ['operand'])),
-		bounds: isRunnableBounds,
-		weight: isNumber,
-		priority: isNumber,
-		enabled: isBoolean,
-		required: isBoolean,
-	},
-	[
-		'description',
-		'fallback',
-		'checks',
-		'transforms',
-		'bounds',
-		'weight',
-		'priority',
-		'enabled',
-		'required',
-	],
-)
+export function isRunnableFactor(value: unknown): boolean {
+	try {
+		if ((!isObject(value) && typeof value !== 'function') || Array.isArray(value)) return false
+		if (typeof Reflect.get(value, 'id') !== 'string') return false
+		if (typeof Reflect.get(value, 'name') !== 'string') return false
+		const description: unknown = Reflect.get(value, 'description')
+		if (description !== undefined && typeof description !== 'string') return false
+		const source: unknown = Reflect.get(value, 'source')
+		if ((!isObject(source) && typeof source !== 'function') || Array.isArray(source)) return false
+		const origin: unknown = Reflect.get(source, 'origin')
+		if (origin === 'static') {
+			if (typeof Reflect.get(source, 'value') !== 'number') return false
+		} else if (origin === 'field') {
+			const field: unknown = Reflect.get(source, 'field')
+			if (typeof field !== 'string' && !isFieldPath(field)) return false
+		} else if (origin === 'lookup') {
+			const field: unknown = Reflect.get(source, 'field')
+			if (typeof field !== 'string' && !isFieldPath(field)) return false
+			const table: unknown = Reflect.get(source, 'table')
+			if (!isRecord(table)) return false
+			for (const key of Object.keys(table)) {
+				if (typeof table[key] !== 'number') return false
+			}
+		} else if (origin === 'range') {
+			const field: unknown = Reflect.get(source, 'field')
+			if (typeof field !== 'string' && !isFieldPath(field)) return false
+			const ranges: unknown = Reflect.get(source, 'ranges')
+			if (!Array.isArray(ranges)) return false
+			for (let index = 0; index < ranges.length; index += 1) {
+				if (!Object.hasOwn(ranges, index)) return false
+				const band: unknown = ranges[index]
+				if ((!isObject(band) && typeof band !== 'function') || Array.isArray(band)) return false
+				const bandBounds: unknown = Reflect.get(band, 'bounds')
+				if (bandBounds !== undefined && !isRunnableBounds(bandBounds)) return false
+				if (typeof Reflect.get(band, 'value') !== 'number') return false
+			}
+		} else {
+			return false
+		}
+		const fallback: unknown = Reflect.get(value, 'fallback')
+		if (fallback !== undefined && typeof fallback !== 'number') return false
+		const checks: unknown = Reflect.get(value, 'checks')
+		if (checks !== undefined) {
+			if (!Array.isArray(checks)) return false
+			for (let index = 0; index < checks.length; index += 1) {
+				if (!Object.hasOwn(checks, index) || !isRunnableCheck(checks[index])) return false
+			}
+		}
+		const transforms: unknown = Reflect.get(value, 'transforms')
+		if (transforms !== undefined) {
+			if (!Array.isArray(transforms)) return false
+			for (let index = 0; index < transforms.length; index += 1) {
+				if (!Object.hasOwn(transforms, index)) return false
+				const step: unknown = transforms[index]
+				if ((!isObject(step) && typeof step !== 'function') || Array.isArray(step)) return false
+				if (typeof Reflect.get(step, 'operation') !== 'string') return false
+				const operand: unknown = Reflect.get(step, 'operand')
+				if (operand !== undefined && typeof operand !== 'number') return false
+			}
+		}
+		const bounds: unknown = Reflect.get(value, 'bounds')
+		if (bounds !== undefined && !isRunnableBounds(bounds)) return false
+		const weight: unknown = Reflect.get(value, 'weight')
+		if (weight !== undefined && typeof weight !== 'number') return false
+		const priority: unknown = Reflect.get(value, 'priority')
+		if (priority !== undefined && typeof priority !== 'number') return false
+		const enabled: unknown = Reflect.get(value, 'enabled')
+		if (enabled !== undefined && typeof enabled !== 'boolean') return false
+		const required: unknown = Reflect.get(value, 'required')
+		if (required !== undefined && typeof required !== 'boolean') return false
+		return true
+	} catch {
+		return false
+	}
+}
 
 /**
  * Determines whether a value can run as a {@link FactorGroup}, its factors left to their own guard.
@@ -1203,20 +1265,28 @@ export const isRunnableFactor: (value: unknown) => boolean = objectOf(
  * isRunnableFactorGroup({ ...group, base: '1' }) // false
  * ```
  */
-export const isRunnableFactorGroup: (value: unknown) => boolean = objectOf(
-	{
-		id: isString,
-		name: isString,
-		description: isString,
-		factors: isArray,
-		aggregation: isString,
-		base: isNumber,
-		bounds: isRunnableBounds,
-		enabled: isBoolean,
-		strict: isBoolean,
-	},
-	['description', 'base', 'bounds', 'enabled', 'strict'],
-)
+export function isRunnableFactorGroup(value: unknown): boolean {
+	try {
+		if ((!isObject(value) && typeof value !== 'function') || Array.isArray(value)) return false
+		if (typeof Reflect.get(value, 'id') !== 'string') return false
+		if (typeof Reflect.get(value, 'name') !== 'string') return false
+		const description: unknown = Reflect.get(value, 'description')
+		if (description !== undefined && typeof description !== 'string') return false
+		if (!Array.isArray(Reflect.get(value, 'factors'))) return false
+		if (typeof Reflect.get(value, 'aggregation') !== 'string') return false
+		const base: unknown = Reflect.get(value, 'base')
+		if (base !== undefined && typeof base !== 'number') return false
+		const bounds: unknown = Reflect.get(value, 'bounds')
+		if (bounds !== undefined && !isRunnableBounds(bounds)) return false
+		const enabled: unknown = Reflect.get(value, 'enabled')
+		if (enabled !== undefined && typeof enabled !== 'boolean') return false
+		const strict: unknown = Reflect.get(value, 'strict')
+		if (strict !== undefined && typeof strict !== 'boolean') return false
+		return true
+	} catch {
+		return false
+	}
+}
 
 /**
  * Determines whether a value can run as a {@link Rule} — at least one premise, and every tree one
@@ -1234,18 +1304,29 @@ export const isRunnableFactorGroup: (value: unknown) => boolean = objectOf(
  * isRunnableRule({ ...rule, priority: '1' }) // false
  * ```
  */
-export const isRunnableRule: (value: unknown) => boolean = objectOf(
-	{
-		id: isString,
-		name: isString,
-		description: isString,
-		premises: whereOf(arrayOf(isRunnableExpression), (premises) => premises.length > 0),
-		conclusion: whereOf(isObject, isRunnableExpression),
-		priority: isNumber,
-		enabled: isBoolean,
-	},
-	['description', 'priority', 'enabled'],
-)
+export function isRunnableRule(value: unknown): boolean {
+	try {
+		if ((!isObject(value) && typeof value !== 'function') || Array.isArray(value)) return false
+		if (typeof Reflect.get(value, 'id') !== 'string') return false
+		if (typeof Reflect.get(value, 'name') !== 'string') return false
+		const description: unknown = Reflect.get(value, 'description')
+		if (description !== undefined && typeof description !== 'string') return false
+		const premises: unknown = Reflect.get(value, 'premises')
+		if (!Array.isArray(premises) || premises.length === 0) return false
+		for (let index = 0; index < premises.length; index += 1) {
+			if (!Object.hasOwn(premises, index) || !isRunnableExpression(premises[index])) return false
+		}
+		const conclusion: unknown = Reflect.get(value, 'conclusion')
+		if (!isObject(conclusion) || !isRunnableExpression(conclusion)) return false
+		const priority: unknown = Reflect.get(value, 'priority')
+		if (priority !== undefined && typeof priority !== 'number') return false
+		const enabled: unknown = Reflect.get(value, 'enabled')
+		if (enabled !== undefined && typeof enabled !== 'boolean') return false
+		return true
+	} catch {
+		return false
+	}
+}
 
 /**
  * Determines whether a value can run as an {@link Equation} — both sides trees the engine can read.
@@ -1262,17 +1343,23 @@ export const isRunnableRule: (value: unknown) => boolean = objectOf(
  * isRunnableEquation({ ...equation, target: 1 }) // false
  * ```
  */
-export const isRunnableEquation: (value: unknown) => boolean = objectOf(
-	{
-		id: isString,
-		name: isString,
-		description: isString,
-		left: whereOf(isObject, isRunnableSymbolicExpression),
-		right: whereOf(isObject, isRunnableSymbolicExpression),
-		target: isString,
-	},
-	['description'],
-)
+export function isRunnableEquation(value: unknown): boolean {
+	try {
+		if ((!isObject(value) && typeof value !== 'function') || Array.isArray(value)) return false
+		if (typeof Reflect.get(value, 'id') !== 'string') return false
+		if (typeof Reflect.get(value, 'name') !== 'string') return false
+		const description: unknown = Reflect.get(value, 'description')
+		if (description !== undefined && typeof description !== 'string') return false
+		const left: unknown = Reflect.get(value, 'left')
+		if (!isObject(left) || !isRunnableSymbolicExpression(left)) return false
+		const right: unknown = Reflect.get(value, 'right')
+		if (!isObject(right) || !isRunnableSymbolicExpression(right)) return false
+		if (typeof Reflect.get(value, 'target') !== 'string') return false
+		return true
+	} catch {
+		return false
+	}
+}
 
 /**
  * Determines whether a value can run as a {@link Deduction} — at least one premise, and every
@@ -1290,18 +1377,28 @@ export const isRunnableEquation: (value: unknown) => boolean = objectOf(
  * isRunnableDeduction({ ...deduction, confidence: '1' }) // false
  * ```
  */
-export const isRunnableDeduction: (value: unknown) => boolean = objectOf(
-	{
-		id: isString,
-		name: isString,
-		description: isString,
-		premises: whereOf(arrayOf(isResultFact), (premises) => premises.length > 0),
-		conclusion: isResultFact,
-		confidence: isNumber,
-		enabled: isBoolean,
-	},
-	['description', 'confidence', 'enabled'],
-)
+export function isRunnableDeduction(value: unknown): boolean {
+	try {
+		if ((!isObject(value) && typeof value !== 'function') || Array.isArray(value)) return false
+		if (typeof Reflect.get(value, 'id') !== 'string') return false
+		if (typeof Reflect.get(value, 'name') !== 'string') return false
+		const description: unknown = Reflect.get(value, 'description')
+		if (description !== undefined && typeof description !== 'string') return false
+		const premises: unknown = Reflect.get(value, 'premises')
+		if (!Array.isArray(premises) || premises.length === 0) return false
+		for (let index = 0; index < premises.length; index += 1) {
+			if (!Object.hasOwn(premises, index) || !isResultFact(premises[index])) return false
+		}
+		if (!isResultFact(Reflect.get(value, 'conclusion'))) return false
+		const confidence: unknown = Reflect.get(value, 'confidence')
+		if (confidence !== undefined && typeof confidence !== 'number') return false
+		const enabled: unknown = Reflect.get(value, 'enabled')
+		if (enabled !== undefined && typeof enabled !== 'boolean') return false
+		return true
+	} catch {
+		return false
+	}
+}
 
 /**
  * Determines whether a value's own members can run as a {@link Definition}, its parts and its
@@ -1322,59 +1419,50 @@ export const isRunnableDeduction: (value: unknown) => boolean = objectOf(
  * isRunnableDefinition({ ...definition, strategy: 'sideways' }) // false
  * ```
  */
-export const isRunnableDefinition: (value: unknown) => boolean = unionOf(
-	objectOf(
-		{
-			reasoning: literalOf('quantitative'),
-			id: isString,
-			name: isString,
-			description: isString,
-			groups: isArray,
-			aggregation: isString,
-			base: isNumber,
-			bounds: isRunnableBounds,
-			precision: isNumber,
-		},
-		['description', 'base', 'bounds', 'precision'],
-	),
-	objectOf(
-		{
-			reasoning: literalOf('logical'),
-			id: isString,
-			name: isString,
-			description: isString,
-			rules: isArray,
-			strategy: isChainStrategy,
-			depth: isFiniteNumber,
-		},
-		['description', 'depth'],
-	),
-	objectOf(
-		{
-			reasoning: literalOf('symbolic'),
-			id: isString,
-			name: isString,
-			description: isString,
-			equations: isArray,
-			variables: isRecord,
-			precision: isNumber,
-		},
-		['description', 'precision'],
-	),
-	objectOf(
-		{
-			reasoning: literalOf('deductive'),
-			id: isString,
-			name: isString,
-			description: isString,
-			deductions: isArray,
-			facts: isArray,
-			strategy: isChainStrategy,
-			depth: isFiniteNumber,
-		},
-		['description', 'depth'],
-	),
-)
+export function isRunnableDefinition(value: unknown): boolean {
+	try {
+		if ((!isObject(value) && typeof value !== 'function') || Array.isArray(value)) return false
+		const reasoning: unknown = Reflect.get(value, 'reasoning')
+		if (typeof Reflect.get(value, 'id') !== 'string') return false
+		if (typeof Reflect.get(value, 'name') !== 'string') return false
+		const description: unknown = Reflect.get(value, 'description')
+		if (description !== undefined && typeof description !== 'string') return false
+		if (reasoning === 'quantitative') {
+			if (!Array.isArray(Reflect.get(value, 'groups'))) return false
+			if (typeof Reflect.get(value, 'aggregation') !== 'string') return false
+			const base: unknown = Reflect.get(value, 'base')
+			if (base !== undefined && typeof base !== 'number') return false
+			const bounds: unknown = Reflect.get(value, 'bounds')
+			if (bounds !== undefined && !isRunnableBounds(bounds)) return false
+			const precision: unknown = Reflect.get(value, 'precision')
+			return precision === undefined || typeof precision === 'number'
+		}
+		if (reasoning === 'logical') {
+			if (!Array.isArray(Reflect.get(value, 'rules'))) return false
+			const strategy: unknown = Reflect.get(value, 'strategy')
+			if (strategy !== 'forward' && strategy !== 'backward') return false
+			const depth: unknown = Reflect.get(value, 'depth')
+			return depth === undefined || (typeof depth === 'number' && Number.isFinite(depth))
+		}
+		if (reasoning === 'symbolic') {
+			if (!Array.isArray(Reflect.get(value, 'equations'))) return false
+			if (!isRecord(Reflect.get(value, 'variables'))) return false
+			const precision: unknown = Reflect.get(value, 'precision')
+			return precision === undefined || typeof precision === 'number'
+		}
+		if (reasoning === 'deductive') {
+			if (!Array.isArray(Reflect.get(value, 'deductions'))) return false
+			if (!Array.isArray(Reflect.get(value, 'facts'))) return false
+			const strategy: unknown = Reflect.get(value, 'strategy')
+			if (strategy !== 'forward' && strategy !== 'backward') return false
+			const depth: unknown = Reflect.get(value, 'depth')
+			return depth === undefined || (typeof depth === 'number' && Number.isFinite(depth))
+		}
+		return false
+	} catch {
+		return false
+	}
+}
 
 /**
  * Determines whether a value is a {@link ReasonRefusalCause} literal.
@@ -1411,16 +1499,18 @@ export const isReasonRefusalCause: Guard<ReasonRefusalCause> = literalOf(...REAS
  * ```
  */
 export function isResultFact(value: unknown): value is Fact {
-	return whereOf(isObject, (result): result is Fact => {
-		if (isArray(result)) return false
-		const confidence = Reflect.get(result, 'confidence')
+	try {
+		if (!isObject(value) || Array.isArray(value)) return false
+		const confidence: unknown = Reflect.get(value, 'confidence')
 		return (
-			isString(Reflect.get(result, 'id')) &&
-			isString(Reflect.get(result, 'predicate')) &&
-			isArray(Reflect.get(result, 'terms')) &&
-			(confidence === undefined || isNumber(confidence))
+			typeof Reflect.get(value, 'id') === 'string' &&
+			typeof Reflect.get(value, 'predicate') === 'string' &&
+			Array.isArray(Reflect.get(value, 'terms')) &&
+			(confidence === undefined || typeof confidence === 'number')
 		)
-	})(value)
+	} catch {
+		return false
+	}
 }
 
 /**

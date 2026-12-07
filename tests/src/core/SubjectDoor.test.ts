@@ -1,4 +1,5 @@
 import type { SubjectAdmission } from '@src/core'
+import type { ContractShape } from '@orkestrel/contract'
 import {
 	arrayShape,
 	booleanShape,
@@ -384,6 +385,22 @@ describe('SubjectDoor — total', () => {
 		const own = createSubjectDoor()
 		expect(own.admit({ age: 1 }, age).subject).toEqual({ age: 1 })
 		expect(own.admit({ age: 2 }, age).subject).toEqual({ age: 2 })
+	})
+
+	it('retains the compiled contract when a cached shape object is mutated in place', () => {
+		const own = createSubjectDoor()
+		const properties: Record<string, ContractShape> = { age: numberShape() }
+		const mutableShape = {
+			category: 'object' as const,
+			properties,
+			additionalProperties: false,
+		}
+		expect(own.admit({ age: 1 }, mutableShape).subject).toEqual({ age: 1 })
+		// Mutating the same shape object keeps the cached contract keyed on shape identity.
+		properties.age = booleanShape()
+		expect(own.admit({ age: 2 }, mutableShape).subject).toEqual({ age: 2 })
+		// A fresh shape object compiles the updated properties.
+		expect(own.admit({ age: 2 }, { ...mutableShape }).subject).toBeUndefined()
 	})
 })
 

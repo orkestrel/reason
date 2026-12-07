@@ -20,7 +20,7 @@ import {
 	sequence,
 	sparse,
 } from '../../setup.js'
-import type { Check, CheckState, Comparison, MathOperation, Subject } from '@src/core'
+import type { Check, CheckState, Comparison, Expression, MathOperation, Subject } from '@src/core'
 import {
 	PROJECTION_NODE_LIMIT,
 	addVariable,
@@ -3202,5 +3202,15 @@ describe('scanShapeConclusions', () => {
 	it('permits unchecked keys past open object shapes without refusal', () => {
 		const open = objectShape({}, { additionalProperties: true })
 		expect(scanShapeConclusions(open, [rule])).toEqual([])
+	})
+})
+
+describe('scanConclusion — deep chains', () => {
+	it('scans a 10,000-deep conclusion iteratively without stack overflow', () => {
+		let expression: Expression = createAtom('k', 'equals', false)
+		for (let depth = 0; depth < 10_000; depth += 1) {
+			expression = createCompound('and', [expression])
+		}
+		expect(scanConclusion(expression)).toEqual(['Conclusion on "k" may not assert false'])
 	})
 })

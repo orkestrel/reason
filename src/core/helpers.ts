@@ -2258,23 +2258,29 @@ export function scanExpression(expression: Expression): readonly string[] {
  * ```
  */
 export function scanConclusion(expression: Expression): readonly string[] {
-	if (expression.form === 'compound') {
-		return [
-			...(expression.operator === 'and' && expression.operands.length > 0
-				? []
-				: [`A conclusion may only join atoms with "and", not "${expression.operator}"`]),
-			...expression.operands.flatMap((operand) => scanConclusion(operand)),
-		]
+	const faults: string[] = []
+	const stack: Expression[] = [expression]
+	while (stack.length > 0) {
+		const node = stack.pop()
+		if (node === undefined) continue
+		if (node.form === 'compound') {
+			if (node.operator !== 'and' || node.operands.length === 0) {
+				faults.push(`A conclusion may only join atoms with "and", not "${node.operator}"`)
+			}
+			for (let index = node.operands.length - 1; index >= 0; index -= 1) {
+				const operand = node.operands[index]
+				if (operand !== undefined) stack.push(operand)
+			}
+			continue
+		}
+		const { field, operator, value } = node.check
+		const key = formatField(field)
+		if (operator !== 'equals')
+			faults.push(`Conclusion on "${key}" must use "equals", not "${operator}"`)
+		if (value === false) faults.push(`Conclusion on "${key}" may not assert false`)
+		if (!isComparable(value)) faults.push(`Conclusion on "${key}" must assert a comparable value`)
 	}
-	const { field, operator, value } = expression.check
-	const key = formatField(field)
-	return [
-		...(operator === 'equals'
-			? []
-			: [`Conclusion on "${key}" must use "equals", not "${operator}"`]),
-		...(value === false ? [`Conclusion on "${key}" may not assert false`] : []),
-		...(isComparable(value) ? [] : [`Conclusion on "${key}" must assert a comparable value`]),
-	]
+	return faults
 }
 
 /**

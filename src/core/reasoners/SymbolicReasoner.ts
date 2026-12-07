@@ -49,7 +49,7 @@ import {
 	isEquation,
 	isMathOperation,
 	isRunnableDefinition,
-	isRunnableEquation,
+	isRunnableSymbolicExpression,
 	isSymbolicDefinition,
 } from '../validators.js'
 
@@ -212,7 +212,10 @@ export class SymbolicReasoner implements ReasonerInterface {
 		if (bound.length > 0) trace.push(`Bound ${bound.length} variable(s) from subject`)
 		const bindings = { ...state.values }
 
-		if (definition.equations.length === 0) trace.push('No equations to solve')
+		if (definition.equations.length === 0) {
+			trace.push('No equations to solve')
+			refusals.push({ cause: 'definition' })
+		}
 
 		const equations = Array.from(definition.equations).flatMap((equation, index) => {
 			const selected = attempt(() => this.#selectEquation(equation))
@@ -286,11 +289,23 @@ export class SymbolicReasoner implements ReasonerInterface {
 	// Reads an equation's members once, or fails with the id of one the engine cannot run, absent
 	// when it has none.
 	#selectEquation(equation: Equation): Result<Equation, string | undefined> {
-		if (!isObject(equation)) return failure(undefined)
+		if (!isObject(equation) || Array.isArray(equation)) {
+			return failure(undefined)
+		}
 		const { id, name, description, left, right, target } = equation
 		if (!isString(id)) return failure(undefined)
-		const read = { id, name, left, right, target }
-		return isRunnableEquation({ ...read, description }) ? success(read) : failure(id)
+		if (
+			!isString(name) ||
+			(description !== undefined && !isString(description)) ||
+			!isString(target) ||
+			!isObject(left) ||
+			!isObject(right) ||
+			!isRunnableSymbolicExpression(left) ||
+			!isRunnableSymbolicExpression(right)
+		) {
+			return failure(id)
+		}
+		return success({ id, name, left, right, target })
 	}
 
 	// Isolate around whichever side holds the unbound target; a pre-bound target
@@ -309,7 +324,27 @@ export class SymbolicReasoner implements ReasonerInterface {
 			if (!isSuccess(value)) return value
 			return this.#isolate(leftHas ? left : right, target, value.value, bindings, targets)
 		}
+		const structural = this.#checkSides(left, right)
+		if (structural !== undefined) return failure(structural)
 		return this.#evaluate(right, bindings, targets)
+	}
+
+	// Checks both sides iteratively when the target is pre-bound or absent from both sides, so
+	// an unread malformed operation on `left` still refuses as `validate()` does.
+	#checkSides(left: SymbolicExpression, right: SymbolicExpression): ReasonRefusal | undefined {
+		const stack: SymbolicExpression[] = [right, left]
+		while (stack.length > 0) {
+			const node = stack.pop()
+			if (node === undefined || node.form !== 'operation') continue
+			const { operator } = node
+			if (!isMathOperation(operator)) return { cause: 'operator', operator }
+			const unary =
+				operator === 'round' || operator === 'ceil' || operator === 'floor' || operator === 'abs'
+			if (!unary && node.right === undefined) return { cause: 'definition' }
+			if (node.right !== undefined) stack.push(node.right)
+			stack.push(node.left)
+		}
+		return undefined
 	}
 
 	// Peel invertible operations off around the target until the bare variable

@@ -29,7 +29,8 @@ import { ReasonError } from './errors.js'
  * value, then rethrows under `bail: true` (the default) or converts to a
  * type-shaped failure result under `bail: false`; only a successful result emits
  * `reason` (synchronously, before returning). The batch overload maps subjects
- * in order (validation, when on, repeats per subject). `destroy()` clears the
+ * in order (when `validate` is on, a valid definition is validated once and
+ * remembered by identity across calls and subjects). `destroy()` clears the
  * registry, emits `destroy`, then destroys the emitter last and is
  * idempotent; every other method afterwards throws `DESTROYED` — only the
  * {@link emitter} getter keeps working.

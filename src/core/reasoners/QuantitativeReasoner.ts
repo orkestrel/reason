@@ -37,6 +37,7 @@ import {
 	readExpectedKind,
 	resolveSource,
 	roundTo,
+	scanCheck,
 	scanFactor,
 	scanShape,
 	scanShapeReads,
@@ -390,7 +391,12 @@ export class QuantitativeReasoner implements ReasonerInterface {
 	): FactorResult {
 		const place = { group, factor: factor.id }
 		const unapplied = { id: factor.id, applied: false, value: 0, fallback: false }
-		if (!isRunnableFactor(factor)) {
+		if (
+			!isRunnableFactor(factor) ||
+			(factor.fallback !== undefined &&
+				factor.source.origin !== 'lookup' &&
+				factor.source.origin !== 'range')
+		) {
 			refusals.push({ cause: 'definition', ...place })
 			return unapplied
 		}
@@ -411,11 +417,15 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		if (gate !== 'met') {
 			trace.push(`Factor "${factor.id}": checks not met`)
 			if (gate === 'unmet' && factor.required) refusals.push({ cause: 'required', ...place })
-			for (const { check, state, actual } of gate === 'unread' ? checks : []) {
-				if (state !== 'unread') continue
+			if (checks.some(({ check }) => isComparison(check.operator) && scanCheck(check).length > 0)) {
+				refusals.push({ cause: 'definition', ...place })
+			}
+			for (const { check, state, actual } of checks) {
 				if (isComparison(check.operator)) {
-					leaves.push(valueToFault(check.field, readExpectedKind(check), actual))
-				} else {
+					if (gate === 'unread' && state === 'unread' && scanCheck(check).length === 0) {
+						leaves.push(valueToFault(check.field, readExpectedKind(check), actual))
+					}
+				} else if (state === 'unread' || gate === 'unmet') {
 					const operator: string = check.operator
 					refusals.push({ cause: 'operator', ...place, operator, field: check.field })
 				}

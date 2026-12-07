@@ -117,7 +117,22 @@ import {
 	SUBJECT_BUILDER_BRAND,
 } from '@src/core'
 import type { FactorSource } from '@src/core'
-import { parseJSON } from '@orkestrel/contract'
+import {
+	arrayOf,
+	isArray,
+	isBoolean,
+	isFiniteNumber,
+	isNumber,
+	isObject,
+	isRecord,
+	isString,
+	literalOf,
+	objectOf,
+	parseJSON,
+	seededRandom,
+	unionOf,
+	whereOf,
+} from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
 import { captureError, createHostileValues } from '@orkestrel/test'
 
@@ -1824,5 +1839,429 @@ describe('isRange', () => {
 		expect(isRange([1, Number.NaN])).toBe(false)
 		expect(isRange(['1', '2'])).toBe(false)
 		expect(isRange(1)).toBe(false)
+	})
+})
+
+describe('the runtime hand guards — adversarial, differential, and directional parity', () => {
+	const runnableGuards: ReadonlyArray<readonly [string, (value: unknown) => boolean]> = [
+		['isRunnableCheck', isRunnableCheck],
+		['isRunnableBounds', isRunnableBounds],
+		['isRunnableFactor', isRunnableFactor],
+		['isRunnableFactorGroup', isRunnableFactorGroup],
+		['isRunnableRule', isRunnableRule],
+		['isRunnableEquation', isRunnableEquation],
+		['isRunnableDeduction', isRunnableDeduction],
+		['isRunnableDefinition', isRunnableDefinition],
+		['isResultFact', isResultFact],
+	]
+
+	it('never throws and returns false on hostile, cyclic, sparse, and revoked-proxy inputs', () => {
+		const revokedObject = Proxy.revocable({ id: 'x', name: 'x' }, {})
+		revokedObject.revoke()
+		const revokedArray = Proxy.revocable([1, 2], {})
+		revokedArray.revoke()
+
+		const cyclicObj: Record<string, unknown> = { id: 'c', name: 'c' }
+		cyclicObj.bounds = cyclicObj
+		cyclicObj.source = cyclicObj
+		cyclicObj.factors = [cyclicObj]
+		cyclicObj.premises = [cyclicObj]
+		cyclicObj.conclusion = cyclicObj
+		cyclicObj.left = cyclicObj
+		cyclicObj.right = cyclicObj
+
+		const throwingGetter = Object.defineProperty({ id: 't', name: 't' }, 'source', {
+			get() {
+				throw new Error('boom')
+			},
+		})
+		const throwingRuleGetter = Object.defineProperty({ id: 't', name: 't' }, 'premises', {
+			get() {
+				throw new Error('boom')
+			},
+		})
+		const throwingBoundsGetter = Object.defineProperty({}, 'minimum', {
+			get() {
+				throw new Error('boom')
+			},
+		})
+
+		const hostileInputs: readonly unknown[] = [
+			...createHostileValues(),
+			revokedObject.proxy,
+			revokedArray.proxy,
+			cyclicObj,
+			throwingGetter,
+			throwingRuleGetter,
+			throwingBoundsGetter,
+			sparse(1, []),
+			Object.assign(Object.create(null), { bad: true }),
+		]
+
+		for (const [_name, guard] of runnableGuards) {
+			for (const sample of hostileInputs) {
+				expect(() => {
+					expect(typeof guard(sample)).toBe('boolean')
+				}).not.toThrow()
+			}
+			expect(guard(revokedObject.proxy)).toBe(false)
+			expect(guard(revokedArray.proxy)).toBe(false)
+			expect(guard(throwingBoundsGetter)).toBe(false)
+		}
+		expect(isRunnableFactor(throwingGetter)).toBe(false)
+		expect(isRunnableRule(throwingRuleGetter)).toBe(false)
+		expect(isRunnableFactor(cyclicObj)).toBe(false)
+		expect(isRunnableRule(cyclicObj)).toBe(false)
+		expect(isRunnableEquation(cyclicObj)).toBe(false)
+		expect(isRunnableDeduction(cyclicObj)).toBe(false)
+		expect(
+			isRunnableFactor({
+				id: 'f',
+				name: 'f',
+				source: { origin: 'static', value: 1 },
+				checks: sparse(1, []),
+			}),
+		).toBe(false)
+		expect(
+			isRunnableFactor({
+				id: 'f',
+				name: 'f',
+				source: { origin: 'static', value: 1 },
+				transforms: sparse(1, []),
+			}),
+		).toBe(false)
+	})
+
+	it('matches exact combinator semantics across 200 seeded variants per guard', () => {
+		const baseFactor = createStaticFactor('f', 1)
+		const baseGroup = createFactorGroup('g', 'sum', [baseFactor])
+		const baseAtom = createAtom('age', 'from', 18)
+		const baseRule = createRule('r', [baseAtom], createAtom('ok', 'equals', true))
+		const baseEquation = createEquation('e', createVariable('x'), createConstant(1), 'x')
+		const baseFact = createFact('f1', 'p', ['?x'])
+		const baseDeduction = createDeduction('d', [baseFact], createFact('c', 'q', ['?x']))
+
+		const oracleBounds = objectOf({ minimum: isNumber, maximum: isNumber }, true)
+		const oracleFactor = objectOf(
+			{
+				id: isString,
+				name: isString,
+				description: isString,
+				source: unionOf(
+					objectOf({ origin: literalOf('static'), value: isNumber }),
+					objectOf({ origin: literalOf('field'), field: isFieldPath }),
+					objectOf({
+						origin: literalOf('lookup'),
+						field: isFieldPath,
+						table: whereOf(isRecord, (table) => Object.values(table).every(isNumber)),
+					}),
+					objectOf({
+						origin: literalOf('range'),
+						field: isFieldPath,
+						ranges: arrayOf(objectOf({ bounds: oracleBounds, value: isNumber }, ['bounds'])),
+					}),
+				),
+				fallback: isNumber,
+				checks: arrayOf(isRunnableCheck),
+				transforms: arrayOf(objectOf({ operation: isString, operand: isNumber }, ['operand'])),
+				bounds: oracleBounds,
+				weight: isNumber,
+				priority: isNumber,
+				enabled: isBoolean,
+				required: isBoolean,
+			},
+			[
+				'description',
+				'fallback',
+				'checks',
+				'transforms',
+				'bounds',
+				'weight',
+				'priority',
+				'enabled',
+				'required',
+			],
+		)
+		const oracleGroup = objectOf(
+			{
+				id: isString,
+				name: isString,
+				description: isString,
+				factors: isArray,
+				aggregation: isString,
+				base: isNumber,
+				bounds: oracleBounds,
+				enabled: isBoolean,
+				strict: isBoolean,
+			},
+			['description', 'base', 'bounds', 'enabled', 'strict'],
+		)
+		const oracleRule = objectOf(
+			{
+				id: isString,
+				name: isString,
+				description: isString,
+				premises: whereOf(arrayOf(isRunnableExpression), (premises) => premises.length > 0),
+				conclusion: whereOf(isObject, isRunnableExpression),
+				priority: isNumber,
+				enabled: isBoolean,
+			},
+			['description', 'priority', 'enabled'],
+		)
+		const oracleEquation = objectOf(
+			{
+				id: isString,
+				name: isString,
+				description: isString,
+				left: whereOf(isObject, isRunnableSymbolicExpression),
+				right: whereOf(isObject, isRunnableSymbolicExpression),
+				target: isString,
+			},
+			['description'],
+		)
+		const oracleDeduction = objectOf(
+			{
+				id: isString,
+				name: isString,
+				description: isString,
+				premises: whereOf(arrayOf(isResultFact), (premises) => premises.length > 0),
+				conclusion: isResultFact,
+				confidence: isNumber,
+				enabled: isBoolean,
+			},
+			['description', 'confidence', 'enabled'],
+		)
+		const oracleDefinition = unionOf(
+			objectOf(
+				{
+					reasoning: literalOf('quantitative'),
+					id: isString,
+					name: isString,
+					description: isString,
+					groups: isArray,
+					aggregation: isString,
+					base: isNumber,
+					bounds: oracleBounds,
+					precision: isNumber,
+				},
+				['description', 'base', 'bounds', 'precision'],
+			),
+			objectOf(
+				{
+					reasoning: literalOf('logical'),
+					id: isString,
+					name: isString,
+					description: isString,
+					rules: isArray,
+					strategy: isChainStrategy,
+					depth: isFiniteNumber,
+				},
+				['description', 'depth'],
+			),
+			objectOf(
+				{
+					reasoning: literalOf('symbolic'),
+					id: isString,
+					name: isString,
+					description: isString,
+					equations: isArray,
+					variables: isRecord,
+					precision: isNumber,
+				},
+				['description', 'precision'],
+			),
+			objectOf(
+				{
+					reasoning: literalOf('deductive'),
+					id: isString,
+					name: isString,
+					description: isString,
+					deductions: isArray,
+					facts: isArray,
+					strategy: isChainStrategy,
+					depth: isFiniteNumber,
+				},
+				['description', 'depth'],
+			),
+		)
+
+		const junkPool: readonly unknown[] = [
+			undefined,
+			null,
+			true,
+			false,
+			0,
+			1,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			'',
+			'x',
+			[],
+			sparse(1, []),
+			{},
+			Object.assign(() => undefined, { id: 'fn', minimum: 1 }),
+			Object.assign(Object.create(null), { a: 1 }),
+			new Date(0),
+		]
+		const factorBases: readonly unknown[] = [
+			baseFactor,
+			createFieldFactor('f', ['a', 'b']),
+			createLookupFactor('f', 's', { CA: 1 }),
+			createRangeFactor('f', 'r', [{ bounds: createBounds(0, 10), value: 5 }]),
+			{
+				...baseFactor,
+				checks: [createCheck('a', 'equals', 1)],
+				transforms: [createTransform('abs')],
+			},
+		]
+		const definitionBases: readonly unknown[] = [
+			createQuantitativeDefinition('d', 'd', [baseGroup]),
+			createLogicalDefinition('d', 'd', [baseRule]),
+			createSymbolicDefinition('d', 'd', [baseEquation]),
+			createDeductiveDefinition('d', 'd', [baseFact], [baseDeduction]),
+		]
+
+		for (let seed = 1; seed <= 200; seed += 1) {
+			const random = seededRandom(seed)
+			const pickJunk = junkPool[Math.floor(random() * junkPool.length)]
+
+			const boundsSample =
+				seed % 5 === 0
+					? pickJunk
+					: {
+							...(random() > 0.3 ? { minimum: random() > 0.3 ? 1 : pickJunk } : {}),
+							...(random() > 0.3 ? { maximum: random() > 0.3 ? 5 : pickJunk } : {}),
+						}
+			expect(isRunnableBounds(boundsSample)).toBe(oracleBounds(boundsSample))
+
+			const factorTemplate = factorBases[seed % factorBases.length]
+			const factorKey = [
+				'id',
+				'name',
+				'source',
+				'fallback',
+				'checks',
+				'transforms',
+				'bounds',
+				'weight',
+				'enabled',
+			][Math.floor(random() * 9)]
+			const factorSample =
+				seed % 7 === 0
+					? pickJunk
+					: isRecord(factorTemplate) && factorKey !== undefined
+						? { ...factorTemplate, [factorKey]: pickJunk }
+						: factorTemplate
+			expect(isRunnableFactor(factorSample)).toBe(oracleFactor(factorSample))
+
+			const groupKey = ['id', 'name', 'factors', 'aggregation', 'base', 'bounds', 'strict'][
+				Math.floor(random() * 7)
+			]
+			const groupSample =
+				seed % 7 === 0
+					? pickJunk
+					: groupKey !== undefined
+						? { ...baseGroup, [groupKey]: pickJunk }
+						: baseGroup
+			expect(isRunnableFactorGroup(groupSample)).toBe(oracleGroup(groupSample))
+
+			const ruleKey = ['id', 'name', 'premises', 'conclusion', 'priority', 'enabled'][
+				Math.floor(random() * 6)
+			]
+			const ruleSample =
+				seed % 7 === 0
+					? pickJunk
+					: ruleKey !== undefined
+						? { ...baseRule, [ruleKey]: pickJunk }
+						: baseRule
+			expect(isRunnableRule(ruleSample)).toBe(oracleRule(ruleSample))
+
+			const eqKey = ['id', 'name', 'left', 'right', 'target', 'description'][
+				Math.floor(random() * 6)
+			]
+			const eqSample =
+				seed % 7 === 0
+					? pickJunk
+					: eqKey !== undefined
+						? { ...baseEquation, [eqKey]: pickJunk }
+						: baseEquation
+			expect(isRunnableEquation(eqSample)).toBe(oracleEquation(eqSample))
+
+			const dedKey = ['id', 'name', 'premises', 'conclusion', 'confidence', 'enabled'][
+				Math.floor(random() * 6)
+			]
+			const dedSample =
+				seed % 7 === 0
+					? pickJunk
+					: dedKey !== undefined
+						? { ...baseDeduction, [dedKey]: pickJunk }
+						: baseDeduction
+			expect(isRunnableDeduction(dedSample)).toBe(oracleDeduction(dedSample))
+
+			const defTemplate = definitionBases[seed % definitionBases.length]
+			const defKey = [
+				'reasoning',
+				'id',
+				'name',
+				'groups',
+				'rules',
+				'equations',
+				'variables',
+				'deductions',
+				'facts',
+				'strategy',
+				'depth',
+				'precision',
+				'aggregation',
+			][Math.floor(random() * 13)]
+			const defSample =
+				seed % 7 === 0
+					? pickJunk
+					: isRecord(defTemplate) && defKey !== undefined
+						? { ...defTemplate, [defKey]: pickJunk }
+						: defTemplate
+			expect(isRunnableDefinition(defSample)).toBe(oracleDefinition(defSample))
+		}
+	})
+
+	it('satisfies directional parity: exact input guard implies runnable guard', () => {
+		const bounds = createBounds(0, 10)
+		expect(isBounds(bounds)).toBe(true)
+		expect(isRunnableBounds(bounds)).toBe(true)
+
+		for (const factor of [
+			createStaticFactor('s', 1),
+			createFieldFactor('f', ['a', 'b']),
+			createLookupFactor('l', 'k', { CA: 1 }),
+			createRangeFactor('r', 'x', [{ bounds, value: 2 }]),
+		]) {
+			expect(isFactor(factor)).toBe(true)
+			expect(isRunnableFactor(factor)).toBe(true)
+		}
+
+		const group = createFactorGroup('g', 'sum', [createStaticFactor('f', 1)])
+		expect(isFactorGroup(group)).toBe(true)
+		expect(isRunnableFactorGroup(group)).toBe(true)
+
+		const rule = createRule('r', [createAtom('a', 'from', 1)], createAtom('b', 'equals', true))
+		expect(isRule(rule)).toBe(true)
+		expect(isRunnableRule(rule)).toBe(true)
+
+		const equation = createEquation('e', createVariable('x'), createConstant(1), 'x')
+		expect(isEquation(equation)).toBe(true)
+		expect(isRunnableEquation(equation)).toBe(true)
+
+		const deduction = createDeduction(
+			'd',
+			[createFact('p', 'a', ['?x'])],
+			createFact('c', 'b', ['?x']),
+		)
+		expect(isDeduction(deduction)).toBe(true)
+		expect(isRunnableDeduction(deduction)).toBe(true)
+
+		for (const { definition } of SWEPT_RUNS) {
+			expect(isDefinition(definition)).toBe(true)
+			expect(isRunnableDefinition(definition)).toBe(true)
+		}
 	})
 })

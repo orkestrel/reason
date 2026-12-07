@@ -31,7 +31,15 @@ import {
 	sparse,
 	TRICKY_KEYS,
 } from '../../../setup.js'
-import type { Expression, ReasonResult, ReasonValidationResult, Rule } from '@src/core'
+import type {
+	CheckState,
+	Expression,
+	ReasonRefusal,
+	ReasonResult,
+	ReasonValidationResult,
+	Rule,
+	Subject,
+} from '@src/core'
 import {
 	booleanShape,
 	jsonShape,
@@ -56,7 +64,7 @@ import {
 } from '@src/core'
 import { seededRandom } from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
-import { captureError, invokeUnchecked, requireValue } from '@orkestrel/test'
+import { captureError, createRecorder, invokeUnchecked, requireValue } from '@orkestrel/test'
 
 // `LogicalReasoner` behavior — forward chaining as a fixpoint (derived
 // conclusion atoms overlay the subject on later passes, convergence traced,
@@ -384,15 +392,14 @@ describe('LogicalReasoner — forward chaining', () => {
 		expect(satisfied.rules[0]?.state).toBe('met')
 	})
 
-	it('derives a NaN conclusion once and converges under SameValueZero', () => {
+	it('refuses a NaN conclusion to match validate', () => {
 		const definition = createLogicalDefinition('d', 'd', [
 			createRule('rn', [createAtom('x', 'equals', true)], createAtom('n', 'equals', Number.NaN)),
 		])
+		expect(reasoner.validate(definition).valid).toBe(false)
 		const result = expectLogical(reasoner.reason({ x: true }, definition))
-		const derivations = result.trace.filter((entry) => entry.includes('derived: n=NaN'))
-		expect(derivations).toHaveLength(1)
-		expect(result.trace.some((entry) => entry.includes('converged'))).toBe(true)
-		expect(result.success).toBe(true)
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', rule: 'rn' }])
 	})
 
 	it('combines multiple premises on one rule with conjunction', () => {
@@ -493,11 +500,14 @@ describe('LogicalReasoner — forward chaining', () => {
 		expect(negativeAt).toBeLessThan(defaultAt)
 	})
 
-	it('traces no rules defined and concludes false on an empty rule set', () => {
-		const result = expectLogical(reasoner.reason({}, createLogicalDefinition('d', 'd', [])))
+	it('traces no rules defined and refuses on an empty rule set', () => {
+		const definition = createLogicalDefinition('d', 'd', [])
+		const result = expectLogical(reasoner.reason({}, definition))
+		expect(reasoner.validate(definition).valid).toBe(false)
 		expect(result.trace).toContain('No rules defined')
-		expect(result.conclusion).toBe('unmet')
-		expect(result.success).toBe(true)
+		expect(result.conclusion).toBe('unread')
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition' }])
 	})
 })
 
@@ -1244,6 +1254,133 @@ describe('LogicalReasoner — a rule that cannot run refuses before any rule run
 		])
 		expect(reasoner.reason({ age: 30 }, definition).success).toBe(true)
 	})
+
+	it.each<readonly [string, Expression]>([
+		['false', createAtom('ok', 'equals', false)],
+		['an object', invokeUnchecked<Expression>(undefined, createAtom, ['ok', 'equals', {}])],
+		['an array', invokeUnchecked<Expression>(undefined, createAtom, ['ok', 'equals', [1]])],
+		['NaN', createAtom('ok', 'equals', Number.NaN)],
+		[
+			'two distinct values for the same key',
+			createCompound('and', [createAtom('k', 'equals', 1), createAtom('k', 'equals', 2)]),
+		],
+		['a deep conclusion asserting false', deepCompound(10_000, createAtom('ok', 'equals', false))],
+	])('refuses a conclusion asserting %s in forward and backward modes', (_label, conclusion) => {
+		for (const strategy of ['forward', 'backward'] as const) {
+			const rule = createRule('r', [createAtom('age', 'from', 18)], conclusion)
+			const definition = createLogicalDefinition('d', 'd', [rule], { strategy })
+			const result = expectLogical(reasoner.reason({ age: 30 }, definition))
+			expect(reasoner.validate(definition).valid).toBe(false)
+			expect(result.success).toBe(false)
+			expect(result.conclusion).toBe('unread')
+			expect(result.refusals).toEqual([{ cause: 'definition', rule: 'r' }])
+			expect(result.rules).toEqual([])
+		}
+	})
+
+	it('admits a conclusion asserting the same value twice for one key', () => {
+		const conclusion = createCompound('and', [
+			createAtom('k', 'equals', 1),
+			createAtom('k', 'equals', 1),
+		])
+		const definition = createLogicalDefinition('d', 'd', [
+			createRule('r', [createAtom('age', 'from', 18)], conclusion),
+		])
+		expect(reasoner.validate(definition).valid).toBe(true)
+		const result = expectLogical(reasoner.reason({ age: 30 }, definition))
+		expect(result.success).toBe(true)
+		expect(result.conclusion).toBe('met')
+	})
+
+	it.each<readonly [string, Expression, Subject, CheckState, ReasonRefusal]>([
+		[
+			'empty any in settled or',
+			createCompound('or', [createAtom('age', 'from', 18), createAtom('tier', 'any', [])]),
+			{ age: 30 },
+			'met',
+			{ cause: 'definition', rule: 'r' },
+		],
+		[
+			'empty none in settled or',
+			createCompound('or', [createAtom('age', 'from', 18), createAtom('tier', 'none', [])]),
+			{ age: 30 },
+			'met',
+			{ cause: 'definition', rule: 'r' },
+		],
+		[
+			'invalid between bounds in settled or',
+			createCompound('or', [createAtom('age', 'from', 18), createAtom('age', 'between', [10, 5])]),
+			{ age: 30 },
+			'met',
+			{ cause: 'definition', rule: 'r' },
+		],
+		[
+			'invalid outside bounds in settled and',
+			createCompound('and', [createAtom('age', 'from', 18), createAtom('age', 'outside', [10, 5])]),
+			{ age: 10 },
+			'unmet',
+			{ cause: 'definition', rule: 'r' },
+		],
+		[
+			'wrong not arity in settled or',
+			createCompound('or', [
+				createAtom('age', 'from', 18),
+				createCompound('not', [createAtom('a', 'equals', true), createAtom('b', 'equals', true)]),
+			]),
+			{ age: 30 },
+			'met',
+			{ cause: 'definition', rule: 'r' },
+		],
+		[
+			'wrong implies arity in settled and',
+			createCompound('and', [
+				createAtom('age', 'from', 18),
+				createCompound('implies', [createAtom('a', 'equals', true)]),
+			]),
+			{ age: 10 },
+			'unmet',
+			{ cause: 'definition', rule: 'r' },
+		],
+		[
+			'unknown connective in settled or',
+			createCompound('or', [
+				createAtom('age', 'from', 18),
+				invokeUnchecked<Expression>(undefined, createCompound, [
+					'nand',
+					[createAtom('a', 'equals', true), createAtom('b', 'equals', true)],
+				]),
+			]),
+			{ age: 30 },
+			'met',
+			{ cause: 'definition', rule: 'r' },
+		],
+		[
+			'unknown atom operator in settled or',
+			createCompound('or', [
+				createAtom('age', 'from', 18),
+				invokeUnchecked<Expression>(undefined, createAtom, ['tier', 'odd', 1]),
+			]),
+			{ age: 30 },
+			'met',
+			{ cause: 'operator', rule: 'r', operator: 'odd' },
+		],
+	])(
+		'refuses unread malformed premise %s in a settled rule while keeping the rule result',
+		(_label, premise, subject, state, refusal) => {
+			for (const strategy of ['forward', 'backward'] as const) {
+				const definition = createLogicalDefinition('d', 'd', [createRule('r', [premise], ok)], {
+					strategy,
+				})
+				expect(reasoner.validate(definition).valid).toBe(false)
+				const result = expectLogical(reasoner.reason(subject, definition))
+				expect(result.success).toBe(false)
+				expect(result.conclusion).toBe('unread')
+				expect(result.refusals).toEqual([refusal])
+				expect(result.rules).toHaveLength(1)
+				expect(result.rules[0]?.state).toBe(state)
+			}
+		},
+	)
 
 	it.each<readonly [string, unknown]>([
 		['strategy', 'sideways'],
@@ -2455,4 +2592,68 @@ describe('LogicalReasoner — one answer from either strategy', () => {
 			}
 		},
 	)
+
+	it('contains late-throwing rule getters during backward proof setup inside attempt', () => {
+		const reads = createRecorder<[]>()
+		const first = createRule(
+			'first',
+			[createAtom('a', 'equals', 1)],
+			createAtom('m', 'equals', true),
+		)
+		const second = Object.defineProperty(
+			createRule('late', [createAtom('m', 'equals', true)], createAtom('k', 'equals', true), {
+				name: 'Late',
+			}),
+			'priority',
+			{
+				get() {
+					reads.handler()
+					if (reads.count > 2) throw new Error('revoked during proof')
+					return 1
+				},
+			},
+		)
+		const result = expectLogical(
+			reasoner.reason(
+				{ a: 1 },
+				createLogicalDefinition('d', 'd', [first, second], { strategy: 'backward' }),
+			),
+		)
+		expect(result.success).toBe(true)
+		expect(result.trace.some((line) => line.startsWith('Proof: stopped:'))).toBe(true)
+	})
+
+	it('refuses malformed settled branches even when another branch leaves the rule unread', () => {
+		const definition = createLogicalDefinition('d', 'd', [
+			createRule(
+				'r1',
+				[
+					createCompound('or', [createAtom('a', 'equals', 1), createAtom('c', 'any', [])]),
+					createAtom('b', 'equals', 1),
+				],
+				createAtom('k', 'equals', true),
+			),
+		])
+		const result = expectLogical(reasoner.reason({ a: 1 }, definition))
+		expect(result.success).toBe(false)
+		expect(result.faults.map((entry) => entry.path)).toContain('b')
+		expect(result.refusals).toContainEqual({ cause: 'definition', rule: 'r1' })
+	})
+
+	it('refuses array-backed rules passed to reason() just as validate() refuses them', () => {
+		const validRule = createRule(
+			'r1',
+			[createAtom('a', 'equals', 1)],
+			createAtom('k', 'equals', true),
+		)
+		const arrayRule = Object.assign([], validRule)
+		const result = expectLogical(
+			invokeUnchecked<ReasonResult>(reasoner, reasoner.reason, [
+				{ a: 1 },
+				{ reasoning: 'logical', id: 'd', name: 'd', strategy: 'forward', rules: [arrayRule] },
+			]),
+		)
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'definition', index: 0 }])
+	})
 })

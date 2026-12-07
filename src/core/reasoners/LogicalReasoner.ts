@@ -34,7 +34,6 @@ import {
 	describeMismatch,
 	equalValues,
 	extractAtoms,
-	extractConclusions,
 	filterUniqueFaults,
 	findDuplicates,
 	findNegativeCycles,
@@ -42,13 +41,13 @@ import {
 	formatField,
 	readClosedState,
 	readExpectedKind,
+	scanCheck,
 	scanConclusion,
 	scanConclusionValues,
 	scanExpression,
 	scanShape,
 	scanShapeConclusions,
 	scanShapeReads,
-	sortByPriority,
 	valueToFault,
 } from '../helpers.js'
 import { DEFAULT_DEPTH, LOGICAL_ID } from '../constants.js'
@@ -58,11 +57,15 @@ import { SubjectDoor } from '../SubjectDoor.js'
 import { Evaluator } from '../operators/Evaluator.js'
 import {
 	isCheckState,
+	isComparable,
 	isComparison,
+	isFieldPath,
 	isLogicalDefinition,
+	isLogicalOperator,
 	isRule,
+	isRunnableCheck,
 	isRunnableDefinition,
-	isRunnableRule,
+	isRunnableExpression,
 	isRunnableTree,
 } from '../validators.js'
 
@@ -212,7 +215,10 @@ export class LogicalReasoner implements ReasonerInterface {
 
 		const trace: string[] = []
 		const refusals: ReasonRefusal[] = []
-		if (definition.rules.length === 0) trace.push('No rules defined')
+		if (definition.rules.length === 0) {
+			trace.push('No rules defined')
+			refusals.push({ cause: 'definition' })
+		}
 		const rules = this.#selectRules(definition.rules, trace, refusals)
 
 		// A chain of thousands of rules at a raised `depth` can exhaust the stack. That is a refusal
@@ -222,7 +228,7 @@ export class LogicalReasoner implements ReasonerInterface {
 			const supplied = findSuppliedConclusions(rules, admitted)
 			refusals.push(...supplied.map((key): ReasonRefusal => ({ cause: 'supplied', key })))
 			if (supplied.length > 0) return undefined
-			this.#chain(definition, rules, admitted, state, trace, refusals)
+			this.#chain(definition, admitted, state, trace, refusals)
 			const faults = this.#collectFaults(rules, admitted, state, refusals)
 			const results = rules.map((rule) => this.#buildRuleResult(rule, admitted, state))
 			return { faults, results }
@@ -259,21 +265,37 @@ export class LogicalReasoner implements ReasonerInterface {
 		trace: string[],
 		refusals: ReasonRefusal[],
 	): readonly Rule[] {
-		if (isObject(rule) && rule.enabled === false) {
+		if (isObject(rule) && !Array.isArray(rule) && rule.enabled === false) {
 			trace.push(`Skipped rule "${rule.id}" (disabled)`)
 			return []
 		}
-		if (!isObject(rule) || !isString(rule.id)) {
+		if (!isObject(rule) || Array.isArray(rule) || !isString(rule.id)) {
 			refusals.push({ cause: 'definition', index })
 			return []
 		}
-		const { id } = rule
-		if (!isRunnableRule(rule) || !rule.premises.every((premise) => this.#joins(premise))) {
+		const { id, conclusion } = rule
+		const description: unknown = Reflect.get(rule, 'description')
+		const priority: unknown = Reflect.get(rule, 'priority')
+		const enabled: unknown = Reflect.get(rule, 'enabled')
+		const premises: unknown = Reflect.get(rule, 'premises')
+		if (
+			typeof Reflect.get(rule, 'name') !== 'string' ||
+			(description !== undefined && typeof description !== 'string') ||
+			(priority !== undefined && typeof priority !== 'number') ||
+			(enabled !== undefined && typeof enabled !== 'boolean') ||
+			!Array.isArray(premises) ||
+			premises.length === 0 ||
+			!isObject(conclusion) ||
+			!this.#premisesJoin(premises)
+		) {
 			refusals.push({ cause: 'definition', rule: id })
 			return []
 		}
-		const { conclusion } = rule
 		if (this.#asserts(conclusion)) return [rule]
+		if (!isRunnableExpression(conclusion)) {
+			refusals.push({ cause: 'definition', rule: id })
+			return []
+		}
 		const operators = extractAtoms(conclusion).map((atom): string => atom.check.operator)
 		const unknown = [...new Set(operators)].filter((operator) => !isComparison(operator))
 		refusals.push(
@@ -284,27 +306,52 @@ export class LogicalReasoner implements ReasonerInterface {
 		return []
 	}
 
-	// True if every connective of a premise joins something. A settled branch is never read, so an
-	// empty one refuses here or nowhere.
-	#joins(premise: Expression): boolean {
+	// True if every premise is dense, runnable, and every connective joins at least one operand.
+	// Combines runnability and join checks in one pass so a premise tree is walked once.
+	#premisesJoin(premises: readonly unknown[]): boolean {
+		for (let index = 0; index < premises.length; index += 1) {
+			if (!Object.hasOwn(premises, index) || !this.#joins(premises[index])) return false
+		}
+		return true
+	}
+
+	// True if every connective of a premise joins something and every node can run. A settled
+	// branch is never read, so an empty one refuses here or nowhere.
+	#joins(premise: unknown): boolean {
 		return isRunnableTree(premise, (node) => {
-			if (Reflect.get(node, 'form') === 'atom') return []
+			const form = Reflect.get(node, 'form')
+			if (form === 'atom') return isRunnableCheck(Reflect.get(node, 'check')) ? [] : undefined
+			if (form !== 'compound' || typeof Reflect.get(node, 'operator') !== 'string') {
+				return undefined
+			}
 			const operands = Reflect.get(node, 'operands')
 			return isArray<unknown>(operands) && operands.length > 0 ? operands : undefined
 		})
 	}
 
-	// True if a conclusion only asserts: `equals` atoms under `and`, at least one. A run reads no
-	// other operator there, so one it would ignore refuses instead of asserting what it denies.
+	// True if a conclusion is runnable and only asserts: `equals` atoms under `and`, at least one,
+	// each asserting a comparable non-false value with at most one distinct value per key.
 	#asserts(conclusion: Expression): boolean {
+		const seen = new Map<string, unknown>()
 		return isRunnableTree(conclusion, (node) => {
-			const check = Reflect.get(node, 'check')
-			const operands = Reflect.get(node, 'operands')
-			if (Reflect.get(node, 'form') === 'atom') {
-				return isObject(check) && Reflect.get(check, 'operator') === 'equals' ? [] : undefined
+			const form = Reflect.get(node, 'form')
+			if (form === 'atom') {
+				const check = Reflect.get(node, 'check')
+				if (!isRunnableCheck(check) || Reflect.get(check, 'operator') !== 'equals') {
+					return undefined
+				}
+				const value = Reflect.get(check, 'value')
+				if (value === false || !isComparable(value)) return undefined
+				const field: unknown = Reflect.get(check, 'field')
+				if (!isFieldPath(field)) return undefined
+				const key = formatField(field)
+				if (seen.has(key) && seen.get(key) !== value) return undefined
+				seen.set(key, value)
+				return []
 			}
-			if (Reflect.get(node, 'operator') !== 'and' || !isArray<unknown>(operands)) return undefined
-			return operands.length > 0 ? operands : undefined
+			if (form !== 'compound' || Reflect.get(node, 'operator') !== 'and') return undefined
+			const operands = Reflect.get(node, 'operands')
+			return isArray<unknown>(operands) && operands.length > 0 ? operands : undefined
 		})
 	}
 
@@ -336,7 +383,6 @@ export class LogicalReasoner implements ReasonerInterface {
 	// has settled, and each runs until the other has nothing to add.
 	#chain(
 		definition: LogicalDefinition,
-		rules: readonly Rule[],
 		subject: Subject,
 		state: LogicalState,
 		trace: string[],
@@ -344,7 +390,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	): void {
 		const depth = definition.depth ?? DEFAULT_DEPTH
 		const name = definition.strategy === 'backward' ? 'Backward' : 'Forward'
-		const pass = this.#settle(sortByPriority(rules), subject, state, trace, refusals, 1, depth)
+		const pass = this.#settle(state.ordered, subject, state, trace, refusals, 1, depth)
 		if (pass === undefined) refusals.push({ cause: 'depth', depth })
 		else if (refusals.length === 0) trace.push(`${name} chaining converged at iteration ${pass}`)
 	}
@@ -366,9 +412,9 @@ export class LogicalReasoner implements ReasonerInterface {
 		const fired = rules.filter((rule) => this.#evaluateRule(rule, subject, state) === 'met')
 		for (const rule of fired) this.#markClosedReads(rule, state)
 		const fresh = fired.filter((rule) =>
-			Object.entries(extractConclusions(rule.conclusion)).some(
-				([key, value]) => !state.has(key) || !equalValues(state.field(key), value),
-			),
+			state
+				.conclusions(rule)
+				.some(([key, value]) => !state.has(key) || !equalValues(state.field(key), value)),
 		)
 		if (fresh.length === 0) {
 			return this.#close(rules, subject, state)
@@ -382,8 +428,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	}
 
 	#markClosedReads(rule: Rule, state: LogicalState): void {
-		for (const atom of rule.premises.flatMap((premise) => extractAtoms(premise))) {
-			const key = formatField(atom.check.field)
+		for (const key of state.reads(rule)) {
 			if (state.closed(key)) state.mark(key)
 		}
 	}
@@ -397,7 +442,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		refusals: ReasonRefusal[],
 		place: string,
 	): void {
-		for (const [key, value] of Object.entries(extractConclusions(rule.conclusion))) {
+		for (const [key, value] of state.conclusions(rule)) {
 			if (state.has(key)) {
 				if (!equalValues(state.field(key), value)) {
 					refusals.push({ cause: 'conflict', rule: rule.id, key, actual: value })
@@ -453,19 +498,21 @@ export class LogicalReasoner implements ReasonerInterface {
 			}),
 		)
 		for (const rule of blocked) {
-			const written = Object.keys(extractConclusions(rule.conclusion))
+			const written = state.conclusions(rule).map(([key]) => key)
 			for (const reader of unread) {
 				const reads = (held.get(reader) ?? []).map((check) => formatField(check.field))
 				if (reads.some((key) => written.includes(key))) blocked.add(reader)
 			}
 		}
 		const waits = unread.flatMap((rule) =>
-			Object.keys(extractConclusions(rule.conclusion)).flatMap((key) =>
-				(held.get(rule) ?? []).map((check): readonly [string, string] => [
-					key,
-					formatField(check.field),
-				]),
-			),
+			state
+				.conclusions(rule)
+				.flatMap(([key]) =>
+					(held.get(rule) ?? []).map((check): readonly [string, string] => [
+						key,
+						formatField(check.field),
+					]),
+				),
 		)
 		const reach = new Map(
 			[...open, ...waits.map((edge) => edge[1])].map((key) => [key, collectReachable(key, waits)]),
@@ -491,10 +538,10 @@ export class LogicalReasoner implements ReasonerInterface {
 		trace: string[],
 	): void {
 		const depth = definition.depth ?? DEFAULT_DEPTH
-		const proving = new LogicalState(rules)
-		const proofs = new Map<Rule, CheckState>()
 		const proved = attempt(() => {
-			for (const rule of sortByPriority(rules)) {
+			const proving = new LogicalState(rules)
+			const proofs = new Map<Rule, CheckState>()
+			for (const rule of proving.ordered) {
 				this.#proveRule(rule, 0, proofs, subject, proving, trace, depth)
 			}
 		})
@@ -557,7 +604,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		}
 		const outcomes: CheckState[] = []
 		// Priority selects the first establishing candidate the proof trace records, independently of the answer.
-		for (const candidate of sortByPriority(state.concluders(key))) {
+		for (const candidate of state.sorted(key)) {
 			const outcome = this.#proveRule(candidate, depth, proofs, subject, state, trace, maxDepth)
 			// Matched by field alone: the goal re-reads what the candidate actually concluded.
 			if (outcome === 'met') return this.#readCheck(check, subject, state).state
@@ -625,9 +672,7 @@ export class LogicalReasoner implements ReasonerInterface {
 			id: rule.id,
 			state: combineStates('and', premises),
 			premises,
-			checks: rule.premises
-				.flatMap((premise) => extractAtoms(premise))
-				.map((atom) => this.#readCheck(atom.check, subject, state)),
+			checks: state.atoms(rule).map((atom) => this.#readCheck(atom.check, subject, state)),
 		}
 	}
 
@@ -655,7 +700,10 @@ export class LogicalReasoner implements ReasonerInterface {
 		refusals: ReasonRefusal[],
 	): readonly AuditFault[] {
 		const leaves = rules.flatMap((rule) => {
-			if (this.#evaluateRule(rule, subject, state) !== 'unread') return []
+			if (this.#evaluateRule(rule, subject, state) !== 'unread') {
+				if (state.refusal(rule) === undefined) this.#collectSettledRefusals(rule, refusals)
+				return []
+			}
 			const refused = state.refusal(rule)
 			if (refused !== undefined) {
 				refusals.push(refused)
@@ -664,8 +712,20 @@ export class LogicalReasoner implements ReasonerInterface {
 			const checks = rule.premises.flatMap((premise) =>
 				this.#findUnreadChecks(premise, subject, state),
 			)
-			// A connective of the wrong arity, or one the engine does not know.
-			if (checks.length === 0) refusals.push({ cause: 'definition', rule: rule.id })
+			const settled: ReasonRefusal[] = []
+			this.#collectSettledRefusals(rule, settled)
+			// A connective of the wrong arity, one the engine does not know, or a malformed branch.
+			if (checks.length === 0 || settled.some((entry) => entry.cause === 'definition')) {
+				refusals.push({ cause: 'definition', rule: rule.id })
+			}
+			for (const entry of settled) {
+				if (
+					entry.cause === 'operator' &&
+					!checks.some((check) => check.operator === entry.operator)
+				) {
+					refusals.push(entry)
+				}
+			}
 			return checks.flatMap((check) => {
 				const key = formatField(check.field)
 				const operator: string = check.operator
@@ -688,5 +748,51 @@ export class LogicalReasoner implements ReasonerInterface {
 			})
 		})
 		return filterUniqueFaults(leaves)
+	}
+
+	// Inspects a settled rule's premise tree iteratively so malformed parts hidden behind
+	// short-circuited connectives refuse the run as `validate()` refuses them.
+	#collectSettledRefusals(rule: Rule, refusals: ReasonRefusal[]): void {
+		const stack: Expression[] = []
+		for (let index = rule.premises.length - 1; index >= 0; index -= 1) {
+			const premise = rule.premises[index]
+			if (premise !== undefined) stack.push(premise)
+		}
+		const visited: Expression[] = []
+		while (stack.length > 0) {
+			const node = stack.pop()
+			if (node === undefined) continue
+			visited.push(node)
+			if (node.form === 'compound') {
+				for (let index = node.operands.length - 1; index >= 0; index -= 1) {
+					const operand = node.operands[index]
+					if (operand !== undefined) stack.push(operand)
+				}
+			}
+		}
+		const hasDefinitionFault = visited.some((node) => {
+			if (node.form === 'atom') {
+				return isComparison(node.check.operator) && scanCheck(node.check).length > 0
+			}
+			const { operator, operands } = node
+			const validArity =
+				operator === 'not'
+					? operands.length === 1
+					: operator === 'implies' || operator === 'xor'
+						? operands.length === 2
+						: operands.length > 0
+			return !isLogicalOperator(operator) || !validArity
+		})
+		if (hasDefinitionFault) refusals.push({ cause: 'definition', rule: rule.id })
+		const unknownOperators = new Set(
+			visited.flatMap((node): readonly string[] => {
+				if (node.form !== 'atom') return []
+				const operator: string = node.check.operator
+				return isComparison(operator) ? [] : [operator]
+			}),
+		)
+		for (const operator of unknownOperators) {
+			refusals.push({ cause: 'operator', rule: rule.id, operator })
+		}
 	}
 }

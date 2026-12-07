@@ -60,4 +60,38 @@ describe('LogicalState', () => {
 		expect(Object.keys(state.fields)).toEqual(['__proto__', 'own'])
 		expect(state.has('__proto__')).toBe(true)
 	})
+
+	it('pre-extracts priority order, atoms, conclusions, closed reads, and sorted concluders', () => {
+		const low = createRule(
+			'low',
+			[createAtom('mid', 'equals', true)],
+			createAtom('out', 'equals', 1),
+			{
+				priority: 2,
+			},
+		)
+		const high = createRule(
+			'high',
+			[
+				createAtom('mid', 'equals', true),
+				createAtom('mid', 'equals', true),
+				createAtom('input', 'equals', 1),
+			],
+			createAtom('out', 'equals', 2),
+			{ priority: -1 },
+		)
+		const mid = createRule(
+			'mid',
+			[createAtom('seed', 'equals', true)],
+			createAtom('mid', 'equals', true),
+		)
+		const state = new LogicalState([low, high, mid])
+
+		expect(state.ordered.map((rule) => rule.id)).toEqual(['high', 'mid', 'low'])
+		expect(state.sorted('out').map((rule) => rule.id)).toEqual(['high', 'low'])
+		expect(state.concluders('out').map((rule) => rule.id)).toEqual(['low', 'high'])
+		expect(state.conclusions(high)).toEqual([['out', 2]])
+		expect(state.atoms(high).map((atom) => atom.check.field)).toEqual(['mid', 'mid', 'input'])
+		expect(state.reads(high)).toEqual(['mid'])
+	})
 })

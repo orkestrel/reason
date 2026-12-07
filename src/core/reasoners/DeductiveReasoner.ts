@@ -163,6 +163,7 @@ export class DeductiveReasoner implements ReasonerInterface {
 			),
 			...definition.deductions.flatMap((deduction) => [
 				...(deduction.id ? [] : ['Deduction must have an id']),
+				...(deduction.premises.length === 0 ? [`Deduction "${deduction.id}" has no premises`] : []),
 				...(deduction.confidence !== undefined &&
 				!(deduction.confidence >= 0 && deduction.confidence <= 1)
 					? [`Deduction "${deduction.id}" confidence outside [0, 1]`]
@@ -181,7 +182,6 @@ export class DeductiveReasoner implements ReasonerInterface {
 				),
 			),
 			...definition.deductions.flatMap((deduction) => [
-				...(deduction.premises.length === 0 ? [`Deduction "${deduction.id}" has no premises`] : []),
 				// Unbound-variable footgun: only meaningful for an enabled deduction.
 				...(deduction.enabled === false
 					? []

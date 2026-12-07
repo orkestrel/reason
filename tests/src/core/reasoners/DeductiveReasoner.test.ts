@@ -95,8 +95,8 @@ describe('DeductiveReasoner — validate', () => {
 		expect(validation.warnings).toContain('Definition has no deduction rules')
 	})
 
-	it('warns on premise-less deductions and rejects conclusion-less ones', () => {
-		const warned = reasoner.validate(
+	it('errors on premise-less deductions and rejects conclusion-less ones', () => {
+		const invalidPremiseless = reasoner.validate(
 			createDeductiveDefinition(
 				'd',
 				'd',
@@ -104,8 +104,9 @@ describe('DeductiveReasoner — validate', () => {
 				[createDeduction('i1', [], createFact('c1', 'p', []))],
 			),
 		)
-		expect(warned.valid).toBe(true)
-		expect(warned.warnings).toContain('Deduction "i1" has no premises')
+		expect(invalidPremiseless.valid).toBe(false)
+		expect(invalidPremiseless.errors).toContain('Deduction "i1" has no premises')
+		expect(invalidPremiseless.warnings).not.toContain('Deduction "i1" has no premises')
 
 		const errored = invokeUnchecked<ReasonValidationResult>(reasoner, reasoner.validate, [
 			{
