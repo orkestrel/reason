@@ -80,6 +80,7 @@ await new GuideCommand({
 		createVariable,
 		mergeQuantitativeDefinition,
 		parseDefinition,
+		parseReasonResult,
 		projectResult,
 		replaceGroup,
 		resultContract,
@@ -464,6 +465,14 @@ await new GuideCommand({
 
 			expect(parseDefinition(JSON.stringify(merged))).toEqual(merged)
 			expect(parseDefinition('{}')).toBeUndefined()
+			expect(parseReasonResult('{}')).toBeUndefined()
+			const outcome = createReason({ reasoners: [createLogicalReasoner()] }).reason(
+				{ age: 21 },
+				createLogicalDefinition('elig', 'Eligibility', [
+					createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
+				]),
+			)
+			expect(parseReasonResult(JSON.stringify(outcome))).toEqual(outcome)
 		})
 
 		it('`§ The definition workspace` mutates drafts with DefinitionBuilder', () => {

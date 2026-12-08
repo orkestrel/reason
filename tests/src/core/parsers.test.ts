@@ -1,14 +1,24 @@
 import {
 	createAtom,
-	createFact,
-	createFactorGroup,
+	createConstant,
 	createDeduction,
 	createDeductiveDefinition,
+	createDeductiveReasoner,
+	createEquation,
+	createFactorGroup,
+	createFact,
 	createLogicalDefinition,
+	createLogicalReasoner,
 	createQuantitativeDefinition,
+	createQuantitativeReasoner,
+	createReason,
 	createRule,
 	createStaticFactor,
+	createSymbolicDefinition,
+	createSymbolicReasoner,
+	createVariable,
 	parseDefinition,
+	parseReasonResult,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
 
@@ -95,5 +105,80 @@ describe('parseDefinition — the definition JSON round trip', () => {
 	it('refuses a prototype-poisoning payload without throwing', () => {
 		expect(parseDefinition('{"__proto__": {"polluted": true}}')).toBeUndefined()
 		expect(Reflect.get(Object.prototype, 'polluted')).toBeUndefined()
+	})
+})
+
+describe('parseReasonResult — the result JSON round trip', () => {
+	it('restores stringified results for all four reasoning strategies', () => {
+		const engine = createReason({
+			reasoners: [
+				createQuantitativeReasoner(),
+				createLogicalReasoner(),
+				createSymbolicReasoner(),
+				createDeductiveReasoner(),
+			],
+		})
+		const results = [
+			engine.reason(
+				{ floor: 10 },
+				createQuantitativeDefinition('risk', 'Risk', [
+					createFactorGroup('drivers', 'sum', [createStaticFactor('floor', 10)]),
+				]),
+			),
+			engine.reason(
+				{ age: 21 },
+				createLogicalDefinition('elig', 'Eligibility', [
+					createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
+				]),
+			),
+			engine.reason(
+				{},
+				createSymbolicDefinition('calc', 'Calc', [
+					createEquation('eq', createVariable('y'), createConstant(1), 'y'),
+				]),
+			),
+			engine.reason(
+				{},
+				createDeductiveDefinition(
+					'mortality',
+					'Mortality',
+					[createFact('f1', 'human', ['socrates'])],
+					[
+						createDeduction(
+							'mortal',
+							[createFact('p1', 'human', ['?x'])],
+							createFact('c1', 'mortal', ['?x']),
+						),
+					],
+				),
+			),
+		]
+
+		for (const result of results) {
+			expect(parseReasonResult(JSON.stringify(result))).toEqual(result)
+		}
+	})
+
+	it('is deterministic — the same JSON text parses identically twice', () => {
+		const engine = createReason({ reasoners: [createLogicalReasoner()] })
+		const result = engine.reason(
+			{ age: 21 },
+			createLogicalDefinition('e', 'E', [
+				createRule('adult', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
+			]),
+		)
+		const text = JSON.stringify(result)
+		expect(parseReasonResult(text)).toEqual(parseReasonResult(text))
+	})
+
+	it('fails safe on malformed JSON, empty objects, and off-shape JSON', () => {
+		for (const text of ['', '{', 'not json', '{}', 'null', '42', '[]', '{"reasoning":"unknown"}']) {
+			expect(parseReasonResult(text)).toBeUndefined()
+		}
+	})
+
+	it('refuses a prototype-poisoning payload without throwing', () => {
+		expect(parseReasonResult('{"__proto__": {"pollutedResult": true}}')).toBeUndefined()
+		expect(Reflect.get(Object.prototype, 'pollutedResult')).toBeUndefined()
 	})
 })

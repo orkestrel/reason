@@ -1,9 +1,9 @@
-import type { Definition } from './types.js'
+import type { Definition, ReasonResult } from './types.js'
 import { parseJSONAs } from '@orkestrel/contract'
-import { isDefinition } from './validators.js'
+import { isDefinition, isReasonResult } from './validators.js'
 
-// Coercers for the definition family — the JSON boundary of the store-ability
-// surface. Every parser here returns `T | undefined` and never throws.
+// Coercers for the definition and result families — the JSON boundary of the
+// store-ability surface. Every parser here returns `T | undefined` and never throws.
 
 /**
  * Parses a JSON string into a {@link Definition}, failing safe to `undefined`.
@@ -30,4 +30,30 @@ import { isDefinition } from './validators.js'
  */
 export function parseDefinition(json: string): Definition | undefined {
 	return parseJSONAs(json, isDefinition)
+}
+
+/**
+ * Parses a JSON string into a {@link ReasonResult}, failing safe to `undefined`.
+ *
+ * @remarks
+ * Composes `parseJSONAs` with {@link isReasonResult} across quantitative,
+ * logical, symbolic, and deductive outcomes without throwing on malformed JSON
+ * or off-contract payloads.
+ *
+ * @param json - The JSON text to parse
+ * @returns A {@link ReasonResult} of any reasoning, or `undefined` when malformed
+ *
+ * @example
+ * ```ts
+ * import { createAtom, createLogicalDefinition, createLogicalReasoner, createReason, createRule, parseReasonResult } from '@src/core'
+ *
+ * const engine = createReason({ reasoners: [createLogicalReasoner()] })
+ * const def = createLogicalDefinition('e', 'E', [createRule('r', [createAtom('a', 'from', 1)], createAtom('b', 'equals', true))])
+ * const text = JSON.stringify(engine.reason({ a: 2 }, def))
+ * parseReasonResult(text) // the result, restored
+ * parseReasonResult('{}') // undefined — fails safe
+ * ```
+ */
+export function parseReasonResult(json: string): ReasonResult | undefined {
+	return parseJSONAs(json, isReasonResult)
 }
