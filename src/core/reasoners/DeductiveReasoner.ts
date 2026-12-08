@@ -15,12 +15,15 @@ import type {
 } from '../types.js'
 import {
 	attempt,
+	defaultOption,
 	errorToMessage,
 	isArray,
+	isBoolean,
 	isObject,
 	isString,
 	isSuccess,
 	iterateIndices,
+	resolveOptions,
 } from '@orkestrel/contract'
 import {
 	buildRefusedResult,
@@ -28,13 +31,11 @@ import {
 	computePremiseConfidence,
 	describeMismatch,
 	describeTerms,
-	factToArityKey,
 	factToKey,
 	findDuplicates,
-	findPremiseFacts,
 	findUnboundVariables,
-	indexByArity,
 	instantiateFact,
+	matchesFrozenTree,
 	roundTo,
 	scanShape,
 	subjectToFacts,
@@ -43,6 +44,7 @@ import {
 	CONFIDENCE_PRECISION,
 	DEFAULT_CONFIDENCE,
 	DEFAULT_DEPTH,
+	DEFAULT_TRACE,
 	DEDUCTIVE_ID,
 } from '../constants.js'
 import { ReasonError } from '../errors.js'
@@ -66,7 +68,7 @@ import {
  * stated, subject, or derived fact is a constant. Each premise is matched under the bindings the
  * premises before it made. Scalar subject fields (except `id`;
  * `null` / `undefined` / objects / arrays skipped) inject as
- * `has(key, value)` facts. The derivation is a naive fixpoint capped at
+ * `has(key, value)` facts. The derivation is a semi-naive fixpoint capped at
  * `depth` iterations: every consistent premise match derives the
  * instantiated conclusion, with confidence = Π matched premise-fact confidences
  * × the deduction's own `confidence`, rounded to four decimal places, and
@@ -108,11 +110,21 @@ import {
  */
 export class DeductiveReasoner implements ReasonerInterface {
 	readonly #id: string
-
+	readonly #trace: boolean
+	readonly #validations = new WeakMap<object, ReasonValidationResult>()
 	readonly #door = new SubjectDoor()
 
 	constructor(options?: DeductiveReasonerOptions) {
-		this.#id = options?.id ?? DEDUCTIVE_ID
+		const resolved = resolveOptions(
+			options,
+			{
+				id: defaultOption(isString, DEDUCTIVE_ID),
+				trace: defaultOption(isBoolean, DEFAULT_TRACE),
+			},
+			{ door: 'DeductiveReasoner' },
+		)
+		this.#id = resolved.id
+		this.#trace = resolved.trace
 	}
 
 	get id(): string {
@@ -128,6 +140,94 @@ export class DeductiveReasoner implements ReasonerInterface {
 	}
 
 	validate(definition: Definition): ReasonValidationResult {
+		if (isObject(definition)) {
+			const cached = this.#validations.get(definition)
+			if (cached !== undefined) return cached
+		}
+		const result = this.#validate(definition)
+		if (isObject(definition) && matchesFrozenTree(definition)) {
+			const frozen: ReasonValidationResult = Object.freeze({
+				valid: result.valid,
+				errors: Object.freeze([...result.errors]),
+				warnings: Object.freeze([...result.warnings]),
+			})
+			this.#validations.set(definition, frozen)
+			return frozen
+		}
+		return result
+	}
+
+	reason(subject: Subject, definition: Definition): ReasonResult {
+		if (definition.reasoning !== 'deductive') {
+			throw new ReasonError(
+				'MISMATCH',
+				`Expected deductive definition, got "${definition.reasoning}"`,
+				{ definition: definition.id, reasoning: this.reasoning },
+			)
+		}
+
+		// Runtime never assumes validate() ran — a malformed definition is a failure
+		// result, not a throw.
+		if (!isRunnableDefinition(definition)) {
+			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
+		}
+
+		const admission = this.#door.admit(subject, definition.shape)
+		const admitted = admission.subject
+		if (admitted === undefined) return buildRefusedResult(definition, admission)
+
+		const trace: string[] = []
+		const refusals: ReasonRefusal[] = []
+		const injected = attempt(() => subjectToFacts(admitted))
+		if (isSuccess(injected)) {
+			if (this.#trace) trace.push(...injected.value.trace)
+		} else {
+			refusals.push({ cause: 'thrown', message: errorToMessage(injected.error) })
+		}
+
+		const identities = new Map<object, number>()
+		const seen = new Set<string>()
+		const join = new DeductionJoin(new Map(), identities)
+		this.#selectFacts(definition.facts, identities, seen, join, refusals)
+		if (isSuccess(injected)) {
+			for (let index = 0; index < injected.value.facts.length; index += 1) {
+				const fact = injected.value.facts[index]
+				if (fact === undefined) continue
+				seen.add(factToKey(fact, identities))
+				join.add(fact)
+			}
+		}
+		const deductions = this.#selectDeductions(definition.deductions, refusals)
+		if (this.#trace && definition.deductions.length === 0) trace.push('No deduction rules defined')
+		const collectProof = definition.strategy === 'backward'
+		const { derived: derivedFacts, log } = this.#derive(
+			definition,
+			deductions,
+			join,
+			seen,
+			identities,
+			collectProof,
+			trace,
+			refusals,
+		)
+		const { derived, proof } = collectProof
+			? this.#prove(deductions, log, identities, trace)
+			: { derived: derivedFacts, proof: undefined }
+
+		return {
+			reasoning: 'deductive',
+			derived,
+			...(proof === undefined ? {} : { proof }),
+			success: refusals.length === 0,
+			trace,
+			refusals,
+			faults: [],
+			repairs: admission.repairs,
+			defaulted: admission.defaulted,
+		}
+	}
+
+	#validate(definition: Definition): ReasonValidationResult {
 		if (!isObject(definition) || definition.reasoning !== 'deductive') {
 			return { valid: false, errors: [describeMismatch('deductive', definition)], warnings: [] }
 		}
@@ -194,74 +294,28 @@ export class DeductiveReasoner implements ReasonerInterface {
 		return { valid: errors.length === 0, errors, warnings }
 	}
 
-	reason(subject: Subject, definition: Definition): ReasonResult {
-		if (definition.reasoning !== 'deductive') {
-			throw new ReasonError(
-				'MISMATCH',
-				`Expected deductive definition, got "${definition.reasoning}"`,
-				{ definition: definition.id, reasoning: this.reasoning },
-			)
-		}
-
-		// Runtime never assumes validate() ran — a malformed definition is a failure
-		// result, not a throw.
-		if (!isRunnableDefinition(definition)) {
-			return buildRefusedResult(definition, { refusals: [{ cause: 'definition' }], faults: [] })
-		}
-
-		const admission = this.#door.admit(subject, definition.shape)
-		const admitted = admission.subject
-		if (admitted === undefined) return buildRefusedResult(definition, admission)
-
-		const trace: string[] = []
-		const refusals: ReasonRefusal[] = []
-		const injected = attempt(() => subjectToFacts(admitted))
-		if (isSuccess(injected)) trace.push(...injected.value.trace)
-		else refusals.push({ cause: 'thrown', message: errorToMessage(injected.error) })
-
-		const identities = new Map<object, number>()
-		const facts = [
-			...this.#selectFacts(definition.facts, identities, refusals),
-			...(isSuccess(injected) ? injected.value.facts : []),
-		]
-		const deductions = this.#selectDeductions(definition.deductions, refusals)
-		if (definition.deductions.length === 0) trace.push('No deduction rules defined')
-		const log = this.#derive(definition, facts, deductions, identities, trace, refusals)
-		const { derived, proof } =
-			definition.strategy === 'backward'
-				? this.#prove(deductions, log, identities, trace)
-				: { derived: log.map((step) => step.fact), proof: undefined }
-
-		return {
-			reasoning: 'deductive',
-			derived,
-			...(proof === undefined ? {} : { proof }),
-			success: refusals.length === 0,
-			trace,
-			refusals,
-			faults: [],
-			repairs: admission.repairs,
-			defaulted: admission.defaulted,
-		}
-	}
-
-	// Keeps the stated facts that can run. A malformed one refuses the run instead of quietly
-	// dropping what it states.
+	// Keeps the stated facts that can run in one pass, seeding both `seen` and `join`. A malformed
+	// one refuses the run instead of quietly dropping what it states.
 	#selectFacts(
 		facts: readonly Fact[],
 		identities: Map<object, number>,
+		seen: Set<string>,
+		join: DeductionJoin,
 		refusals: ReasonRefusal[],
-	): readonly Fact[] {
-		return Array.from(facts).flatMap((fact, index) => {
-			const key = attempt(() => (isResultFact(fact) ? factToKey(fact, identities) : undefined))
-			if (isSuccess(key) && key.value !== undefined) return [fact]
-			refusals.push(
-				isSuccess(key)
-					? { cause: 'definition', index }
-					: { cause: 'thrown', index, message: errorToMessage(key.error) },
-			)
-			return []
-		})
+	): void {
+		for (let index = 0; index < facts.length; index += 1) {
+			const fact = facts[index]
+			try {
+				if (!isResultFact(fact)) {
+					refusals.push({ cause: 'definition', index })
+					continue
+				}
+				seen.add(factToKey(fact, identities))
+				join.add(fact)
+			} catch (error) {
+				refusals.push({ cause: 'thrown', index, message: errorToMessage(error) })
+			}
+		}
 	}
 
 	// Keeps the deductions that can run, in declaration order: a disabled one is skipped silently,
@@ -293,98 +347,120 @@ export class DeductiveReasoner implements ReasonerInterface {
 		return []
 	}
 
-	// The one derivation both strategies answer from: a data-driven fixpoint that derives every
-	// consistent match per iteration, dedupes against known facts, and stops on convergence or the
-	// depth cap. It logs one step for each fact it derives.
+	// The one derivation both strategies answer from: an incremental watermark semi-naive
+	// fixpoint that derives every consistent match per iteration, dedupes against known facts,
+	// and stops on convergence or the depth cap. It logs steps only when backward proof needs them.
 	#derive(
 		definition: DeductiveDefinition,
-		facts: readonly Fact[],
 		deductions: readonly Deduction[],
+		join: DeductionJoin,
+		seen: Set<string>,
 		identities: Map<object, number>,
+		collectProof: boolean,
 		trace: string[],
 		refusals: ReasonRefusal[],
-	): readonly DeductiveStep[] {
+	): { readonly derived: readonly Fact[]; readonly log: readonly DeductiveStep[] } {
+		const derived: Fact[] = []
 		const log: DeductiveStep[] = []
-		if (definition.deductions.length === 0) return log
+		if (definition.deductions.length === 0) return { derived, log }
 		const depth = definition.depth ?? DEFAULT_DEPTH
-		const name = definition.strategy === 'backward' ? 'Backward' : 'Forward'
-		// Dedup through a Set of canonical fact keys, so membership is O(1) instead of a full
-		// linear rescan per candidate. `identities` keys object/function terms by reference
-		// (mirroring equalValues' `===`) so distinct objects never collide; primitives collapse
-		// under SameValueZero.
-		const seen = new Set(facts.map((fact) => factToKey(fact, identities)))
-		// A predicate+arity index maintained incrementally alongside `seen`, so the same-predicate
-		// join scans never rebuild it per premise. It reflects every fact known so far, including
-		// ones derived earlier in this pass (an early derivation feeds a later deduction in the
-		// same pass). `indexByArity` publishes a readonly index, so the pass copies each bucket
-		// into state it owns before appending to it.
-		const index = new Map<string, Fact[]>()
-		for (const [key, bucket] of indexByArity(facts)) index.set(key, [...bucket])
+		const name = collectProof ? 'Backward' : 'Forward'
+		const watermarks = deductions.map(() => -1)
+		const thrownIds = new Set<string>()
 
 		for (const iteration of iterateIndices(() => depth)) {
 			const place = `iteration ${iteration + 1}`
-			const active = deductions.filter(
-				(deduction) =>
-					!refusals.some(
-						(refusal) => refusal.cause === 'thrown' && refusal.deduction === deduction.id,
-					),
-			)
-			const grown = active.filter((deduction) => {
+			let anyGrown = false
+			for (let slot = 0; slot < deductions.length; slot += 1) {
+				const deduction = deductions[slot]
+				if (deduction === undefined || thrownIds.has(deduction.id)) continue
+				const prevWatermark = watermarks[slot] ?? -1
+				const preRunFactCount = join.count
+				if (prevWatermark >= 0 && preRunFactCount <= prevWatermark) continue
 				// The backstop: a deduction that passed its guard and still threw refuses alone.
 				const applied = attempt(() =>
-					this.#applyDeduction(deduction, index, seen, identities, log, trace, place),
+					this.#applyDeduction(
+						deduction,
+						slot,
+						prevWatermark,
+						preRunFactCount,
+						watermarks,
+						join,
+						seen,
+						identities,
+						collectProof,
+						derived,
+						log,
+						trace,
+						place,
+					),
 				)
-				if (isSuccess(applied)) return applied.value
+				if (isSuccess(applied)) {
+					if (applied.value) anyGrown = true
+					continue
+				}
 				const message = errorToMessage(applied.error)
+				thrownIds.add(deduction.id)
 				refusals.push({ cause: 'thrown', deduction: deduction.id, message })
-				return false
-			})
-			if (grown.length === 0) {
-				trace.push(`${name} chaining converged at ${place}`)
-				return log
+			}
+			if (!anyGrown) {
+				if (this.#trace) trace.push(`${name} chaining converged at ${place}`)
+				return { derived, log }
 			}
 		}
 
 		refusals.push({ cause: 'depth', depth })
-		return log
+		return { derived, log }
 	}
 
-	// Derives every fact one deduction concludes from what is known, appending one step for each.
-	// True if it derived one.
+	// Derives every fresh fact one deduction concludes from its delta against preRunFactCount,
+	// recording watermark = preRunFactCount before adding newly derived facts so intra-pass
+	// derivations feed later deductions and self-derivations still fire in pass t+1.
 	#applyDeduction(
 		deduction: Deduction,
-		index: Map<string, Fact[]>,
+		slot: number,
+		prevWatermark: number,
+		preRunFactCount: number,
+		watermarks: number[],
+		join: DeductionJoin,
 		seen: Set<string>,
 		identities: Map<object, number>,
+		collectProof: boolean,
+		derived: Fact[],
 		log: DeductiveStep[],
 		trace: string[],
 		place: string,
 	): boolean {
-		const joined = new DeductionJoin(index).resolve(deduction.premises)
-		const fresh = joined.filter((bindings) => {
-			const conclusion = instantiateFact(deduction.conclusion, bindings)
+		const matched = join.match(deduction.premises, prevWatermark, preRunFactCount)
+		watermarks[slot] = preRunFactCount
+		if (matched.length === 0) return false
+		const conclusionTemplate = deduction.conclusion
+		const ruleConfidence = deduction.confidence ?? DEFAULT_CONFIDENCE
+		const traceEnabled = this.#trace
+		const traceHead = traceEnabled ? `Derived ${conclusionTemplate.predicate}(` : ''
+		const traceTail = traceEnabled ? `) through "${deduction.id}" [confidence: ` : ''
+		let derivedAny = false
+		for (let index = 0; index < matched.length; index += 1) {
+			const entry = matched[index]
+			if (entry === undefined) continue
+			const conclusion = instantiateFact(conclusionTemplate, entry.bindings)
 			const key = factToKey(conclusion, identities)
-			if (seen.has(key)) return false
-			const premises = findPremiseFacts(deduction.premises, index, bindings)
+			if (seen.has(key)) continue
 			const confidence = roundTo(
-				computePremiseConfidence(premises) * (deduction.confidence ?? DEFAULT_CONFIDENCE),
+				computePremiseConfidence(entry.facts) * ruleConfidence,
 				CONFIDENCE_PRECISION,
 			)
 			const fact: Fact = { ...conclusion, confidence }
-			// Mirrored into the live index, so later premises in this very pass can join against it.
-			const arity = factToArityKey(fact)
-			const bucket = index.get(arity)
-			if (bucket) bucket.push(fact)
-			else index.set(arity, [fact])
+			join.add(fact)
 			seen.add(key)
-			log.push({ fact, deduction: deduction.id, premises })
-			trace.push(
-				`Derived ${fact.predicate}(${describeTerms(fact.terms)}) ` +
-					`through "${deduction.id}" [confidence: ${confidence}] (${place})`,
-			)
-			return true
-		})
-		return fresh.length > 0
+			derived.push(fact)
+			if (collectProof) log.push({ fact, deduction: deduction.id, premises: entry.facts })
+			if (traceEnabled) {
+				trace.push(`${traceHead}${describeTerms(fact.terms)}${traceTail}${confidence}] (${place})`)
+			}
+			derivedAny = true
+		}
+		return derivedAny
 	}
 
 	// The goal is the earliest step of the earliest declared deduction that has one, and its proof
@@ -400,7 +476,7 @@ export class DeductiveReasoner implements ReasonerInterface {
 			.find((step) => step !== undefined)
 		if (goal === undefined) return { derived: [] }
 		const { fact } = goal
-		trace.push(`Proved ${fact.predicate}(${describeTerms(fact.terms)})`)
+		if (this.#trace) trace.push(`Proved ${fact.predicate}(${describeTerms(fact.terms)})`)
 		return { derived: [fact], proof: collectProofSteps(goal, log, identities) }
 	}
 }

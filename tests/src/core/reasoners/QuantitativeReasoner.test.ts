@@ -3,6 +3,8 @@ import {
 	createBatchEvaluator,
 	createFieldDefinition,
 	createHostileFactor,
+	deepFreeze,
+	ReadCounter,
 	runUncheckedFactor,
 	THROWING_AGGREGATOR,
 	evaluateSparseRanges,
@@ -18,7 +20,14 @@ import {
 	sparse,
 	TRICKY_KEYS,
 } from '../../../setup.js'
-import type { Factor, FactorGroup, ReasonResult, ReasonValidationResult } from '@src/core'
+import type {
+	Factor,
+	FactorGroup,
+	QuantitativeResult,
+	ReasonResult,
+	ReasonValidationResult,
+} from '@src/core'
+import { isContractError, numberShape, objectShape, stringShape } from '@orkestrel/contract'
 import {
 	createBounds,
 	createCheck,
@@ -28,6 +37,7 @@ import {
 	createLogicalDefinition,
 	createLookupFactor,
 	createQuantitativeDefinition,
+	createQuantitativeReasoner,
 	createRangeFactor,
 	createStaticFactor,
 	createSubjectBuilder,
@@ -1990,5 +2000,430 @@ describe('QuantitativeReasoner — malformed factor with fallback and non-object
 		const result = runUncheckedFactor({ id: 'bad', fallback: 1, source: null })
 		expect(result.success).toBe(false)
 		expect(result.refusals).toContainEqual({ cause: 'definition', group: 'g', factor: 'bad' })
+	})
+})
+
+describe('QuantitativeReasoner — options & trace toggle', () => {
+	it('rejects unknown option keys and malformed option values via resolveOptions', () => {
+		expect(() => new QuantitativeReasoner(undefined)).not.toThrow()
+
+		for (const badOptions of [
+			null,
+			{ bogus: true },
+			{ id: 123 },
+			{ trace: 'false' },
+			{ evaluator: {} },
+			{ calculator: { id: 'calc' } },
+			{ aggregator: { id: 'agg' } },
+		]) {
+			const error = captureError(() =>
+				invokeUnchecked<QuantitativeReasoner>(
+					QuantitativeReasoner,
+					(input: unknown) => Reflect.construct(QuantitativeReasoner, [input]),
+					[badOptions],
+				),
+			)
+			expect(isContractError(error)).toBe(true)
+		}
+	})
+
+	it('accepts callable objects carrying operator members', () => {
+		const reasonerWithCallable = new QuantitativeReasoner({
+			aggregator: Object.assign(() => 0, {
+				id: 'callable-agg',
+				aggregate: (values: readonly number[]) => values.reduce((total, next) => total + next, 0),
+			}),
+		})
+		const definition = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g1', 'sum', [createStaticFactor('f1', 7)]),
+		])
+		expect(expectQuantitative(reasonerWithCallable.reason({}, definition)).value).toBe(7)
+	})
+
+	it('skips all trace entries when trace is false while keeping scoring and outcome identical', () => {
+		const traced = createQuantitativeReasoner({ trace: true })
+		const untraced = createQuantitativeReasoner({ trace: false })
+		const definition = createQuantitativeDefinition(
+			'rich',
+			'Rich',
+			[
+				createFactorGroup(
+					'g-active',
+					'sum',
+					[
+						createFieldFactor('age', 'age', {
+							checks: [createCheck('licensed', 'equals', true)],
+							transforms: [createTransform('multiply', 2)],
+							priority: 2,
+						}),
+						createLookupFactor('region', 'region', { CA: 10 }, { fallback: 3, priority: 1 }),
+						createStaticFactor('off-factor', 99, { enabled: false }),
+						createFieldFactor('missing', 'missing', { required: true }),
+					],
+					{ base: 5 },
+				),
+				createFactorGroup(
+					'g-strict',
+					'sum',
+					[
+						createStaticFactor('ok', 1),
+						createStaticFactor('gated', 2, { checks: [createCheck('licensed', 'equals', false)] }),
+					],
+					{ strict: true },
+				),
+				createFactorGroup('g-disabled', 'sum', [createStaticFactor('x', 50)], { enabled: false }),
+				createFactorGroup('g-empty', 'sum', []),
+			],
+			{
+				base: 10,
+				shape: objectShape({
+					age: numberShape(),
+					licensed: { category: 'boolean' },
+					region: stringShape(),
+				}),
+			},
+		)
+		const subject = { age: '20', licensed: true, region: 'NY' }
+		const tracedResult = expectQuantitative(traced.reason(subject, definition))
+		const untracedResult = expectQuantitative(untraced.reason(subject, definition))
+
+		expect(tracedResult.trace.length).toBeGreaterThan(0)
+		expect(untracedResult.trace).toEqual([])
+		expect({ ...untracedResult, trace: tracedResult.trace }).toEqual(tracedResult)
+
+		const nonFiniteDef = createQuantitativeDefinition('nf', 'NF', [], { aggregation: 'minimum' })
+		const tracedNaN = expectQuantitative(traced.reason({}, nonFiniteDef))
+		const untracedNaN = expectQuantitative(untraced.reason({}, nonFiniteDef))
+		expect(tracedNaN.trace.length).toBeGreaterThan(0)
+		expect(untracedNaN.trace).toEqual([])
+		expect({ ...untracedNaN, trace: tracedNaN.trace }).toEqual(tracedNaN)
+	})
+
+	it('evaluates 250 factors cleanly across empty checks and transforms when trace is false', () => {
+		const traced = new QuantitativeReasoner({ trace: true })
+		const untraced = new QuantitativeReasoner({ trace: false })
+		const factors = sequence(250).map((index) =>
+			createFieldFactor(`f${index}`, `f${index}`, {
+				...(index % 2 === 0 ? { checks: [] } : {}),
+				...(index % 3 === 0 ? { transforms: [] } : {}),
+				priority: index === 0 ? 10 : 0,
+			}),
+		)
+		const definition = createQuantitativeDefinition('fast250', 'Fast250', [
+			createFactorGroup('g1', 'sum', factors),
+		])
+		const subject = Object.fromEntries(sequence(250).map((index) => [`f${index}`, 1]))
+		const tracedResult = expectQuantitative(traced.reason(subject, definition))
+		const untracedResult = expectQuantitative(untraced.reason(subject, definition))
+
+		expect(tracedResult.value).toBe(250)
+		expect(untracedResult.trace).toEqual([])
+		expect({ ...untracedResult, trace: tracedResult.trace }).toEqual(tracedResult)
+	})
+
+	it('preserves hostile factor containment on the optimized factor path', () => {
+		const untraced = new QuantitativeReasoner({ trace: false })
+		const definition = createQuantitativeDefinition('d', 'd', [
+			createFactorGroup('g', 'sum', [createHostileFactor(), createStaticFactor('kept', 4)]),
+		])
+		const result = expectQuantitative(untraced.reason({}, definition))
+		expect(result.value).toBe(4)
+		expect(result.trace).toEqual([])
+		expect(result.refusals).toEqual([
+			{ cause: 'thrown', group: 'g', factor: 'hostile', message: 'bounds read failed' },
+		])
+	})
+
+	it('matches trace true and false outcomes when disabled group ids are symbols, null prototypes, or single-read getters', () => {
+		const traced = new QuantitativeReasoner({ trace: true })
+		const untraced = new QuantitativeReasoner({ trace: false })
+
+		const symbolGroupDef = {
+			reasoning: 'quantitative',
+			id: 'sym-disabled',
+			name: 'Symbol Disabled',
+			aggregation: 'sum',
+			groups: [
+				{
+					id: Symbol('hidden-group'),
+					aggregation: 'sum',
+					factors: [createStaticFactor('x', 50)],
+					enabled: false,
+				},
+				createFactorGroup('live', 'sum', [createStaticFactor('kept', 5)]),
+			],
+		}
+		const tracedSymbol = expectQuantitative(
+			invokeUnchecked<ReasonResult>(traced, traced.reason, [{}, symbolGroupDef]),
+		)
+		const untracedSymbol = expectQuantitative(
+			invokeUnchecked<ReasonResult>(untraced, untraced.reason, [{}, symbolGroupDef]),
+		)
+		expect(tracedSymbol.success).toBe(false)
+		expect(tracedSymbol.refusals[0]?.cause).toBe('thrown')
+		expect(untracedSymbol.trace).toEqual([])
+		expect({ ...untracedSymbol, trace: tracedSymbol.trace }).toEqual(tracedSymbol)
+
+		const nullProtoDef = {
+			reasoning: 'quantitative',
+			id: 'null-proto-disabled',
+			name: 'Null Proto',
+			aggregation: 'sum',
+			groups: [
+				{
+					id: Object.create(null),
+					aggregation: 'sum',
+					factors: [createStaticFactor('x', 50)],
+					enabled: false,
+				},
+				createFactorGroup('live', 'sum', [createStaticFactor('kept', 5)]),
+			],
+		}
+		const tracedNullProto = expectQuantitative(
+			invokeUnchecked<ReasonResult>(traced, traced.reason, [{}, nullProtoDef]),
+		)
+		const untracedNullProto = expectQuantitative(
+			invokeUnchecked<ReasonResult>(untraced, untraced.reason, [{}, nullProtoDef]),
+		)
+		expect(tracedNullProto.success).toBe(false)
+		expect(tracedNullProto.refusals[0]?.cause).toBe('thrown')
+		expect(untracedNullProto.trace).toEqual([])
+		expect({ ...untracedNullProto, trace: tracedNullProto.trace }).toEqual(tracedNullProto)
+
+		const throwingToStringDef = {
+			reasoning: 'quantitative',
+			id: 'throw-to-string-disabled',
+			name: 'Throw ToString',
+			aggregation: 'sum',
+			groups: [
+				{
+					id: Object.defineProperty({}, 'toString', {
+						value() {
+							throw new Error('unstringifiable id')
+						},
+					}),
+					aggregation: 'sum',
+					factors: [createStaticFactor('x', 50)],
+					enabled: false,
+				},
+				createFactorGroup('live', 'sum', [createStaticFactor('kept', 5)]),
+			],
+		}
+		const tracedThrowingId = expectQuantitative(
+			invokeUnchecked<ReasonResult>(traced, traced.reason, [{}, throwingToStringDef]),
+		)
+		const untracedThrowingId = expectQuantitative(
+			invokeUnchecked<ReasonResult>(untraced, untraced.reason, [{}, throwingToStringDef]),
+		)
+		expect(tracedThrowingId.success).toBe(false)
+		expect(tracedThrowingId.refusals).toEqual([
+			{ cause: 'thrown', index: 0, message: 'unstringifiable id' },
+		])
+		expect(untracedThrowingId.trace).toEqual([])
+		expect({ ...untracedThrowingId, trace: tracedThrowingId.trace }).toEqual(tracedThrowingId)
+
+		const getterRuns: readonly QuantitativeReasoner[] = [traced, untraced]
+		const results: QuantitativeResult[] = []
+		for (const engine of getterRuns) {
+			const counter = new ReadCounter()
+			const disabledGroup = Object.defineProperty(
+				{
+					aggregation: 'sum',
+					factors: [createStaticFactor('x', 99)],
+					enabled: false,
+				},
+				'id',
+				{
+					enumerable: true,
+					get() {
+						counter.increment()
+						if (counter.count > 1) throw new Error('group id read twice')
+						return 'off-group'
+					},
+				},
+			)
+			const result = expectQuantitative(
+				invokeUnchecked<ReasonResult>(engine, engine.reason, [
+					{},
+					{
+						reasoning: 'quantitative',
+						id: 'getter-group',
+						name: 'Getter Group',
+						aggregation: 'sum',
+						groups: [
+							disabledGroup,
+							createFactorGroup('live', 'sum', [createStaticFactor('kept', 10)]),
+						],
+					},
+				]),
+			)
+			expect(counter.count).toBe(1)
+			expect(result.success).toBe(true)
+			expect(result.value).toBe(10)
+			results.push(result)
+		}
+		expect(results[1]?.trace).toEqual([])
+		expect({ ...results[1], trace: results[0]?.trace ?? [] }).toEqual(results[0])
+	})
+
+	it('reads disabled factor getter ids at most once across trace true and false', () => {
+		const engines: readonly QuantitativeReasoner[] = [
+			new QuantitativeReasoner({ trace: true }),
+			new QuantitativeReasoner({ trace: false }),
+		]
+		const results: QuantitativeResult[] = []
+		for (const engine of engines) {
+			const counter = new ReadCounter()
+			const disabledFactor = Object.defineProperty(
+				{
+					source: { origin: 'static', value: 5 },
+					enabled: false,
+				},
+				'id',
+				{
+					enumerable: true,
+					get() {
+						counter.increment()
+						if (counter.count > 1) throw new Error('factor id read twice')
+						return 'disabled-getter'
+					},
+				},
+			)
+			const result = expectQuantitative(
+				invokeUnchecked<ReasonResult>(engine, engine.reason, [
+					{},
+					{
+						reasoning: 'quantitative',
+						id: 'getter-factor',
+						name: 'Getter Factor',
+						aggregation: 'sum',
+						groups: [
+							{
+								id: 'g1',
+								name: 'G1',
+								aggregation: 'sum',
+								factors: [disabledFactor, createStaticFactor('kept', 10)],
+							},
+						],
+					},
+				]),
+			)
+			expect(counter.count).toBe(1)
+			expect(result.success).toBe(true)
+			expect(result.value).toBe(10)
+			results.push(result)
+		}
+		expect(results[1]?.trace).toEqual([])
+		expect({ ...results[1], trace: results[0]?.trace ?? [] }).toEqual(results[0])
+	})
+})
+
+describe('QuantitativeReasoner — deep-frozen validate caching (C4)', () => {
+	it('caches validation results for deep-frozen valid, invalid, and shaped definitions', () => {
+		const validFrozen = deepFreeze(
+			createQuantitativeDefinition(
+				'frozen-valid',
+				'Frozen Valid',
+				[
+					createFactorGroup('g1', 'sum', [
+						createFieldFactor('age', 'age', { checks: [createCheck('age', 'from', 0)] }),
+					]),
+				],
+				{ shape: objectShape({ age: numberShape() }) },
+			),
+		)
+		const first = reasoner.validate(validFrozen)
+		const second = reasoner.validate(validFrozen)
+		expect(first.valid).toBe(true)
+		expect(second).toBe(first)
+		expect(Object.isFrozen(first)).toBe(true)
+		expect(Object.isFrozen(first.errors)).toBe(true)
+		expect(Object.isFrozen(first.warnings)).toBe(true)
+
+		const invalidFrozen = deepFreeze(createQuantitativeDefinition('frozen-bad', 'Frozen Bad', []))
+		const badFirst = reasoner.validate(invalidFrozen)
+		const badSecond = reasoner.validate(invalidFrozen)
+		expect(badFirst.valid).toBe(false)
+		expect(badSecond).toBe(badFirst)
+	})
+
+	it('recomputes validation when a mutable or shallow-frozen definition is mutated', () => {
+		const mutableFactors = [createStaticFactor('f1', 10)]
+		const mutableDef = createQuantitativeDefinition('mutable', 'Mutable', [
+			createFactorGroup('g1', 'sum', mutableFactors),
+		])
+		expect(reasoner.validate(mutableDef).valid).toBe(true)
+		mutableFactors.pop()
+		const afterMutableEdit = reasoner.validate(mutableDef)
+		expect(afterMutableEdit.valid).toBe(false)
+		expect(afterMutableEdit.errors).toContain('Group "g1" has no factors')
+
+		const innerFactors = [createStaticFactor('f1', 10)]
+		const shallowFrozen = Object.freeze(
+			createQuantitativeDefinition('shallow', 'Shallow', [
+				createFactorGroup('g1', 'sum', innerFactors),
+			]),
+		)
+		const beforeShallowEdit = reasoner.validate(shallowFrozen)
+		expect(beforeShallowEdit.valid).toBe(true)
+		innerFactors.length = 0
+		const afterShallowEdit = reasoner.validate(shallowFrozen)
+		expect(afterShallowEdit.valid).toBe(false)
+		expect(afterShallowEdit).not.toBe(beforeShallowEdit)
+	})
+
+	it('refuses to cache frozen wrappers carrying getters or non-plain objects', () => {
+		const reads = new ReadCounter()
+		const getterGroups = [createFactorGroup('g1', 'sum', [createStaticFactor('f1', 1)])]
+		const getterDef = Object.defineProperty(
+			{
+				reasoning: 'quantitative',
+				id: 'getter-def',
+				name: 'Getter Def',
+				aggregation: 'sum',
+			},
+			'groups',
+			{
+				enumerable: true,
+				get() {
+					reads.increment()
+					return getterGroups
+				},
+			},
+		)
+		Object.freeze(getterDef)
+		const first = invokeUnchecked<ReasonValidationResult>(reasoner, reasoner.validate, [getterDef])
+		const second = invokeUnchecked<ReasonValidationResult>(reasoner, reasoner.validate, [getterDef])
+		expect(first.valid).toBe(true)
+		expect(second).not.toBe(first)
+		expect(reads.count).toBeGreaterThan(2)
+
+		const withMap = deepFreeze(
+			createQuantitativeDefinition('with-map', 'With Map', [
+				createFactorGroup('g1', 'sum', [
+					createStaticFactor('f1', 1, {
+						checks: [createCheck('meta', 'equals', Object.freeze(new Map()))],
+					}),
+				]),
+			]),
+		)
+		const mapFirst = reasoner.validate(withMap)
+		const mapSecond = reasoner.validate(withMap)
+		expect(mapSecond).not.toBe(mapFirst)
+	})
+
+	it('refuses to cache frozen definitions carrying subclassed arrays', () => {
+		class SubclassArray extends Array<Factor> {}
+		const factors = new SubclassArray()
+		factors.push(createStaticFactor('f1', 1))
+		const definition = deepFreeze(
+			createQuantitativeDefinition('subclass-array', 'Subclass Array', [
+				createFactorGroup('g1', 'sum', Object.freeze(factors)),
+			]),
+		)
+		const first = reasoner.validate(definition)
+		const second = reasoner.validate(definition)
+		expect(first.valid).toBe(true)
+		expect(second).not.toBe(first)
 	})
 })

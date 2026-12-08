@@ -1,5 +1,6 @@
 import {
 	symbolicReasoner as reasoner,
+	deepFreeze,
 	evaluateExpression,
 	evaluateSubjectBinding,
 	readSolution,
@@ -14,15 +15,18 @@ import {
 	sparse,
 	TRICKY_KEYS,
 } from '../../../setup.js'
-import type { Equation, ReasonResult, SymbolicExpression } from '@src/core'
+import type { Equation, ReasonResult, SymbolicDefinition, SymbolicExpression } from '@src/core'
+import { GUARD_DEPTH_LIMIT } from '@orkestrel/contract'
 import {
 	createConstant,
 	createDefinitionBuilder,
 	createEquation,
 	createOperation,
 	createQuantitativeDefinition,
+	createReason,
 	createSubjectBuilder,
 	createSymbolicDefinition,
+	createSymbolicReasoner,
 	createVariable,
 	isReasonError,
 	roundTo,
@@ -49,8 +53,34 @@ describe('SymbolicReasoner — identity', () => {
 		expect(new SymbolicReasoner().id).toBe('symbolic')
 	})
 
-	it('takes a custom id through the options object', () => {
+	it('takes custom id and trace options through the options object and rejects unknown keys', () => {
 		expect(new SymbolicReasoner({ id: 'custom' }).id).toBe('custom')
+		const silent = new SymbolicReasoner({ trace: false })
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation('e1', createVariable('y'), createVariable('x'), 'y'),
+		])
+		const traced = expectSymbolic(reasoner.reason({ x: 7 }, definition))
+		const untraced = expectSymbolic(silent.reason({ x: 7 }, definition))
+		expect(untraced.trace).toEqual([])
+		expect(traced.trace.length).toBeGreaterThan(0)
+		expect({ ...untraced, trace: [] }).toEqual({ ...traced, trace: [] })
+
+		const failedTraced = expectSymbolic(reasoner.reason({}, definition))
+		const failedUntraced = expectSymbolic(silent.reason({}, definition))
+		expect(failedUntraced.trace).toEqual([])
+		expect({ ...failedUntraced, trace: [] }).toEqual({ ...failedTraced, trace: [] })
+
+		const emptyDef = createSymbolicDefinition('d', 'd', [])
+		const emptyUntraced = expectSymbolic(silent.reason({}, emptyDef))
+		expect(emptyUntraced.trace).toEqual([])
+		expect(emptyUntraced.refusals).toEqual([{ cause: 'definition' }])
+
+		expect(
+			() => new SymbolicReasoner(invokeUnchecked(undefined, () => ({ extra: true }), [])),
+		).toThrow(/SymbolicReasoner/)
+		expect(
+			() => new SymbolicReasoner(invokeUnchecked(undefined, () => ({ trace: 'no' }), [])),
+		).toThrow(/SymbolicReasoner/)
 	})
 })
 
@@ -106,6 +136,64 @@ describe('SymbolicReasoner — validate', () => {
 		expect(
 			validation.errors.filter((error) => error === 'Duplicate equation id "dup"'),
 		).toHaveLength(1)
+	})
+
+	it('caches validation for deeply frozen definitions and invalidates mutable or shallowly frozen definitions', () => {
+		const frozen = deepFreeze(
+			createSymbolicDefinition('d', 'd', [
+				createEquation('e1', createVariable('x'), createConstant(1), 'x'),
+			]),
+		)
+		const firstFrozen = reasoner.validate(frozen)
+		const secondFrozen = reasoner.validate(frozen)
+		expect(firstFrozen.valid).toBe(true)
+		expect(secondFrozen).toBe(firstFrozen)
+
+		const mutableEq = createEquation('e1', createVariable('x'), createConstant(1), 'x')
+		const mutableDef = createSymbolicDefinition('d', 'd', [mutableEq])
+		expect(reasoner.validate(mutableDef).valid).toBe(true)
+		Reflect.set(mutableEq, 'target', '')
+		const afterNestedMutation = reasoner.validate(mutableDef)
+		expect(afterNestedMutation.valid).toBe(false)
+		expect(afterNestedMutation.errors).toContain('Equation "e1" must have a target variable')
+
+		const shallowEq = createEquation('e1', createVariable('x'), createConstant(1), 'x')
+		const shallowFrozen = Object.freeze(createSymbolicDefinition('d', 'd', [shallowEq]))
+		expect(reasoner.validate(shallowFrozen).valid).toBe(true)
+		Reflect.set(shallowEq, 'id', '')
+		const afterShallowMutation = reasoner.validate(shallowFrozen)
+		expect(afterShallowMutation.valid).toBe(false)
+		expect(afterShallowMutation.errors).toContain('Equation must have an id')
+	})
+
+	it('skips caching frozen SubclassArray definitions across validate() calls', () => {
+		class SubclassArray<T> extends Array<T> {}
+		const equations = Object.freeze(
+			new SubclassArray(
+				deepFreeze(createEquation('', createVariable('x'), createConstant(1), 'x')),
+			),
+		)
+		const definition: SymbolicDefinition = Object.freeze({
+			reasoning: 'symbolic',
+			id: 'sub',
+			name: 'Sub',
+			variables: Object.freeze({}),
+			equations,
+		})
+		const first = reasoner.validate(definition)
+		const second = reasoner.validate(definition)
+		expect(first.valid).toBe(false)
+		expect(first.errors).toContain('Equation must have an id')
+		expect(second).not.toBe(first)
+
+		// Verify mutating the subclass prototype takes effect instead of hitting a stale cache.
+		Object.defineProperty(SubclassArray.prototype, 'flatMap', {
+			value: () => [],
+			configurable: true,
+		})
+		const mutated = reasoner.validate(definition)
+		expect(mutated.valid).toBe(true)
+		expect(mutated.errors).toEqual([])
 	})
 })
 
@@ -418,7 +506,7 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 		expect(expectSymbolic(reasoner.reason({}, definition)).solutions.x).toBe(25)
 	})
 
-	it('fails an equation containing a non-invertible operation on the target', () => {
+	it('solves power(x, 2) = 16 to its principal non-negative root 4', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -428,13 +516,11 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 			),
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
-		expect(result.success).toBe(false)
-		expect(result.refusals).toEqual([
-			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'power' },
-		])
+		expect(result.success).toBe(true)
+		expect(result.solutions.x).toBe(4)
 	})
 
-	it('fails an equation where the target appears on both operands of an operation', () => {
+	it('solves add(x, x) = 10 by collecting linear terms to x = 5', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -444,10 +530,8 @@ describe('SymbolicReasoner — algebraic isolation', () => {
 			),
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
-		expect(result.success).toBe(false)
-		expect(result.refusals).toEqual([
-			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'add' },
-		])
+		expect(result.success).toBe(true)
+		expect(result.solutions.x).toBe(5)
 	})
 
 	it('reports a non-finite error when isolating through multiply by zero', () => {
@@ -1210,7 +1294,7 @@ describe('SymbolicReasoner — bindings, and the variables that stay unbound', (
 		expect(result.solutions).toEqual({ a: 10, y: 3 })
 	})
 
-	it('refuses an unsolved target beside the missing field fault', () => {
+	it('solves deferred dependencies first and reports only the remaining missing field fault', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1221,7 +1305,33 @@ describe('SymbolicReasoner — bindings, and the variables that stay unbound', (
 			createEquation('e2', createVariable('y'), createConstant(1), 'y'),
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
-		expect(result.refusals).toEqual([{ cause: 'unsolved', equation: 'e1', key: 'y' }])
+		expect(result.success).toBe(false)
+		expect(result.solutions).toEqual({ y: 1 })
+		expect(result.refusals).toEqual([])
+		expect(readFaultTexts(result)).toEqual(['rate: missing; expected number'])
+	})
+
+	it('refuses an unsolved deferred target beside a missing field fault when dependency fails', () => {
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createVariable('x'),
+				createOperation('add', createVariable('y'), createVariable('rate')),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createVariable('y'),
+				createOperation('add', createVariable('y'), createConstant(1)),
+				'y',
+			),
+		])
+		const result = expectSymbolic(reasoner.reason({}, definition))
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e2', key: 'y' },
+			{ cause: 'unsolved', equation: 'e1', key: 'y' },
+		])
 		expect(readFaultTexts(result)).toEqual(['rate: missing; expected number'])
 	})
 
@@ -1450,7 +1560,7 @@ describe('SymbolicReasoner — the binding site reads a finite number and nothin
 })
 
 describe('SymbolicReasoner — isolation edge pins', () => {
-	it('fails with exact Unbound message when an unbound target spans different operations', () => {
+	it('solves linear equations where the unbound target spans both sides (2x = x + 3)', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation(
 				'e1',
@@ -1460,8 +1570,8 @@ describe('SymbolicReasoner — isolation edge pins', () => {
 			),
 		])
 		const result = expectSymbolic(reasoner.reason({}, definition))
-		expect(result.success).toBe(false)
-		expect(result.refusals).toEqual([{ cause: 'unsolved', equation: 'e1', key: 'x' }])
+		expect(result.success).toBe(true)
+		expect(result.solutions.x).toBe(3)
 		expect(result.faults).toEqual([])
 	})
 
@@ -1576,6 +1686,41 @@ describe('SymbolicReasoner — deep invertible isolation (750-peel)', () => {
 		const second = readSolution(definition)
 		expect(first).toBe(250)
 		expect(second).toBe(250)
+	})
+
+	it('enforces GUARD_DEPTH_LIMIT through Reason validation while direct SymbolicReasoner isolates 750 peels', () => {
+		const engine = createReason({ reasoners: [createSymbolicReasoner()] })
+		const atLimit = createSymbolicDefinition('at-limit', 'at-limit', [
+			createEquation(
+				'e1',
+				deepAddition(GUARD_DEPTH_LIMIT, createVariable('x'), createConstant(1)),
+				createConstant(1000),
+				'x',
+			),
+		])
+		const pastLimit = createSymbolicDefinition('past-limit', 'past-limit', [
+			createEquation(
+				'e1',
+				deepAddition(GUARD_DEPTH_LIMIT + 1, createVariable('x'), createConstant(1)),
+				createConstant(1000),
+				'x',
+			),
+		])
+		const deep750 = createSymbolicDefinition('deep-750', 'deep-750', [
+			createEquation(
+				'e1',
+				deepAddition(750, createVariable('x'), createConstant(1)),
+				createConstant(1000),
+				'x',
+			),
+		])
+
+		expect(engine.validate(atLimit)).toEqual({ valid: true, errors: [], warnings: [] })
+		expect(engine.validate(pastLimit).valid).toBe(false)
+		expect(captureError(() => engine.reason({}, deep750))).toMatchObject({
+			code: 'INVALID',
+		})
+		expect(expectSymbolic(reasoner.reason({}, deep750)).solutions.x).toBe(250)
 	})
 })
 
@@ -1693,5 +1838,815 @@ describe('SymbolicReasoner — assignment before trace failure', () => {
 		)
 		expect(result.success).toBe(false)
 		expect(result.refusals).toEqual([{ cause: 'definition', index: 0 }])
+	})
+})
+
+describe('SymbolicReasoner — linear collection, power inversion, topological passes & coupled systems', () => {
+	it('solves two-sided linear equations like 2x + 1 = x + 5 and keeps degenerate linear forms unsolved', () => {
+		const linear = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('multiply', createConstant(2), createVariable('x')),
+					createConstant(1),
+				),
+				createOperation('add', createVariable('x'), createConstant(5)),
+				'x',
+			),
+		])
+		expect(expectSymbolic(reasoner.reason({}, linear)).solutions.x).toBe(4)
+
+		const affineOps = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('average', createVariable('x'), createConstant(10)),
+				createOperation(
+					'subtract',
+					createOperation('multiply', createConstant(2), createVariable('x')),
+					createConstant(1),
+				),
+				'x',
+			),
+		])
+		expect(expectSymbolic(reasoner.reason({}, affineOps)).solutions.x).toBe(4)
+
+		const zeroSol = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('add', createVariable('x'), createVariable('x')),
+				createConstant(0),
+				'x',
+			),
+		])
+		const zeroRes = expectSymbolic(reasoner.reason({}, zeroSol))
+		expect(zeroRes.success).toBe(true)
+		expect(Object.is(zeroRes.solutions.x, 0)).toBe(true)
+
+		const cancelled = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'subtract',
+					createOperation('multiply', createConstant(2), createVariable('x')),
+					createOperation('multiply', createConstant(2), createVariable('x')),
+				),
+				createConstant(5),
+				'x',
+			),
+		])
+		const cancelledRes = expectSymbolic(reasoner.reason({}, cancelled))
+		expect(cancelledRes.success).toBe(false)
+		expect(cancelledRes.refusals).toEqual([{ cause: 'unsolved', equation: 'e1', key: 'x' }])
+	})
+
+	it('inverts odd, negative, and unit-reciprocal powers while refusing domain and exponent violations', () => {
+		const cubeNeg = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('power', createVariable('x'), createConstant(3)),
+				createConstant(-8),
+				'x',
+			),
+		])
+		expect(expectSymbolic(reasoner.reason({}, cubeNeg)).solutions.x).toBe(-2)
+
+		const sqrt = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('power', createVariable('x'), createConstant(0.5)),
+				createConstant(3),
+				'x',
+			),
+		])
+		expect(expectSymbolic(reasoner.reason({}, sqrt)).solutions.x).toBe(9)
+
+		const negExp = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('power', createVariable('x'), createConstant(-2)),
+				createConstant(4),
+				'x',
+			),
+		])
+		expect(expectSymbolic(reasoner.reason({}, negExp)).solutions.x).toBe(0.5)
+
+		const nestedLinear = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'power',
+					createOperation('add', createVariable('x'), createVariable('x')),
+					createConstant(2),
+				),
+				createConstant(16),
+				'x',
+			),
+		])
+		expect(expectSymbolic(reasoner.reason({}, nestedLinear)).solutions.x).toBe(2)
+
+		const negSquare = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('power', createVariable('x'), createConstant(2)),
+				createConstant(-9),
+				'x',
+			),
+		])
+		const negSquareRes = expectSymbolic(reasoner.reason({}, negSquare))
+		expect(negSquareRes.success).toBe(false)
+		expect(negSquareRes.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
+
+		const negSqrt = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('power', createVariable('x'), createConstant(0.5)),
+				createConstant(-3),
+				'x',
+			),
+		])
+		const negSqrtRes = expectSymbolic(reasoner.reason({}, negSqrt))
+		expect(negSqrtRes.success).toBe(false)
+		expect(negSqrtRes.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
+
+		const zeroExp = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('power', createVariable('x'), createConstant(0)),
+				createConstant(1),
+				'x',
+			),
+		])
+		const zeroExpRes = expectSymbolic(reasoner.reason({}, zeroExp))
+		expect(zeroExpRes.success).toBe(false)
+		expect(zeroExpRes.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'power' },
+		])
+
+		const targetInExp = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('power', createConstant(2), createVariable('x')),
+				createConstant(8),
+				'x',
+			),
+		])
+		const targetInExpRes = expectSymbolic(reasoner.reason({}, targetInExp))
+		expect(targetInExpRes.success).toBe(false)
+		expect(targetInExpRes.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x', operator: 'power' },
+		])
+	})
+
+	it('solves out-of-order chains while using pre-bound targets immediately', () => {
+		const outOfOrder = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createVariable('z'),
+				createOperation('multiply', createVariable('y'), createConstant(2)),
+				'z',
+			),
+			createEquation(
+				'e2',
+				createVariable('y'),
+				createOperation('add', createVariable('x'), createConstant(3)),
+				'y',
+			),
+			createEquation('e3', createVariable('x'), createConstant(4), 'x'),
+		])
+		const res = expectSymbolic(reasoner.reason({}, outOfOrder))
+		expect(res.success).toBe(true)
+		expect(res.solutions).toEqual({ z: 14, y: 7, x: 4 })
+		expect(Object.keys(res.solutions)).toEqual(['z', 'y', 'x'])
+
+		const preBound = createSymbolicDefinition(
+			'd',
+			'd',
+			[
+				createEquation(
+					'e1',
+					createVariable('y'),
+					createOperation('add', createVariable('x'), createConstant(1)),
+					'y',
+				),
+				createEquation('e2', createVariable('x'), createConstant(10), 'x'),
+			],
+			{ variables: { x: 5 } },
+		)
+		const preRes = expectSymbolic(reasoner.reason({}, preBound))
+		expect(preRes.success).toBe(true)
+		expect(preRes.solutions).toEqual({ y: 6, x: 10 })
+	})
+
+	it('solves coupled 2x2, pivoted 3x3, downstream, and 20x20 linear systems and rejects singular ones', () => {
+		const sys2 = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e0',
+				createVariable('z'),
+				createOperation(
+					'add',
+					createOperation('power', createVariable('x'), createConstant(2)),
+					createVariable('y'),
+				),
+				'z',
+			),
+			createEquation(
+				'e1',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(10),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation(
+					'subtract',
+					createOperation('multiply', createConstant(2), createVariable('x')),
+					createVariable('y'),
+				),
+				createConstant(5),
+				'y',
+			),
+		])
+		const res2 = expectSymbolic(reasoner.reason({}, sys2))
+		expect(res2.success).toBe(true)
+		expect(res2.solutions).toEqual({ z: 30, x: 5, y: 5 })
+
+		const sys3 = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('multiply', createConstant(0), createVariable('x')),
+					createOperation('add', createVariable('y'), createVariable('z')),
+				),
+				createConstant(5),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation(
+					'subtract',
+					createOperation(
+						'add',
+						createOperation('multiply', createConstant(2), createVariable('x')),
+						createVariable('y'),
+					),
+					createVariable('z'),
+				),
+				createConstant(1),
+				'y',
+			),
+			createEquation(
+				'e3',
+				createOperation(
+					'add',
+					createOperation('subtract', createVariable('x'), createVariable('y')),
+					createOperation('multiply', createConstant(2), createVariable('z')),
+				),
+				createConstant(5),
+				'z',
+			),
+		])
+		const res3 = expectSymbolic(reasoner.reason({}, sys3))
+		expect(res3.success).toBe(true)
+		expect(res3.solutions).toEqual({ x: 1, y: 2, z: 3 })
+
+		const size = 20
+		const dense20Equations = sequence(size).map((row) => {
+			const terms = sequence(size).map((col) =>
+				createOperation(
+					'multiply',
+					createConstant(col === row ? 25 : 1),
+					createVariable(`t${col}`),
+				),
+			)
+			const lhs = terms
+				.slice(1)
+				.reduce<SymbolicExpression>(
+					(acc, term) => createOperation('add', acc, term),
+					terms[0] ?? createConstant(0),
+				)
+			const rhsVal = sequence(size).reduce(
+				(sum, col) => sum + (col === row ? 25 : 1) * (col + 1),
+				0,
+			)
+			return createEquation(`eq${row}`, lhs, createConstant(rhsVal), `t${row}`)
+		})
+		const sys20 = createSymbolicDefinition('d', 'd', dense20Equations, { precision: 12 })
+		const res20 = expectSymbolic(reasoner.reason({}, sys20))
+		expect(res20.success).toBe(true)
+		for (const idx of sequence(size)) {
+			expect(res20.solutions[`t${idx}`]).toBeCloseTo(idx + 1, 9)
+		}
+
+		const singular = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(1),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation(
+					'add',
+					createOperation('multiply', createConstant(2), createVariable('x')),
+					createOperation('multiply', createConstant(2), createVariable('y')),
+				),
+				createConstant(5),
+				'y',
+			),
+		])
+		const singularRes = expectSymbolic(reasoner.reason({}, singular))
+		expect(singularRes.success).toBe(false)
+		expect(singularRes.solutions).toEqual({})
+		expect(singularRes.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x' },
+			{ cause: 'unsolved', equation: 'e2', key: 'y' },
+		])
+
+		const nonlinear = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createVariable('x'),
+				createOperation('add', createVariable('y'), createConstant(1)),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createVariable('y'),
+				createOperation('multiply', createVariable('x'), createVariable('x')),
+				'y',
+			),
+		])
+		const nonlinearRes = expectSymbolic(reasoner.reason({}, nonlinear))
+		expect(nonlinearRes.success).toBe(false)
+		expect(nonlinearRes.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'y' },
+			{ cause: 'unsolved', equation: 'e2', key: 'x' },
+		])
+
+		const missingField = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createVariable('rate'),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation(
+					'subtract',
+					createOperation('multiply', createConstant(2), createVariable('x')),
+					createVariable('y'),
+				),
+				createConstant(5),
+				'y',
+			),
+		])
+		const missingRes = expectSymbolic(reasoner.reason({}, missingField))
+		expect(missingRes.success).toBe(false)
+		expect(readFaultTexts(missingRes)).toEqual(['rate: missing; expected number'])
+		expect(missingRes.solutions).toEqual({})
+
+		const overflowCoupled = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('multiply', createConstant(0.5), createVariable('x')),
+					createOperation('multiply', createConstant(0.5), createVariable('y')),
+				),
+				createConstant(1e308),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation('subtract', createVariable('x'), createVariable('y')),
+				createConstant(0),
+				'y',
+			),
+		])
+		const overflowRes = expectSymbolic(reasoner.reason({}, overflowCoupled))
+		expect(overflowRes.success).toBe(false)
+		expect(overflowRes.solutions).toEqual({})
+		expect(overflowRes.refusals.some((refusal) => refusal.cause === 'value')).toBe(true)
+
+		const trickyCoupled = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('add', createVariable('a.b'), createVariable('\u{1F600}')),
+				createConstant(7),
+				'a.b',
+			),
+			createEquation(
+				'e2',
+				createOperation('subtract', createVariable('a.b'), createVariable('\u{1F600}')),
+				createConstant(3),
+				'\u{1F600}',
+			),
+		])
+		const trickyRes = expectSymbolic(reasoner.reason({}, trickyCoupled))
+		expect(trickyRes.success).toBe(true)
+		expect(trickyRes.solutions).toEqual({ 'a.b': 5, '\u{1F600}': 2 })
+	})
+
+	it('preserves sequential rounding propagation when deferred equations follow', () => {
+		const definition = createSymbolicDefinition(
+			'd',
+			'd',
+			[
+				createEquation(
+					'e1',
+					createVariable('a'),
+					createOperation('divide', createConstant(1), createConstant(3)),
+					'a',
+				),
+				createEquation(
+					'e2',
+					createVariable('b'),
+					createOperation('multiply', createVariable('a'), createConstant(3)),
+					'b',
+				),
+				createEquation(
+					'e3',
+					createVariable('c'),
+					createOperation('add', createVariable('d'), createVariable('b')),
+					'c',
+				),
+				createEquation('e4', createVariable('d'), createConstant(1), 'd'),
+			],
+			{ precision: 1 },
+		)
+		const result = expectSymbolic(reasoner.reason({}, definition))
+		expect(result.success).toBe(true)
+		expect(result.solutions).toEqual({ a: 0.3, b: 0.9, c: 1.9, d: 1 })
+	})
+
+	it('refuses near-singular coupled systems inside the 1e-12 pivot guard as unsolved', () => {
+		const nearSingular = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(2),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation(
+					'add',
+					createOperation('multiply', createConstant(1 + 1e-14), createVariable('x')),
+					createVariable('y'),
+				),
+				createConstant(2 + 1e-20),
+				'y',
+			),
+		])
+		const result = expectSymbolic(reasoner.reason({}, nearSingular))
+		expect(result.success).toBe(false)
+		expect(result.solutions).toEqual({})
+		expect(result.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'x' },
+			{ cause: 'unsolved', equation: 'e2', key: 'y' },
+		])
+	})
+
+	it('aligns non-integer power inversion with Math.pow domain and snaps float64 reciprocals like 1/49', () => {
+		const negCubeRoot = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'power',
+					createVariable('x'),
+					createOperation('divide', createConstant(1), createConstant(3)),
+				),
+				createConstant(-2),
+				'x',
+			),
+		])
+		const negCubeRes = expectSymbolic(reasoner.reason({}, negCubeRoot))
+		expect(negCubeRes.success).toBe(false)
+		expect(negCubeRes.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
+
+		const roundTripCubeRoot = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'power',
+					createVariable('x'),
+					createOperation('divide', createConstant(1), createConstant(3)),
+				),
+				createConstant(2),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createVariable('y'),
+				createOperation(
+					'power',
+					createVariable('x'),
+					createOperation('divide', createConstant(1), createConstant(3)),
+				),
+				'y',
+			),
+		])
+		const roundTripRes = expectSymbolic(reasoner.reason({}, roundTripCubeRoot))
+		expect(roundTripRes.success).toBe(true)
+		expect(roundTripRes.solutions).toEqual({ x: 8, y: 2 })
+
+		const recip49 = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'power',
+					createVariable('x'),
+					createOperation('divide', createConstant(1), createConstant(49)),
+				),
+				createConstant(2),
+				'x',
+			),
+		])
+		const recip49Res = expectSymbolic(reasoner.reason({}, recip49))
+		expect(recip49Res.success).toBe(true)
+		expect(recip49Res.solutions.x).toBe(Math.pow(2, 49))
+
+		const negRecip49 = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'power',
+					createVariable('x'),
+					createOperation('divide', createConstant(1), createConstant(49)),
+				),
+				createConstant(-1),
+				'x',
+			),
+		])
+		const negRecip49Res = expectSymbolic(reasoner.reason({}, negRecip49))
+		expect(negRecip49Res.success).toBe(false)
+		expect(negRecip49Res.refusals).toEqual([
+			{ cause: 'value', equation: 'e1', key: 'x', actual: Number.NaN },
+		])
+	})
+
+	it('preserves operator and definition refusals before value errors on multi-occurrence isolation', () => {
+		const unknownOp = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					invokeUnchecked<ReturnType<typeof createOperation>>(undefined, createOperation, [
+						'modulo',
+						createVariable('x'),
+						createConstant(2),
+					]),
+				),
+				createConstant(5),
+				'x',
+			),
+		])
+		const unknownOpRes = expectSymbolic(reasoner.reason({}, unknownOp))
+		expect(unknownOpRes.success).toBe(false)
+		expect(unknownOpRes.refusals).toEqual([
+			{ cause: 'operator', equation: 'e1', operator: 'modulo' },
+		])
+
+		const malformedOp = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					createOperation('add', createVariable('x')),
+				),
+				createConstant(5),
+				'x',
+			),
+		])
+		const malformedOpRes = expectSymbolic(reasoner.reason({}, malformedOp))
+		expect(malformedOpRes.success).toBe(false)
+		expect(malformedOpRes.refusals).toEqual([{ cause: 'definition', equation: 'e1' }])
+	})
+
+	it('reports identical missing-field faults on x / 0 = x + rate and x + rate = x / 0', () => {
+		const leftDivZero = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('divide', createVariable('x'), createConstant(0)),
+				createOperation('add', createVariable('x'), createVariable('rate')),
+				'x',
+			),
+		])
+		const rightDivZero = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation('add', createVariable('x'), createVariable('rate')),
+				createOperation('divide', createVariable('x'), createConstant(0)),
+				'x',
+			),
+		])
+		const leftRes = expectSymbolic(reasoner.reason({}, leftDivZero))
+		const rightRes = expectSymbolic(reasoner.reason({}, rightDivZero))
+		expect(leftRes.success).toBe(false)
+		expect(rightRes.success).toBe(false)
+		expect(leftRes.refusals).toEqual([])
+		expect(rightRes.refusals).toEqual([])
+		expect(leftRes.faults).toEqual([{ reason: 'missing', path: 'rate', expected: 'number' }])
+		expect(rightRes.faults).toEqual(leftRes.faults)
+		expect(readFaultTexts(leftRes)).toEqual(['rate: missing; expected number'])
+		expect(readFaultTexts(rightRes)).toEqual(['rate: missing; expected number'])
+	})
+
+	it('preserves missing-field faults, operator refusals, and left/right symmetry across coupled systems with value errors', () => {
+		const coupledLeftDivZero = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					createVariable('y'),
+				),
+				createVariable('rate'),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(3),
+				'y',
+			),
+		])
+		const coupledRightDivZero = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createVariable('rate'),
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					createVariable('y'),
+				),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(3),
+				'y',
+			),
+		])
+		const leftRes = expectSymbolic(reasoner.reason({}, coupledLeftDivZero))
+		const rightRes = expectSymbolic(reasoner.reason({}, coupledRightDivZero))
+		expect(leftRes.success).toBe(false)
+		expect(rightRes.success).toBe(false)
+		expect(leftRes.faults).toEqual([{ reason: 'missing', path: 'rate', expected: 'number' }])
+		expect(rightRes.faults).toEqual(leftRes.faults)
+		expect(leftRes.refusals).toEqual([{ cause: 'unsolved', key: 'x', equation: 'e2' }])
+		expect(rightRes.refusals).toEqual(leftRes.refusals)
+
+		const coupledUnknownOp = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					invokeUnchecked<ReturnType<typeof createOperation>>(undefined, createOperation, [
+						'modulo',
+						createVariable('y'),
+						createConstant(2),
+					]),
+				),
+				createConstant(5),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(3),
+				'y',
+			),
+		])
+		const opRes = expectSymbolic(reasoner.reason({}, coupledUnknownOp))
+		expect(opRes.success).toBe(false)
+		expect(opRes.refusals).toEqual([
+			{ cause: 'unsolved', equation: 'e1', key: 'y' },
+			{ cause: 'unsolved', key: 'x', equation: 'e2' },
+		])
+
+		const coupledRightUnknownOp = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					createVariable('y'),
+				),
+				invokeUnchecked<ReturnType<typeof createOperation>>(undefined, createOperation, [
+					'modulo',
+					createConstant(2),
+					createConstant(2),
+				]),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(3),
+				'y',
+			),
+		])
+		const rightOpRes = expectSymbolic(reasoner.reason({}, coupledRightUnknownOp))
+		expect(rightOpRes.success).toBe(false)
+		expect(rightOpRes.refusals).toEqual([
+			{ cause: 'operator', equation: 'e1', operator: 'modulo' },
+			{ cause: 'unsolved', key: 'x', equation: 'e2' },
+		])
+
+		const sameSideDivZeroFirst = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					createVariable('rate'),
+				),
+				createVariable('y'),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(3),
+				'y',
+			),
+		])
+		const sameSideRateFirst = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createVariable('rate'),
+					createOperation('divide', createVariable('x'), createConstant(0)),
+				),
+				createVariable('y'),
+				'x',
+			),
+			createEquation(
+				'e2',
+				createOperation('add', createVariable('x'), createVariable('y')),
+				createConstant(3),
+				'y',
+			),
+		])
+		const sameDivFirstRes = expectSymbolic(reasoner.reason({}, sameSideDivZeroFirst))
+		const sameRateFirstRes = expectSymbolic(reasoner.reason({}, sameSideRateFirst))
+		expect(sameDivFirstRes.success).toBe(false)
+		expect(sameRateFirstRes.success).toBe(false)
+		expect(sameDivFirstRes.faults).toEqual([
+			{ reason: 'missing', path: 'rate', expected: 'number' },
+		])
+		expect(sameRateFirstRes.faults).toEqual(sameDivFirstRes.faults)
+		expect(sameDivFirstRes.refusals).toEqual([
+			{ cause: 'unsolved', key: 'y', equation: 'e1' },
+			{ cause: 'unsolved', key: 'x', equation: 'e2' },
+		])
+		expect(sameRateFirstRes.refusals).toEqual(sameDivFirstRes.refusals)
+
+		const singleSameDivFirst = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createOperation('divide', createVariable('x'), createConstant(0)),
+					createVariable('rate'),
+				),
+				createVariable('x'),
+				'x',
+			),
+		])
+		const singleSameRateFirst = createSymbolicDefinition('d', 'd', [
+			createEquation(
+				'e1',
+				createOperation(
+					'add',
+					createVariable('rate'),
+					createOperation('divide', createVariable('x'), createConstant(0)),
+				),
+				createVariable('x'),
+				'x',
+			),
+		])
+		const sDivFirstRes = expectSymbolic(reasoner.reason({}, singleSameDivFirst))
+		const sRateFirstRes = expectSymbolic(reasoner.reason({}, singleSameRateFirst))
+		expect(sDivFirstRes.faults).toEqual([{ reason: 'missing', path: 'rate', expected: 'number' }])
+		expect(sRateFirstRes.faults).toEqual(sDivFirstRes.faults)
+		expect(sDivFirstRes.refusals).toEqual([])
+		expect(sRateFirstRes.refusals).toEqual([])
 	})
 })

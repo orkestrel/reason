@@ -47,6 +47,7 @@ import {
 	attempt,
 	createContract,
 	GUARD_DEPTH_LIMIT,
+	holds,
 	isArray,
 	isBoolean,
 	isFiniteNumber,
@@ -1594,10 +1595,15 @@ export function valueToKind(value: unknown): FaultKind {
  * ```
  */
 export function filterUniqueFaults(faults: readonly AuditFault[]): readonly AuditFault[] {
-	return faults.filter(
-		(fault, index) =>
-			faults.findIndex((other) => formatField(other.path) === formatField(fault.path)) === index,
-	)
+	const seen = new Set<string>()
+	const unique: AuditFault[] = []
+	for (const fault of faults) {
+		const path = formatField(fault.path)
+		if (seen.has(path)) continue
+		seen.add(path)
+		unique.push(fault)
+	}
+	return unique
 }
 
 /**
@@ -3683,4 +3689,50 @@ export function repeatSubject(subject: Subject, count: number): readonly Subject
 	return iterateIndices(() => count)
 		.map((index) => (isString(baseId) ? { ...subject, id: `${baseId}-${index}` } : { ...subject }))
 		.toArray()
+}
+
+/**
+ * Checks whether every reachable array and plain record in `value` is deeply frozen,
+ * non-configurable, non-writable data free of accessors, subclassed arrays, and functions.
+ *
+ * @param value - The value to inspect
+ * @returns True if `value` is a deeply frozen immutable record or standard array tree; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { matchesFrozenTree } from '@src/core'
+ *
+ * matchesFrozenTree(Object.freeze({ nested: Object.freeze([1]) })) // true
+ * matchesFrozenTree(Object.freeze({ nested: [1] }))                // false
+ * ```
+ */
+export function matchesFrozenTree(value: unknown): boolean {
+	return holds(() => {
+		if (!isObject(value)) return false
+		const stack: object[] = [value]
+		const seen = new Set<object>()
+		while (stack.length > 0) {
+			const current = stack.pop()
+			if (current === undefined || seen.has(current)) continue
+			seen.add(current)
+			const isPlainArray = isArray(current) && Object.getPrototypeOf(current) === Array.prototype
+			if (!isPlainArray && !isRecord(current)) return false
+			if (!Object.isFrozen(current)) return false
+			for (const key of Reflect.ownKeys(current)) {
+				const descriptor = Object.getOwnPropertyDescriptor(current, key)
+				if (
+					descriptor === undefined ||
+					!('value' in descriptor) ||
+					descriptor.configurable ||
+					descriptor.writable
+				) {
+					return false
+				}
+				const child: unknown = descriptor.value
+				if (isFunction(child)) return false
+				if (isObject(child) && !seen.has(child)) stack.push(child)
+			}
+		}
+		return true
+	})
 }

@@ -745,6 +745,26 @@ export interface DeductiveResult {
 	readonly defaulted: readonly FieldPath[]
 }
 
+/** Represents one indexed fact alongside its insertion order in a {@link DeductionJoin}. */
+export interface DeductionEntry {
+	readonly fact: Fact
+	readonly order: number
+}
+
+/** Represents a bounded slice of an indexed bucket for incremental join selection. */
+export interface DeductionRange {
+	readonly bucket: readonly DeductionEntry[]
+	readonly start: number
+	readonly end: number
+	readonly count: number
+}
+
+/** Represents one bound premise match returned by {@link DeductionJoin.match}. */
+export interface DeductionMatch {
+	readonly bindings: Readonly<Record<string, unknown>>
+	readonly facts: readonly Fact[]
+}
+
 /** Represents any reasoning result, discriminated by `reasoning`. */
 export type ReasonResult = QuantitativeResult | LogicalResult | SymbolicResult | DeductiveResult
 
@@ -868,13 +888,15 @@ export interface AggregatorOptions {
  * @remarks
  * `id` — the reasoner's identity string. Default: `QUANTITATIVE_ID`.
  * `evaluator` / `calculator` / `aggregator` — injectable operators. Default:
- * a fresh default-constructed instance of each.
+ * a fresh default-constructed instance of each. `trace` — if `true`, records trace
+ * entries; if `false`, returns an empty `trace` list. Default: `true`.
  */
 export interface QuantitativeReasonerOptions {
 	readonly id?: string
 	readonly evaluator?: EvaluatorInterface
 	readonly calculator?: CalculatorInterface
 	readonly aggregator?: AggregatorInterface
+	readonly trace?: boolean
 }
 
 /**
@@ -883,11 +905,13 @@ export interface QuantitativeReasonerOptions {
  * @remarks
  * `id` — the reasoner's identity string. Default: `LOGICAL_ID`.
  * `evaluator` — the injectable check evaluator. Default: a fresh
- * default-constructed instance.
+ * default-constructed instance. `trace` — if `true`, records trace
+ * entries; if `false`, returns an empty `trace` list. Default: `true`.
  */
 export interface LogicalReasonerOptions {
 	readonly id?: string
 	readonly evaluator?: EvaluatorInterface
+	readonly trace?: boolean
 }
 
 /**
@@ -895,9 +919,12 @@ export interface LogicalReasonerOptions {
  *
  * @remarks
  * `id` — the reasoner's identity string. Default: `SYMBOLIC_ID`.
+ * `trace` — if `true`, records trace entries; if `false`, returns an empty `trace` list.
+ * Default: `true`.
  */
 export interface SymbolicReasonerOptions {
 	readonly id?: string
+	readonly trace?: boolean
 }
 
 /**
@@ -906,9 +933,12 @@ export interface SymbolicReasonerOptions {
  *
  * @remarks
  * `id` — the reasoner's identity string. Default: `DEDUCTIVE_ID`.
+ * `trace` — if `true`, records trace entries; if `false`, returns an empty `trace` list.
+ * Default: `true`.
  */
 export interface DeductiveReasonerOptions {
 	readonly id?: string
+	readonly trace?: boolean
 }
 
 // === Contracts

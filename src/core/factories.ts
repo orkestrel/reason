@@ -221,7 +221,8 @@ export function createLogicalDefinitionContract(): ContractInterface<unknown> {
  * @remarks
  * `is` validates nested shapes and implies the structural guard.
  *
- * @returns A contract holding expressions at `SYMBOLIC_SHAPE_DEPTH`
+ * @param depth - Maximum nested operation depth for expressions. Default: `SYMBOLIC_SHAPE_DEPTH`
+ * @returns A contract holding expressions at `depth`
  *
  * @example
  * ```ts
@@ -230,8 +231,8 @@ export function createLogicalDefinitionContract(): ContractInterface<unknown> {
  * createSymbolicDefinitionContract().is(createSymbolicDefinition('d', 'd', [])) // true
  * ```
  */
-export function createSymbolicDefinitionContract(): ContractInterface<unknown> {
-	return createContract(createSymbolicDefinitionShape())
+export function createSymbolicDefinitionContract(depth?: number): ContractInterface<unknown> {
+	return createContract(createSymbolicDefinitionShape(depth))
 }
 
 /**

@@ -19,7 +19,7 @@ import {
 	sequence,
 } from '../../setup.js'
 import type { Definition, ReasonEventMap, Reasoning, ReasonValidationResult } from '@src/core'
-import { attempt } from '@orkestrel/contract'
+import { attempt, isContractError } from '@orkestrel/contract'
 import {
 	createDefinitionBuilder,
 	createDeductiveDefinition,
@@ -84,6 +84,30 @@ describe('Reason — constructor', () => {
 		expect(reason.reasoners()).toHaveLength(1)
 		expect(reason.reasoner('quantitative')).toBe(second)
 	})
+
+	it('rejects unknown and malformed options through resolveOptions', () => {
+		expect(() => new Reason(undefined)).not.toThrow()
+
+		for (const badOptions of [
+			null,
+			{ trace: false },
+			{ bogus: true },
+			{ bail: 'yes' },
+			{ validate: 0 },
+			{ reasoners: [{}] },
+			{ reasoners: 'quantitative' },
+			{ on: 'bad' },
+			{ on: [] },
+			{ error: 'bad' },
+		]) {
+			const error = captureError(() =>
+				invokeUnchecked<Reason>(Reason, (input: unknown) => Reflect.construct(Reason, [input]), [
+					badOptions,
+				]),
+			)
+			expect(isContractError(error)).toBe(true)
+		}
+	})
 })
 
 describe('Reason — registry', () => {
@@ -139,6 +163,135 @@ describe('Reason — validate', () => {
 		const validation = createReason().validate(buildStaticDefinition())
 		expect(validation.valid).toBe(false)
 		expect(validation.errors).toContain('No reasoner registered for reasoning "quantitative"')
+	})
+
+	it('delegates validate directly without caching stateful custom reasoners or mangling custom results', () => {
+		const calls = createRecorder<[Definition]>()
+		const gate = { allow: false }
+		const reason = createReason({
+			reasoners: [
+				{
+					id: 'stateful-custom',
+					reasoning: 'quantitative',
+					supports: (definition) => definition.reasoning === 'quantitative',
+					validate: (definition) => {
+						calls.handler(definition)
+						return {
+							valid: gate.allow,
+							errors: gate.allow ? [] : ['blocked until allowed'],
+							warnings: [],
+						}
+					},
+					reason: () => ({
+						reasoning: 'quantitative',
+						value: 1,
+						groups: [],
+						count: 0,
+						success: true,
+						trace: [],
+						refusals: [],
+						faults: [],
+						repairs: [],
+						defaulted: [],
+					}),
+				},
+			],
+		})
+		const frozenDef = deepFreeze(buildStaticDefinition('stateful-def', 5))
+
+		expect(reason.validate(frozenDef)).toEqual({
+			valid: false,
+			errors: ['blocked until allowed'],
+			warnings: [],
+		})
+		gate.allow = true
+		expect(reason.validate(frozenDef)).toEqual({
+			valid: true,
+			errors: [],
+			warnings: [],
+		})
+		expect(calls.count).toBe(2)
+
+		const baseCustom: ReasonValidationResult = {
+			valid: false,
+			errors: [],
+			warnings: [],
+		}
+		const customResult = Object.freeze(
+			Object.defineProperties(baseCustom, {
+				errors: { value: 42, enumerable: true },
+				source: { value: 'foreign-custom', enumerable: true },
+			}),
+		)
+		const foreignReason = createReason({
+			reasoners: [
+				{
+					id: 'foreign-custom',
+					reasoning: 'quantitative',
+					supports: (definition) => definition.reasoning === 'quantitative',
+					validate: () => customResult,
+					reason: () => ({
+						reasoning: 'quantitative',
+						value: 0,
+						groups: [],
+						count: 0,
+						success: false,
+						trace: [],
+						refusals: [],
+						faults: [],
+						repairs: [],
+						defaulted: [],
+					}),
+				},
+			],
+		})
+		expect(foreignReason.validate(frozenDef)).toBe(customResult)
+	})
+
+	it('isolates validated identity tracking per reasoner and invalidates on register', () => {
+		const firstValidations = createRecorder<[Definition]>()
+		const secondValidations = createRecorder<[Definition]>()
+		const firstReasoner = createRecordedReasoner(firstValidations)
+		const reason = createReason({ reasoners: [firstReasoner], validate: true })
+		const frozenDef = deepFreeze(buildStaticDefinition('cached-def', 5))
+
+		const batch = reason.reason([{}, {}], frozenDef)
+		const firstBatch = batch[0]
+		if (firstBatch === undefined) throw new Error('expected first batch result')
+		expect(expectQuantitative(firstBatch).success).toBe(true)
+		expect(firstValidations.count).toBe(1)
+
+		reason.register({
+			id: 'strict-custom',
+			reasoning: 'quantitative',
+			supports: (definition) => definition.reasoning === 'quantitative',
+			validate: (definition) => {
+				secondValidations.handler(definition)
+				return { valid: false, errors: ['rejected by replacement reasoner'], warnings: [] }
+			},
+			reason: () => ({
+				reasoning: 'quantitative',
+				value: 0,
+				groups: [],
+				count: 0,
+				success: false,
+				trace: [],
+				refusals: [],
+				faults: [],
+				repairs: [],
+				defaulted: [],
+			}),
+		})
+
+		const error = captureError(() => reason.reason({}, frozenDef))
+		if (!isReasonError(error)) throw new Error('expected a ReasonError')
+		expect(error.code).toBe('INVALID')
+		expect(error.message).toContain('rejected by replacement reasoner')
+		expect(secondValidations.count).toBe(1)
+
+		reason.register(firstReasoner)
+		expect(expectQuantitative(reason.reason({}, frozenDef)).success).toBe(true)
+		expect(firstValidations.count).toBe(1)
 	})
 })
 

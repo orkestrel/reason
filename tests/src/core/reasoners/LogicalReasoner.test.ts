@@ -18,6 +18,7 @@ import {
 	createScriptedEvaluator,
 	createShapedDefinition,
 	createOddRule,
+	deepFreeze,
 	SILENT_EVALUATOR,
 	THROWING_EVALUATOR,
 	EXTREME_NUMBERS,
@@ -42,6 +43,7 @@ import type {
 } from '@src/core'
 import {
 	booleanShape,
+	isContractError,
 	jsonShape,
 	literalShape,
 	numberShape,
@@ -2655,5 +2657,510 @@ describe('LogicalReasoner — one answer from either strategy', () => {
 		)
 		expect(result.success).toBe(false)
 		expect(result.refusals).toEqual([{ cause: 'definition', index: 0 }])
+	})
+})
+
+describe('LogicalReasoner — options & trace toggle', () => {
+	it('rejects unknown option keys and malformed option values via resolveOptions', () => {
+		expect(new LogicalReasoner(undefined).id).toBe('logical')
+		expect(createLogicalReasoner({ id: 'custom-logical', trace: false }).id).toBe('custom-logical')
+
+		for (const badOptions of [
+			null,
+			{ bogus: true },
+			{ id: 123 },
+			{ trace: 'false' },
+			{ evaluator: {} },
+			{ evaluator: { id: 'e' } },
+			{ evaluator: [] },
+		]) {
+			const error = captureError(() =>
+				invokeUnchecked<LogicalReasoner>(
+					LogicalReasoner,
+					(input: unknown) => Reflect.construct(LogicalReasoner, [input]),
+					[badOptions],
+				),
+			)
+			expect(isContractError(error)).toBe(true)
+		}
+	})
+
+	it('accepts callable evaluators carrying EvaluatorInterface members', () => {
+		const delegate = createEvaluator()
+		const callable = new LogicalReasoner({
+			evaluator: Object.assign(() => undefined, {
+				id: 'callable-eval',
+				evaluate: delegate.evaluate.bind(delegate),
+				batch: delegate.batch.bind(delegate),
+			}),
+		})
+		const definition = createLogicalDefinition('d', 'd', [
+			createRule('r1', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true)),
+		])
+		const result = expectLogical(callable.reason({ a: 1 }, definition))
+		expect(result.success).toBe(true)
+		expect(result.conclusion).toBe('met')
+	})
+
+	it('skips all trace entries when trace is false across forward, backward, and refused runs', () => {
+		const traced = createLogicalReasoner({ trace: true })
+		const untraced = createLogicalReasoner({ trace: false })
+		const rich = createLogicalDefinition(
+			'rich',
+			'Rich',
+			[
+				createRule(
+					'disabled',
+					[createAtom('flag', 'equals', true)],
+					createAtom('skip', 'equals', true),
+					{
+						enabled: false,
+					},
+				),
+				createRule('seed', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
+				createRule(
+					'neg',
+					[createAtom('banned', 'equals', true)],
+					createAtom('blocked', 'equals', true),
+				),
+				createRule(
+					'decision',
+					[
+						createAtom('adult', 'equals', true),
+						createCompound('not', [createAtom('blocked', 'equals', true)]),
+					],
+					createAtom('eligible', 'equals', true),
+				),
+			],
+			{
+				shape: objectShape({
+					age: numberShape(),
+					tier: { category: 'optional', inner: stringShape() },
+				}),
+			},
+		)
+
+		const forwardSubject = { age: '21' }
+		const tracedForward = expectLogical(traced.reason(forwardSubject, rich))
+		const untracedForward = expectLogical(untraced.reason(forwardSubject, rich))
+		expect(tracedForward.trace.length).toBeGreaterThan(0)
+		expect(untracedForward.trace).toEqual([])
+		expect({ ...untracedForward, trace: tracedForward.trace }).toEqual(tracedForward)
+
+		const tracedBackward = expectLogical(
+			traced.reason(forwardSubject, { ...rich, strategy: 'backward' }),
+		)
+		const untracedBackward = expectLogical(
+			untraced.reason(forwardSubject, { ...rich, strategy: 'backward' }),
+		)
+		expect(tracedBackward.trace.some((line) => line.startsWith('Proof:'))).toBe(true)
+		expect(untracedBackward.trace).toEqual([])
+		expect({ ...untracedBackward, trace: tracedBackward.trace }).toEqual(tracedBackward)
+
+		const emptyDef = createLogicalDefinition('empty', 'Empty', [])
+		const tracedEmpty = expectLogical(traced.reason({}, emptyDef))
+		const untracedEmpty = expectLogical(untraced.reason({}, emptyDef))
+		expect(tracedEmpty.trace).toEqual(['No rules defined'])
+		expect(untracedEmpty.trace).toEqual([])
+		expect({ ...untracedEmpty, trace: tracedEmpty.trace }).toEqual(tracedEmpty)
+
+		const depthDef = createLogicalDefinition(
+			'deep',
+			'Deep',
+			[
+				createRule('r1', [createAtom('x', 'equals', 1)], createAtom('k1', 'equals', true)),
+				createRule('r2', [createAtom('k1', 'equals', true)], createAtom('k2', 'equals', true)),
+			],
+			{ depth: 1, strategy: 'backward' },
+		)
+		const tracedDepth = expectLogical(traced.reason({ x: 1 }, depthDef))
+		const untracedDepth = expectLogical(untraced.reason({ x: 1 }, depthDef))
+		expect(tracedDepth.trace.length).toBeGreaterThan(0)
+		expect(untracedDepth.trace).toEqual([])
+		expect({ ...untracedDepth, trace: tracedDepth.trace }).toEqual(tracedDepth)
+
+		const frozenRich = deepFreeze(rich)
+		expect(expectLogical(untraced.reason(forwardSubject, frozenRich)).trace).toEqual([])
+		expect(expectLogical(untraced.reason(forwardSubject, frozenRich))).toEqual(untracedForward)
+
+		for (const badDisabled of [
+			{
+				reasoning: 'logical',
+				id: 'sym-disabled',
+				name: 'Symbol Disabled',
+				strategy: 'forward',
+				rules: [
+					createRule('active', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true)),
+					{
+						id: Symbol('sym'),
+						name: 'Disabled',
+						enabled: false,
+						premises: [createAtom('a', 'equals', 1)],
+						conclusion: createAtom('m', 'equals', true),
+					},
+				],
+			},
+			createLogicalDefinition('null-proto-disabled', 'Null Proto Disabled', [
+				createRule('active', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true)),
+				Object.assign(
+					createRule(
+						'placeholder',
+						[createAtom('a', 'equals', 1)],
+						createAtom('m', 'equals', true),
+						{
+							enabled: false,
+						},
+					),
+					{ id: Object.freeze(Object.create(null)) },
+				),
+			]),
+		]) {
+			const mutableTraced = expectLogical(
+				invokeUnchecked<ReasonResult>(traced, traced.reason, [{ a: 1 }, badDisabled]),
+			)
+			const mutableUntraced = expectLogical(
+				invokeUnchecked<ReasonResult>(untraced, untraced.reason, [{ a: 1 }, badDisabled]),
+			)
+			expect(mutableUntraced.success).toBe(false)
+			expect(mutableTraced.success).toBe(false)
+			expect(mutableUntraced.refusals).toEqual(mutableTraced.refusals)
+			expect(mutableUntraced.trace).toEqual([])
+
+			const frozenBad = deepFreeze(badDisabled)
+			const frozenTraced = expectLogical(
+				invokeUnchecked<ReasonResult>(traced, traced.reason, [{ a: 1 }, frozenBad]),
+			)
+			const frozenUntraced = expectLogical(
+				invokeUnchecked<ReasonResult>(untraced, untraced.reason, [{ a: 1 }, frozenBad]),
+			)
+			const frozenTracedAgain = expectLogical(
+				invokeUnchecked<ReasonResult>(traced, traced.reason, [{ a: 1 }, frozenBad]),
+			)
+			const frozenUntracedAgain = expectLogical(
+				invokeUnchecked<ReasonResult>(untraced, untraced.reason, [{ a: 1 }, frozenBad]),
+			)
+			expect(frozenTraced.refusals).toEqual(mutableTraced.refusals)
+			expect(frozenUntraced.refusals).toEqual(mutableTraced.refusals)
+			expect(frozenTracedAgain.refusals).toEqual(mutableTraced.refusals)
+			expect(frozenUntracedAgain.refusals).toEqual(mutableTraced.refusals)
+			expect(frozenUntraced.trace).toEqual([])
+		}
+
+		const throwingDisabled = createLogicalDefinition('throw-disabled', 'Throw Disabled', [
+			Object.defineProperty(
+				createRule('off', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true), {
+					enabled: false,
+				}),
+				'id',
+				{
+					enumerable: true,
+					get() {
+						throw new Error('disabled id failed')
+					},
+				},
+			),
+		])
+		const thrownTraced = expectLogical(traced.reason({ a: 1 }, throwingDisabled))
+		const thrownUntraced = expectLogical(untraced.reason({ a: 1 }, throwingDisabled))
+		expect(thrownTraced.success).toBe(false)
+		expect(thrownUntraced.success).toBe(false)
+		expect(thrownUntraced.refusals).toEqual(thrownTraced.refusals)
+		expect(thrownUntraced.refusals).toEqual([
+			{ cause: 'thrown', index: 0, message: 'disabled id failed' },
+		])
+		expect(thrownUntraced.trace).toEqual([])
+	})
+})
+
+describe('LogicalReasoner — closed-world closure, free cycles & stratification', () => {
+	it('unblocks not(k = true) only when every concluder of k settles unmet', () => {
+		const definition = createLogicalDefinition('close-gate', 'Close Gate', [
+			createRule('k1', [createAtom('x', 'equals', 1)], createAtom('k', 'equals', true)),
+			createRule('k2', [createAtom('y', 'equals', 1)], createAtom('k', 'equals', true)),
+			createRule(
+				'wait',
+				[createCompound('not', [createAtom('k', 'equals', true)])],
+				createAtom('after', 'equals', true),
+			),
+		])
+
+		const derived = expectLogical(reasoner.reason({ x: 0, y: 1 }, definition))
+		expect(derived.success).toBe(true)
+		expect(derived.conclusion).toBe('unmet')
+
+		const blocked = expectLogical(reasoner.reason({ x: 0 }, definition))
+		expect(blocked.success).toBe(false)
+		expect(blocked.conclusion).toBe('unread')
+		expect(blocked.faults.map((entry) => entry.path)).toEqual(['y'])
+
+		const closed = expectLogical(reasoner.reason({ x: 0, y: 0 }, definition))
+		expect(closed.success).toBe(true)
+		expect(closed.conclusion).toBe('met')
+		expect(closed.count).toBe(1)
+	})
+
+	it('wakes only subscriber rules on chained derivation rather than rescanning unrelated rules', () => {
+		const reads = createRecorder<[unknown]>()
+		const delegate = createEvaluator()
+		const spyReasoner = createLogicalReasoner({
+			evaluator: {
+				id: 'spy',
+				evaluate(check, subject) {
+					if (typeof check.field === 'string' && check.field.startsWith('u')) {
+						reads.handler(check.field)
+					}
+					return delegate.evaluate(check, subject)
+				},
+				batch: delegate.batch.bind(delegate),
+			},
+		})
+		const unrelated = sequence(40).map((index) =>
+			createRule(
+				`u-${index}`,
+				[createAtom(`u${index}`, 'equals', true)],
+				createAtom(`o${index}`, 'equals', true),
+			),
+		)
+		const chain = sequence(10).map((index) =>
+			createRule(
+				`hop-${index}`,
+				[
+					index === 0
+						? createAtom('seed', 'equals', true)
+						: createAtom(`h${index - 1}`, 'equals', true),
+				],
+				createAtom(`h${index}`, 'equals', true),
+			),
+		)
+		const subject = Object.fromEntries([
+			['seed', true],
+			...sequence(40).map((index): readonly [string, boolean] => [`u${index}`, true]),
+		])
+		const result = expectLogical(
+			spyReasoner.reason(
+				subject,
+				createLogicalDefinition('wake', 'Wake', [...unrelated, ...chain]),
+			),
+		)
+		expect(result.success).toBe(true)
+		expect(result.count).toBe(50)
+		// 40 unrelated rules read once in pass 1 (+ twice in final RuleResult formatting), never across 10 chain passes.
+		expect(reads.count).toBe(120)
+	})
+
+	it('closes unblocked free cycles via #findFreeKeys while keeping input-blocked cycles open', () => {
+		const definition = createLogicalDefinition('cycles', 'Cycles', [
+			createRule(
+				'blocked-1',
+				[createAtom('blockedB', 'equals', true), createAtom('missingInput', 'equals', 1)],
+				createAtom('blockedA', 'equals', true),
+			),
+			createRule(
+				'blocked-2',
+				[createAtom('blockedA', 'equals', true)],
+				createAtom('blockedB', 'equals', true),
+			),
+			createRule(
+				'free-1',
+				[createAtom('freeB', 'equals', true)],
+				createAtom('freeA', 'equals', true),
+			),
+			createRule(
+				'free-2',
+				[createAtom('freeA', 'equals', true)],
+				createAtom('freeB', 'equals', true),
+			),
+			createRule(
+				'after-free',
+				[createCompound('not', [createAtom('freeA', 'equals', true)])],
+				createAtom('freeClosed', 'equals', true),
+			),
+		])
+
+		const result = expectLogical(reasoner.reason({}, definition))
+		expect(result.success).toBe(false)
+		expect(result.faults.map((entry) => entry.path)).toEqual(['missingInput'])
+		expect(result.rules.find((entry) => entry.id === 'after-free')?.state).toBe('met')
+		expect(result.rules.find((entry) => entry.id === 'blocked-1')?.state).toBe('unread')
+
+		const pureFree = createLogicalDefinition('pure-free', 'Pure Free', [
+			createRule('free-1', [createAtom('b', 'equals', true)], createAtom('a', 'equals', true)),
+			createRule('free-2', [createAtom('a', 'equals', true)], createAtom('b', 'equals', true)),
+			createRule(
+				'after',
+				[createCompound('not', [createAtom('a', 'equals', true)])],
+				createAtom('done', 'equals', true),
+			),
+		])
+		const settled = expectLogical(reasoner.reason({}, pureFree))
+		expect(settled.success).toBe(true)
+		expect(settled.conclusion).toBe('met')
+	})
+
+	it('refuses order retraction on delayed closed-read wakeup and conflict alongside mid-pass faults', () => {
+		const delayedOrder = createLogicalDefinition('delayed-order', 'Delayed Order', [
+			createRule(
+				'r-or',
+				[
+					createCompound('or', [
+						createAtom('x', 'equals', 1),
+						createCompound('not', [createAtom('k', 'equals', true)]),
+					]),
+				],
+				createAtom('m', 'equals', true),
+			),
+			createRule(
+				'r-k',
+				[createCompound('not', [createAtom('b', 'equals', true)])],
+				createAtom('k', 'equals', true),
+			),
+			createRule('r-b', [createAtom('k', 'equals', true)], createAtom('b', 'equals', true)),
+		])
+		const orderResult = expectLogical(reasoner.reason({ x: 1 }, delayedOrder))
+		expect(orderResult.success).toBe(false)
+		expect(orderResult.refusals).toEqual([{ cause: 'order', rule: 'r-k', key: 'k' }])
+
+		const midPassConflict = createLogicalDefinition('mid-conflict', 'Mid Conflict', [
+			createRule('c1', [createAtom('a', 'equals', 1)], createAtom('out', 'equals', 'yes'), {
+				priority: 1,
+			}),
+			createRule('c2', [createAtom('a', 'equals', 1)], createAtom('out', 'equals', 'no'), {
+				priority: 2,
+			}),
+			createRule(
+				'downstream',
+				[createAtom('out', 'equals', 'yes'), createAtom('missingAfter', 'equals', 1)],
+				createAtom('done', 'equals', true),
+				{ priority: 3 },
+			),
+		])
+		const conflictResult = expectLogical(reasoner.reason({ a: 1 }, midPassConflict))
+		expect(conflictResult.success).toBe(false)
+		expect(conflictResult.refusals).toEqual([
+			{ cause: 'conflict', rule: 'c2', key: 'out', actual: 'no' },
+		])
+		expect(conflictResult.faults.map((entry) => entry.path)).toEqual(['missingAfter'])
+	})
+})
+
+describe('LogicalReasoner — deep-frozen plan & validation caching (C4)', () => {
+	it('caches validation and static topology plans for 500-rule deep-frozen definitions', () => {
+		const rules = sequence(500).map((index) =>
+			createRule(
+				`r-${index}`,
+				[
+					index === 0
+						? createAtom('seed', 'equals', true)
+						: createAtom(`k${index - 1}`, 'equals', true),
+				],
+				createAtom(`k${index}`, 'equals', true),
+			),
+		)
+		const mutableDef = createLogicalDefinition('chain-500', 'Chain 500', rules, { depth: 600 })
+		const frozenDef = deepFreeze(
+			createLogicalDefinition('chain-500', 'Chain 500', rules, { depth: 600 }),
+		)
+
+		const coldStart = performance.now()
+		const cold = reasoner.validate(frozenDef)
+		const coldMs = performance.now() - coldStart
+		const expected = reasoner.validate(mutableDef)
+		expect(cold).toEqual(expected)
+		expect(cold.valid).toBe(true)
+		expect(Object.isFrozen(cold)).toBe(true)
+		expect(Object.isFrozen(cold.errors)).toBe(true)
+		expect(Object.isFrozen(cold.warnings)).toBe(true)
+
+		const warmStart = performance.now()
+		for (let iteration = 0; iteration < 50; iteration += 1) {
+			expect(reasoner.validate(frozenDef)).toBe(cold)
+		}
+		const warmMs = performance.now() - warmStart
+		expect(warmMs).toBeLessThan(Math.max(coldMs * 2, 10))
+
+		const frozenTrue = expectLogical(reasoner.reason({ seed: true }, frozenDef))
+		const frozenFalse = expectLogical(reasoner.reason({ seed: false }, frozenDef))
+		const mutableTrue = expectLogical(reasoner.reason({ seed: true }, mutableDef))
+		const mutableFalse = expectLogical(reasoner.reason({ seed: false }, mutableDef))
+		expect(frozenTrue).toEqual(mutableTrue)
+		expect(frozenTrue.success).toBe(true)
+		expect(frozenTrue.count).toBe(500)
+		expect(frozenFalse).toEqual(mutableFalse)
+		expect(frozenFalse.success).toBe(true)
+		expect(frozenFalse.count).toBe(0)
+	})
+
+	it('never caches mutable, shallow-frozen, or getter-backed definitions across calls', () => {
+		const mutableRules = [
+			createRule('r1', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true)),
+		]
+		const mutableDef = createLogicalDefinition('mut', 'Mutable', mutableRules)
+		expect(reasoner.validate(mutableDef).valid).toBe(true)
+		expect(expectLogical(reasoner.reason({ a: 1 }, mutableDef)).conclusion).toBe('met')
+
+		mutableRules.push(
+			createRule('r1', [createAtom('a', 'equals', 2)], createAtom('m', 'equals', true)),
+		)
+		const afterMutableValidate = reasoner.validate(mutableDef)
+		expect(afterMutableValidate.valid).toBe(false)
+		expect(afterMutableValidate.errors).toContain('Duplicate rule id "r1"')
+		const afterMutableReason = expectLogical(reasoner.reason({ a: 1 }, mutableDef))
+		expect(afterMutableReason.rules).toHaveLength(2)
+		expect(afterMutableReason.conclusion).toBe('unmet')
+
+		const shallowRules = [
+			createRule('s1', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true)),
+		]
+		const shallowDef = Object.freeze(createLogicalDefinition('shallow', 'Shallow', shallowRules))
+		const beforeShallow = reasoner.validate(shallowDef)
+		expect(beforeShallow.valid).toBe(true)
+		shallowRules.length = 0
+		const afterShallow = reasoner.validate(shallowDef)
+		expect(afterShallow).not.toBe(beforeShallow)
+		expect(afterShallow.valid).toBe(false)
+		expect(afterShallow.errors).toContain('Definition must have at least one rule')
+		const shallowReason = expectLogical(reasoner.reason({ a: 1 }, shallowDef))
+		expect(shallowReason.success).toBe(false)
+		expect(shallowReason.refusals).toEqual([{ cause: 'definition' }])
+
+		const getterReads = createRecorder<[]>()
+		const wrappedRule = Object.defineProperty(
+			createRule('g1', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true)),
+			'priority',
+			{
+				enumerable: true,
+				get() {
+					getterReads.handler()
+					return 1
+				},
+			},
+		)
+		Object.freeze(wrappedRule)
+		const getterDef = Object.freeze(
+			createLogicalDefinition('getter-def', 'Getter Def', Object.freeze([wrappedRule])),
+		)
+		const firstGetterVal = reasoner.validate(getterDef)
+		const secondGetterVal = reasoner.validate(getterDef)
+		expect(secondGetterVal).not.toBe(firstGetterVal)
+		expectLogical(reasoner.reason({ a: 1 }, getterDef))
+		const readsAfterOne = getterReads.count
+		expectLogical(reasoner.reason({ a: 1 }, getterDef))
+		expect(getterReads.count).toBeGreaterThan(readsAfterOne)
+
+		class SubclassArray extends Array<Rule> {}
+		const subclassRule = deepFreeze(
+			createRule('sub1', [createAtom('a', 'equals', 1)], createAtom('k', 'equals', true)),
+		)
+		const subclassRules = Object.freeze(new SubclassArray(subclassRule))
+		const subclassDef = Object.freeze(
+			createLogicalDefinition('sub', 'Subclass Array', subclassRules),
+		)
+		const firstSubVal = reasoner.validate(subclassDef)
+		const subReasonResult = expectLogical(reasoner.reason({ a: 1 }, subclassDef))
+		const secondSubVal = reasoner.validate(subclassDef)
+		expect(firstSubVal.valid).toBe(true)
+		expect(secondSubVal).not.toBe(firstSubVal)
+		expect(subReasonResult.success).toBe(true)
+		expect(subReasonResult.conclusion).toBe('met')
 	})
 })

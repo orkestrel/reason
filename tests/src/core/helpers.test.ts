@@ -118,6 +118,7 @@ import {
 	isMathOperation,
 	isReasonError,
 	matchesBounds,
+	matchesFrozenTree,
 	matchFacts,
 	mergeById,
 	mergeDeductiveDefinition,
@@ -2812,6 +2813,17 @@ describe('filterUniqueFaults', () => {
 		expect(filterUniqueFaults([first, second, other])).toEqual([first, other])
 		expect(filterUniqueFaults([])).toEqual([])
 	})
+
+	it('preserves first-seen order across multi-field and string-vs-array duplicates', () => {
+		const f1 = { reason: 'missing', path: 'alpha', expected: 'number' } as const
+		const f2 = { reason: 'missing', path: ['nested', '0'], expected: 'string' } as const
+		const f2Dup = { reason: 'extra', path: 'nested.0' } as const
+		const f1Dup = { reason: 'extra', path: ['alpha'] } as const
+		const f3 = { reason: 'extra', path: [] } as const
+		const f3Dup = { reason: 'extra', path: '' } as const
+		const f4 = { reason: 'missing', path: ['zeta', 'end'], expected: 'boolean' } as const
+		expect(filterUniqueFaults([f1, f2, f2Dup, f1Dup, f3, f3Dup, f4])).toEqual([f1, f2, f3, f4])
+	})
 })
 
 describe('filterUniqueFields', () => {
@@ -3212,5 +3224,80 @@ describe('scanConclusion — deep chains', () => {
 			expression = createCompound('and', [expression])
 		}
 		expect(scanConclusion(expression)).toEqual(['Conclusion on "k" may not assert false'])
+	})
+})
+
+describe('matchesFrozenTree', () => {
+	it('accepts deep-frozen plain records, arrays, and cyclic frozen plain records', () => {
+		expect(matchesFrozenTree(Object.freeze({}))).toBe(true)
+		expect(matchesFrozenTree(Object.freeze([1, 2]))).toBe(true)
+		expect(
+			matchesFrozenTree(
+				deepFreeze({
+					nested: { list: [1, { leaf: 'ok' }] },
+					nullProto: Object.assign(Object.create(null), { flag: true }),
+				}),
+			),
+		).toBe(true)
+		const cyclic: Record<string, unknown> = { id: 'cycle' }
+		cyclic.self = cyclic
+		Object.freeze(cyclic)
+		expect(matchesFrozenTree(cyclic)).toBe(true)
+	})
+
+	it('rejects mutable, shallow-frozen, subclassed-array, getter, function, built-in, and primitive inputs', () => {
+		class SubclassArray extends Array {}
+
+		const shallowArray = Object.freeze({ nested: [1] })
+		const shallowRecord = Object.freeze({ nested: { a: 1 } })
+		const subclassRoot = Object.freeze(SubclassArray.from([1, 2]))
+		const subclassNested = Object.freeze({ items: Object.freeze(SubclassArray.from([1])) })
+		const enumGetter = Object.freeze(
+			Object.defineProperty({}, 'a', {
+				enumerable: true,
+				get: () => 1,
+			}),
+		)
+		const hiddenGetter = Object.freeze(
+			Object.defineProperty({}, 'a', {
+				enumerable: false,
+				get: () => 1,
+			}),
+		)
+		const fnProp = Object.freeze({ fn: Date.now })
+		const frozenFnProp = Object.freeze({ fn: Object.freeze(Object.assign(() => 1, {})) })
+		const frozenMap = Object.freeze({ map: Object.freeze(new Map()) })
+		const frozenDate = Object.freeze({ date: Object.freeze(new Date(0)) })
+		const frozenCustom = Object.freeze({ counter: Object.freeze(new ReadCounter()) })
+
+		for (const candidate of [
+			{},
+			[],
+			{ a: 1 },
+			shallowArray,
+			shallowRecord,
+			subclassRoot,
+			subclassNested,
+			enumGetter,
+			hiddenGetter,
+			fnProp,
+			frozenFnProp,
+			frozenMap,
+			frozenDate,
+			frozenCustom,
+			Object.freeze(new Map()),
+			Object.freeze(new Date(0)),
+			Object.freeze(new ReadCounter()),
+			null,
+			undefined,
+			0,
+			'frozen',
+			true,
+			Symbol('s'),
+		]) {
+			expect(matchesFrozenTree(candidate)).toBe(false)
+		}
+		expect(matchesFrozenTree(() => 1)).toBe(false)
+		expect(matchesFrozenTree(Object.freeze({ fn: () => 1 }))).toBe(false)
 	})
 })

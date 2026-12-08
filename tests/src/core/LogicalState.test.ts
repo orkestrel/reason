@@ -94,4 +94,132 @@ describe('LogicalState', () => {
 		expect(state.atoms(high).map((atom) => atom.check.field)).toEqual(['mid', 'mid', 'input'])
 		expect(state.reads(high)).toEqual(['mid'])
 	})
+
+	it('indexes subscribers in priority order and wakes only readers of set or closed keys', () => {
+		const low = createRule(
+			'low',
+			[createAtom('mid', 'equals', true)],
+			createAtom('out', 'equals', 1),
+			{ priority: 5 },
+		)
+		const high = createRule(
+			'high',
+			[createAtom('mid', 'equals', true), createAtom('gate', 'equals', true)],
+			createAtom('out', 'equals', 2),
+			{ priority: -2 },
+		)
+		const gate = createRule(
+			'gate-rule',
+			[createAtom('input', 'equals', true)],
+			createAtom('gate', 'equals', true),
+			{ priority: 0 },
+		)
+		const mid = createRule(
+			'mid-rule',
+			[createAtom('seed', 'equals', true)],
+			createAtom('mid', 'equals', true),
+			{ priority: 1 },
+		)
+		const state = new LogicalState([low, mid, high, gate])
+
+		expect(state.subscribers('mid').map((rule) => rule.id)).toEqual(['high', 'low'])
+		expect(state.subscribers('gate').map((rule) => rule.id)).toEqual(['high'])
+		expect(state.subscribers('seed')).toEqual([])
+		expect(state.open()).toEqual(['out', 'mid', 'gate'])
+
+		expect(state.drain().map((rule) => rule.id)).toEqual(['high', 'gate-rule', 'mid-rule', 'low'])
+		expect(state.drain()).toEqual([])
+		expect(state.dirty(high)).toBe(false)
+
+		state.record(high, 'unread')
+		expect(state.outcome(high)).toBe('unread')
+
+		state.set('mid', true)
+		expect(state.open()).toEqual(['out', 'gate'])
+		expect(state.dirty(high)).toBe(true)
+		expect(state.dirty(low)).toBe(true)
+		expect(state.dirty(gate)).toBe(false)
+		expect(state.drain().map((rule) => rule.id)).toEqual(['high', 'low'])
+
+		state.close('gate')
+		expect(state.closed('gate')).toBe(true)
+		expect(state.open()).toEqual(['out'])
+		expect(state.drain().map((rule) => rule.id)).toEqual(['high'])
+
+		// Re-closing an already closed key does not re-queue subscribers.
+		state.close('gate')
+		expect(state.drain()).toEqual([])
+	})
+
+	it('shares static topology from a template while isolating per-call state and defects', () => {
+		const broken = createRule(
+			'broken',
+			[createAtom('missing', 'from', 'not-a-number')],
+			createAtom('bad', 'equals', true),
+		)
+		const reader = createRule(
+			'reader',
+			[createAtom('bad', 'equals', true)],
+			createAtom('done', 'equals', true),
+			{ priority: 1 },
+		)
+		const template = new LogicalState([reader, broken], {
+			empty: false,
+			skipped: ['Skipped rule "off" (disabled)'],
+			refusals: [{ cause: 'definition', index: 2 }],
+		})
+		expect(template.defects(broken)).toEqual([{ cause: 'definition', rule: 'broken' }])
+		const cleanFirst = template.defects(reader)
+		expect(cleanFirst).toEqual([])
+		expect(template.defects(reader)).toBe(cleanFirst)
+		expect(template.empty).toBe(false)
+		expect(template.skipped).toEqual(['Skipped rule "off" (disabled)'])
+		expect(template.refusals).toEqual([{ cause: 'definition', index: 2 }])
+
+		const first = new LogicalState([reader, broken], { template })
+		const second = new LogicalState([reader, broken], { template })
+		expect(first.rules).toBe(template.rules)
+		expect(first.ordered).toBe(template.ordered)
+		expect(first.subscribers('bad')).toBe(template.subscribers('bad'))
+		expect(first.skipped).toBe(template.skipped)
+		expect(first.refusals).toBe(template.refusals)
+		expect(first.defects(reader)).toBe(cleanFirst)
+		expect(second.defects(reader)).toBe(cleanFirst)
+		expect(second.defects(broken)).toEqual([{ cause: 'definition', rule: 'broken' }])
+
+		first.drain()
+		first.set('bad', true)
+		first.close('done')
+		first.mark('done')
+		first.refuse(reader, { cause: 'thrown', rule: 'reader', message: 'boom' })
+		first.record(broken, 'unmet')
+
+		expect(second.has('bad')).toBe(false)
+		expect(second.closed('done')).toBe(false)
+		expect(second.marked('done')).toBe(false)
+		expect(second.refusal(reader)).toBeUndefined()
+		expect(second.outcome(broken)).toBeUndefined()
+		expect(second.open()).toEqual(['done', 'bad'])
+		expect(second.drain().map((rule) => rule.id)).toEqual(['broken', 'reader'])
+	})
+
+	it('finds supplied conclusion keys across flat keys and nested field paths', () => {
+		const dotted = createRule(
+			'dotted',
+			[createAtom('input', 'equals', true)],
+			createAtom('a.b', 'equals', true),
+		)
+		const nested = createRule(
+			'nested',
+			[createAtom(['nested', 'flag'], 'equals', true)],
+			createAtom(['nested', 'flag'], 'equals', true),
+		)
+		const state = new LogicalState([dotted, nested])
+
+		expect(state.supplied({ 'a.b': undefined, nested: { flag: true } })).toEqual([
+			'a.b',
+			'nested.flag',
+		])
+		expect(state.supplied({ input: true })).toEqual([])
+	})
 })

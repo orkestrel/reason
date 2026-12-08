@@ -1,4 +1,5 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
 import type {
 	Definition,
 	ReasonEventMap,
@@ -11,10 +12,24 @@ import type {
 	Subject,
 } from './types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { errorToMessage, isArray, isObject, preview } from '@orkestrel/contract'
+import {
+	arrayOf,
+	defaultOption,
+	errorToMessage,
+	isArray,
+	isBoolean,
+	isFunction,
+	isObject,
+	isRecord,
+	optionalOption,
+	pickDefined,
+	preview,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { buildRefusedResult } from './helpers.js'
 import { DEFAULT_REASON_BAIL, DEFAULT_VALIDATE } from './constants.js'
 import { ReasonError } from './errors.js'
+import { isReasoner } from './validators.js'
 
 /**
  * Implements the reasoning orchestrator — a thin router over registered
@@ -67,16 +82,29 @@ export class Reason implements ReasonInterface {
 	readonly #reasoners = new Map<Reasoning, ReasonerInterface>()
 	readonly #bail: boolean
 	readonly #validate: boolean
-	readonly #valid = new WeakSet<Definition>()
+	readonly #validated = new WeakMap<ReasonerInterface, WeakSet<Definition>>()
 	readonly #emitter: Emitter<ReasonEventMap>
 	#destroyed = false
 
 	constructor(options?: ReasonOptions) {
-		this.#bail = options?.bail ?? DEFAULT_REASON_BAIL
-		this.#validate = options?.validate ?? DEFAULT_VALIDATE
-		this.#emitter = new Emitter<ReasonEventMap>(options)
+		const resolved = resolveOptions(
+			options,
+			{
+				reasoners: optionalOption(arrayOf(isReasoner)),
+				bail: defaultOption(isBoolean, DEFAULT_REASON_BAIL),
+				validate: defaultOption(isBoolean, DEFAULT_VALIDATE),
+				on: optionalOption((value): value is EmitterHooks<ReasonEventMap> => isRecord(value)),
+				error: optionalOption(isFunction),
+			} satisfies OptionFieldsFor<ReasonOptions>,
+			{ door: 'Reason' },
+		)
+		this.#bail = resolved.bail
+		this.#validate = resolved.validate
+		this.#emitter = new Emitter<ReasonEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 		// A later entry of the same reasoning replaces an earlier one.
-		for (const reasoner of options?.reasoners ?? []) {
+		for (const reasoner of resolved.reasoners ?? []) {
 			this.#reasoners.set(reasoner.reasoning, reasoner)
 		}
 	}
@@ -158,7 +186,8 @@ export class Reason implements ReasonInterface {
 			)
 		}
 
-		if (this.#validate && !this.#valid.has(definition)) {
+		const seen = this.#validate ? this.#validated.get(reasoner) : undefined
+		if (this.#validate && !seen?.has(definition)) {
 			const validation = reasoner.validate(definition)
 			if (!validation.valid) {
 				// Also bypasses bail and emits nothing — pre-run, not a reasoner fault.
@@ -167,7 +196,15 @@ export class Reason implements ReasonInterface {
 					reasoning: definition.reasoning,
 				})
 			}
-			this.#valid.add(definition)
+			if (isObject(definition)) {
+				if (seen !== undefined) {
+					seen.add(definition)
+				} else {
+					const validated = new WeakSet<Definition>()
+					validated.add(definition)
+					this.#validated.set(reasoner, validated)
+				}
+			}
 		}
 
 		try {

@@ -1452,7 +1452,19 @@ export const REFUSED_RUNS: Readonly<Record<ReasonRefusalCause, 'packages' | (() 
 			runOwned(createLogicalReasoner(), { age: 10 }, createAdultDefinition('above', 5)),
 		depth: () =>
 			runOwned(createDeductiveReasoner(), { rank: 'first' }, createFamilyDefinition('backward', 1)),
-		unsolved: () => runOwned(createSymbolicReasoner(), { seed: 1 }, createAheadDefinition()),
+		unsolved: () =>
+			runOwned(
+				createSymbolicReasoner(),
+				{},
+				createSymbolicDefinition('rate', 'Rate', [
+					createEquation(
+						'first',
+						createOperation('abs', createVariable('x')),
+						createConstant(5),
+						'x',
+					),
+				]),
+			),
 		thrown: () =>
 			runOwned(
 				createLogicalReasoner({

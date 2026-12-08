@@ -254,7 +254,8 @@ export function createSymbolicExpressionShape(depth: number = SYMBOLIC_SHAPE_DEP
 /**
  * Creates the shape of an `Equation` — `left = right`, solved for `target`.
  *
- * @returns A shape holding expressions at `SYMBOLIC_SHAPE_DEPTH`
+ * @param depth - How many operations each side may nest. Default: `SYMBOLIC_SHAPE_DEPTH`
+ * @returns A shape holding expressions at `depth`
  *
  * @example
  * ```ts
@@ -265,8 +266,8 @@ export function createSymbolicExpressionShape(depth: number = SYMBOLIC_SHAPE_DEP
  * createContract(createEquationShape()).is(equation) // true
  * ```
  */
-export function createEquationShape(): ContractShape {
-	const expression = createSymbolicExpressionShape()
+export function createEquationShape(depth: number = SYMBOLIC_SHAPE_DEPTH): ContractShape {
+	const expression = createSymbolicExpressionShape(depth)
 	return objectShape({
 		id: stringShape(),
 		name: stringShape(),
@@ -283,7 +284,8 @@ export function createEquationShape(): ContractShape {
  * @remarks
  * `shape` admits a valid nested `ContractShape`.
  *
- * @returns A shape holding equations at `SYMBOLIC_SHAPE_DEPTH`
+ * @param depth - How many operations each equation side may nest. Default: `SYMBOLIC_SHAPE_DEPTH`
+ * @returns A shape holding equations at `depth`
  *
  * @example
  * ```ts
@@ -293,13 +295,13 @@ export function createEquationShape(): ContractShape {
  * createContract(createSymbolicDefinitionShape()).is(createSymbolicDefinition('d', 'd', [])) // true
  * ```
  */
-export function createSymbolicDefinitionShape(): ContractShape {
+export function createSymbolicDefinitionShape(depth: number = SYMBOLIC_SHAPE_DEPTH): ContractShape {
 	return objectShape({
 		reasoning: literalShape(['symbolic']),
 		id: stringShape(),
 		name: stringShape(),
 		description: optionalShape(stringShape()),
-		equations: arrayShape(createEquationShape()),
+		equations: arrayShape(createEquationShape(depth)),
 		variables: recordShape(numberShape()),
 		precision: optionalShape(numberShape()),
 		shape: optionalShape(shapeShape()),

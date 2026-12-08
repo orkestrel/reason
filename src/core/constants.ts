@@ -21,6 +21,12 @@ export const DEFAULT_REASON_BAIL = true
 export const DEFAULT_VALIDATE = true
 
 /**
+ * Holds the default `trace` for reasoners — if `true`, records execution trace lines;
+ * if `false`, leaves `trace` empty. Default: `true`.
+ */
+export const DEFAULT_TRACE = true
+
+/**
  * Holds the default `depth` for chaining definitions — the cap on the passes of the logical
  * and deductive reasoners. Default: `10`.
  */
@@ -64,9 +70,9 @@ export const DEFAULT_PRIORITY = 0
 export const CONFIDENCE_PRECISION = 4
 
 /**
- * Lists the math operations the symbolic reasoner can invert while isolating a
- * target variable — anything else (a `power`, an `abs`) fails the equation
- * as `unsolved`.
+ * Lists the binary arithmetic operations inverted uniformly using `invertLeft` / `invertRight`
+ * during single-side isolation (`power` handles domain-checked exponent inversion separately;
+ * non-invertible operations fail as `unsolved`).
  */
 export const INVERTIBLE_OPERATIONS: ReadonlySet<MathOperation> = Object.freeze(
 	new Set<MathOperation>(['add', 'subtract', 'multiply', 'divide']),

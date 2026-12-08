@@ -19,12 +19,15 @@ import {
 	sparse,
 } from '../../setup.js'
 import {
+	createAggregator,
 	createAtom,
 	createBounds,
+	createCalculator,
 	createCheck,
 	createCompound,
 	createConstant,
 	createEquation,
+	createEvaluator,
 	createFact,
 	createFactorGroup,
 	createFieldFactor,
@@ -50,7 +53,9 @@ import {
 	createVariable,
 	DEFINITION_BUILDER_BRAND,
 	isAggregation,
+	isAggregator,
 	isBounds,
+	isCalculator,
 	isChainStrategy,
 	isCheck,
 	isCheckResult,
@@ -65,6 +70,7 @@ import {
 	isDefinition,
 	isDefinitionBuilder,
 	isEquation,
+	isEvaluator,
 	isExpression,
 	isFact,
 	isFactor,
@@ -84,6 +90,7 @@ import {
 	isMathOperation,
 	isNumberRecord,
 	isDeductiveStep,
+	isReasoner,
 	isReasonRefusal,
 	isReasonRefusalCause,
 	isRunnableBounds,
@@ -118,6 +125,7 @@ import {
 } from '@src/core'
 import type { FactorSource } from '@src/core'
 import {
+	GUARD_DEPTH_LIMIT,
 	arrayOf,
 	isArray,
 	isBoolean,
@@ -1592,8 +1600,8 @@ describe('isDefinitionBuilder / isSubjectBuilder — entity brand guards', () =>
 
 // ── Recursion-depth boundary, numeric extremes & adversarial keys ─────────────
 // The deep hardening pass: a binary-search sweep locating the EXACT
-// depth where the two lazyOf-recursive guards flip true → false (contained by the
-// engine's stack budget — never a RangeError), a cycle buried deep in an otherwise
+// depth where the two lazyOf-recursive guards flip true → false (contained by
+// `GUARD_DEPTH_LIMIT` / stack containment — never a RangeError), a cycle buried deep in an otherwise
 // valid tree, a symbolic cycle through the RIGHT operand, the numeric-field guards
 // across signed-zero / safe-integer / subnormal extremes, and adversarial /
 // unicode record keys against the exact-record guarantee. Nests are built
@@ -1647,6 +1655,24 @@ describe('recursion-depth boundary — isExpression / isSymbolicExpression', () 
 			expect(captureError(() => isExpression(buildExpressionNest(depth)))).toBeUndefined()
 			expect(captureError(() => isSymbolicExpression(buildSymbolicNest(depth)))).toBeUndefined()
 		}
+	})
+
+	it('enforces GUARD_DEPTH_LIMIT deterministically at 512 across both recursive guards', () => {
+		expect(GUARD_DEPTH_LIMIT).toBe(512)
+		expect(isExpression(buildExpressionNest(100))).toBe(true)
+		expect(isExpression(buildExpressionNest(100000))).toBe(false)
+		expect(isExpression(buildExpressionNest(GUARD_DEPTH_LIMIT))).toBe(true)
+		expect(isExpression(buildExpressionNest(GUARD_DEPTH_LIMIT + 1))).toBe(false)
+		expect(isSymbolicExpression(buildSymbolicNest(GUARD_DEPTH_LIMIT))).toBe(true)
+		expect(isSymbolicExpression(buildSymbolicNest(GUARD_DEPTH_LIMIT + 1))).toBe(false)
+		let alternating = createVariable('x')
+		for (let i = 0; i < GUARD_DEPTH_LIMIT + 1; i += 1) {
+			alternating =
+				i % 2 === 0
+					? createOperation('add', alternating, createConstant(1))
+					: createOperation('add', createConstant(1), alternating)
+		}
+		expect(isSymbolicExpression(alternating)).toBe(false)
 	})
 
 	it('rejects a cycle buried DEEP inside an otherwise-valid expression tree', () => {
@@ -2262,6 +2288,209 @@ describe('the runtime hand guards — adversarial, differential, and directional
 		for (const { definition } of SWEPT_RUNS) {
 			expect(isDefinition(definition)).toBe(true)
 			expect(isRunnableDefinition(definition)).toBe(true)
+		}
+	})
+})
+
+describe('interface contract guards — isEvaluator / isCalculator / isAggregator / isReasoner', () => {
+	it('accepts default instances and callable functions carrying all required members', () => {
+		expect(isEvaluator(createEvaluator())).toBe(true)
+		expect(isCalculator(createCalculator())).toBe(true)
+		expect(isAggregator(createAggregator())).toBe(true)
+		expect(isReasoner(createQuantitativeReasoner())).toBe(true)
+		expect(isReasoner(createLogicalReasoner())).toBe(true)
+		expect(isReasoner(createSymbolicReasoner())).toBe(true)
+		expect(isReasoner(createDeductiveReasoner())).toBe(true)
+
+		expect(
+			isEvaluator(
+				Object.assign(() => undefined, {
+					id: 'fn-eval',
+					evaluate: () => ({
+						check: createCheck('a', 'equals', 1),
+						state: 'unread',
+						actual: undefined,
+					}),
+					batch: () => [],
+				}),
+			),
+		).toBe(true)
+		expect(
+			isCalculator(
+				Object.assign(() => undefined, {
+					id: 'fn-calc',
+					apply: (value: number) => value,
+					chain: (value: number) => value,
+				}),
+			),
+		).toBe(true)
+		expect(
+			isAggregator(
+				Object.assign(() => undefined, {
+					id: 'fn-agg',
+					aggregate: () => 0,
+				}),
+			),
+		).toBe(true)
+		expect(
+			isReasoner(
+				Object.assign(() => undefined, {
+					id: 'fn-reasoner',
+					reasoning: 'logical',
+					supports: () => true,
+					validate: () => ({ valid: true, errors: [], warnings: [] }),
+					reason: () => ({}),
+				}),
+			),
+		).toBe(true)
+	})
+
+	it('rejects missing members, non-string ids, non-function methods, wrong reasoning, arrays, and primitives', () => {
+		const realEval = createEvaluator()
+		const validEval = { id: realEval.id, evaluate: realEval.evaluate, batch: realEval.batch }
+		expect(isEvaluator({ evaluate: validEval.evaluate, batch: validEval.batch })).toBe(false)
+		expect(isEvaluator({ id: validEval.id, batch: validEval.batch })).toBe(false)
+		expect(isEvaluator({ id: validEval.id, evaluate: validEval.evaluate })).toBe(false)
+		expect(isEvaluator({ ...validEval, id: 1 })).toBe(false)
+		expect(isEvaluator({ ...validEval, evaluate: 'fn' })).toBe(false)
+		expect(isEvaluator({ ...validEval, batch: null })).toBe(false)
+
+		const realCalc = createCalculator()
+		const validCalc = { id: realCalc.id, apply: realCalc.apply, chain: realCalc.chain }
+		expect(isCalculator({ apply: validCalc.apply, chain: validCalc.chain })).toBe(false)
+		expect(isCalculator({ id: validCalc.id, chain: validCalc.chain })).toBe(false)
+		expect(isCalculator({ id: validCalc.id, apply: validCalc.apply })).toBe(false)
+		expect(isCalculator({ ...validCalc, id: undefined })).toBe(false)
+		expect(isCalculator({ ...validCalc, apply: {} })).toBe(false)
+		expect(isCalculator({ ...validCalc, chain: true })).toBe(false)
+
+		const realAgg = createAggregator()
+		const validAgg = { id: realAgg.id, aggregate: realAgg.aggregate }
+		expect(isAggregator({ aggregate: validAgg.aggregate })).toBe(false)
+		expect(isAggregator({ id: validAgg.id })).toBe(false)
+		expect(isAggregator({ ...validAgg, id: false })).toBe(false)
+		expect(isAggregator({ ...validAgg, aggregate: null })).toBe(false)
+
+		const realReasoner = createSymbolicReasoner()
+		const validReasoner = {
+			id: realReasoner.id,
+			reasoning: realReasoner.reasoning,
+			supports: realReasoner.supports,
+			validate: realReasoner.validate,
+			reason: realReasoner.reason,
+		}
+		expect(
+			isReasoner({
+				reasoning: validReasoner.reasoning,
+				supports: validReasoner.supports,
+				validate: validReasoner.validate,
+				reason: validReasoner.reason,
+			}),
+		).toBe(false)
+		expect(
+			isReasoner({
+				id: validReasoner.id,
+				supports: validReasoner.supports,
+				validate: validReasoner.validate,
+				reason: validReasoner.reason,
+			}),
+		).toBe(false)
+		expect(
+			isReasoner({
+				id: validReasoner.id,
+				reasoning: validReasoner.reasoning,
+				validate: validReasoner.validate,
+				reason: validReasoner.reason,
+			}),
+		).toBe(false)
+		expect(
+			isReasoner({
+				id: validReasoner.id,
+				reasoning: validReasoner.reasoning,
+				supports: validReasoner.supports,
+				reason: validReasoner.reason,
+			}),
+		).toBe(false)
+		expect(
+			isReasoner({
+				id: validReasoner.id,
+				reasoning: validReasoner.reasoning,
+				supports: validReasoner.supports,
+				validate: validReasoner.validate,
+			}),
+		).toBe(false)
+		expect(isReasoner({ ...validReasoner, id: 9 })).toBe(false)
+		expect(isReasoner({ ...validReasoner, reasoning: 'fuzzy' })).toBe(false)
+		expect(isReasoner({ ...validReasoner, validate: 42 })).toBe(false)
+
+		for (const guard of [isEvaluator, isCalculator, isAggregator, isReasoner]) {
+			expect(guard(null)).toBe(false)
+			expect(guard(undefined)).toBe(false)
+			expect(guard(0)).toBe(false)
+			expect(guard('id')).toBe(false)
+			expect(guard(true)).toBe(false)
+			expect(guard(Symbol('s'))).toBe(false)
+			expect(guard([])).toBe(false)
+			expect(guard(Object.assign([], validReasoner))).toBe(false)
+			expect(guard(Object.assign([], validEval))).toBe(false)
+			expect(guard(Object.assign([], validCalc))).toBe(false)
+			expect(guard(Object.assign([], validAgg))).toBe(false)
+		}
+	})
+
+	it('contains throwing getters, throwing proxies, and revoked proxies safely as false', () => {
+		const throwingProxy = new Proxy(
+			{},
+			{
+				get() {
+					throw new Error('hostile getter')
+				},
+			},
+		)
+		const throwingId = Object.defineProperty({}, 'id', {
+			get() {
+				throw new Error('id getter')
+			},
+		})
+		const throwingMethod = Object.defineProperties(
+			{ id: 'x', reasoning: 'logical' },
+			{
+				evaluate: {
+					get() {
+						throw new Error('eval getter')
+					},
+				},
+				apply: {
+					get() {
+						throw new Error('apply getter')
+					},
+				},
+				aggregate: {
+					get() {
+						throw new Error('agg getter')
+					},
+				},
+				supports: {
+					get() {
+						throw new Error('supports getter')
+					},
+				},
+			},
+		)
+		const revoked = Proxy.revocable({ id: 'x' }, {})
+		revoked.revoke()
+
+		for (const guard of [isEvaluator, isCalculator, isAggregator, isReasoner]) {
+			for (const hostile of [
+				throwingProxy,
+				throwingId,
+				throwingMethod,
+				revoked.proxy,
+				...createHostileValues(),
+			]) {
+				expect(guard(hostile)).toBe(false)
+				expect(captureError(() => guard(hostile))).toBeUndefined()
+			}
 		}
 	})
 })

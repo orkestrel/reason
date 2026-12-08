@@ -1,15 +1,23 @@
 import type { ContractShape, FieldPath, Guard, LiteralValue } from '@orkestrel/contract'
 import type {
 	Aggregation,
+	AggregatorInterface,
 	Bounds,
+	CalculatorInterface,
 	ChainStrategy,
 	Check,
 	CheckResult,
 	CheckState,
 	Comparison,
+	Deduction,
+	DeductiveClearKey,
+	DeductiveDefinition,
+	DeductiveResult,
+	DeductiveStep,
 	Definition,
 	DefinitionBuilderInterface,
 	Equation,
+	EvaluatorInterface,
 	Expression,
 	Fact,
 	Factor,
@@ -18,11 +26,6 @@ import type {
 	FactorResult,
 	FactorSource,
 	GroupResult,
-	Deduction,
-	DeductiveClearKey,
-	DeductiveDefinition,
-	DeductiveResult,
-	DeductiveStep,
 	LogicalClearKey,
 	LogicalDefinition,
 	LogicalOperator,
@@ -31,6 +34,7 @@ import type {
 	QuantitativeClearKey,
 	QuantitativeDefinition,
 	QuantitativeResult,
+	ReasonerInterface,
 	ReasonRefusal,
 	ReasonRefusalCause,
 	ReasonResult,
@@ -46,25 +50,30 @@ import type {
 	Transform,
 } from './types.js'
 import {
+	andOf,
 	arrayOf,
 	attempt,
 	holds,
+	intersectionOf,
 	isArray,
+	isAuditFault,
 	isBoolean,
 	isFiniteNumber,
+	isFunction,
 	isJSONValue,
 	isLiteralValue,
 	isNull,
 	isNumber,
-	isAuditFault,
 	isObject,
 	isRecord,
 	isString,
 	isSuccess,
 	lazyOf,
 	literalOf,
+	optionalOf,
 	orOf,
 	recordOf,
+	transformOf,
 	tupleOf,
 	unionOf,
 	validateShape,
@@ -96,12 +105,10 @@ import {
 // the type — caller-supplied inputs are exact, while package or
 // foreign-interface outputs may carry extra members. Numeric definition
 // fields guard with `isFiniteNumber` — JSON cannot carry `NaN` /
-// `±Infinity`, so a non-finite number marks a corrupted definition. The one
-// unconstrained field (`Check.value`, legitimately any value including `null`)
-// uses the trivially-true guard `notOf(unionOf())` — `unionOf()` of zero guards
-// is always-false, its negation always-true. Record-shape guards take the
-// declared-predicate function form, with the `recordOf` shape inlined per
-// call so no non-exported member lingers.
+// `±Infinity`, so a non-finite number marks a corrupted definition. Record-shape
+// and result guards hoist their contract combinators to module-level
+// `export const` declarations so each guard builds its shape once at module
+// load rather than per call.
 
 /**
  * Determines whether a value is a {@link CheckState} literal.
@@ -395,13 +402,11 @@ export const isNumberRecord: Guard<Readonly<Record<string, number>>> = whereOf(
  * isCheck({ field: 'age', operator: 'over', value: 18 })  // false — unknown operator
  * ```
  */
-export function isCheck(value: unknown): value is Check {
-	return recordOf({
-		field: isFieldPath,
-		operator: isComparison,
-		value: isJSONValue,
-	})(value)
-}
+export const isCheck: Guard<Check> = recordOf({
+	field: isFieldPath,
+	operator: isComparison,
+	value: isJSONValue,
+})
 
 /**
  * Determines whether a value is a {@link Transform} — one math step.
@@ -418,9 +423,10 @@ export function isCheck(value: unknown): value is Check {
  * isTransform({ operation: 'multiply', by: 2 })      // false — extra key
  * ```
  */
-export function isTransform(value: unknown): value is Transform {
-	return recordOf({ operation: isMathOperation, operand: isFiniteNumber }, ['operand'])(value)
-}
+export const isTransform: Guard<Transform> = recordOf(
+	{ operation: isMathOperation, operand: isFiniteNumber },
+	['operand'],
+)
 
 /**
  * Determines whether a value is a {@link Bounds} — an inclusive numeric clamp.
@@ -437,9 +443,10 @@ export function isTransform(value: unknown): value is Transform {
  * isBounds({ minimum: NaN })             // false — non-finite
  * ```
  */
-export function isBounds(value: unknown): value is Bounds {
-	return recordOf({ minimum: isFiniteNumber, maximum: isFiniteNumber }, true)(value)
-}
+export const isBounds: Guard<Bounds> = recordOf(
+	{ minimum: isFiniteNumber, maximum: isFiniteNumber },
+	true,
+)
 
 /**
  * Determines whether a value is a {@link FactorRange} — one band of a range
@@ -456,9 +463,10 @@ export function isBounds(value: unknown): value is Bounds {
  * isFactorRange({ value: 42 })                           // true — a catch-all band
  * ```
  */
-export function isFactorRange(value: unknown): value is FactorRange {
-	return recordOf({ bounds: isBounds, value: isFiniteNumber }, ['bounds'])(value)
-}
+export const isFactorRange: Guard<FactorRange> = recordOf(
+	{ bounds: isBounds, value: isFiniteNumber },
+	['bounds'],
+)
 
 /**
  * Determines whether a value is a {@link FactorSource} — a static, field, lookup, or
@@ -476,14 +484,12 @@ export function isFactorRange(value: unknown): value is FactorRange {
  * isSource({ origin: 'random' })                                   // false
  * ```
  */
-export function isSource(value: unknown): value is FactorSource {
-	return unionOf(
-		recordOf({ origin: literalOf('static'), value: isFiniteNumber }),
-		recordOf({ origin: literalOf('field'), field: isFieldPath }),
-		recordOf({ origin: literalOf('lookup'), field: isFieldPath, table: isNumberRecord }),
-		recordOf({ origin: literalOf('range'), field: isFieldPath, ranges: arrayOf(isFactorRange) }),
-	)(value)
-}
+export const isSource: Guard<FactorSource> = unionOf(
+	recordOf({ origin: literalOf('static'), value: isFiniteNumber }),
+	recordOf({ origin: literalOf('field'), field: isFieldPath }),
+	recordOf({ origin: literalOf('lookup'), field: isFieldPath, table: isNumberRecord }),
+	recordOf({ origin: literalOf('range'), field: isFieldPath, ranges: arrayOf(isFactorRange) }),
+)
 
 /**
  * Determines whether a value is a {@link Factor} — one scored input of a
@@ -500,35 +506,33 @@ export function isSource(value: unknown): value is FactorSource {
  * isFactor({ id: 'age', name: 'Age' })                                            // false — no source
  * ```
  */
-export function isFactor(value: unknown): value is Factor {
-	return recordOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			source: isSource,
-			fallback: isFiniteNumber,
-			checks: arrayOf(isCheck),
-			transforms: arrayOf(isTransform),
-			bounds: isBounds,
-			weight: isFiniteNumber,
-			priority: isFiniteNumber,
-			enabled: isBoolean,
-			required: isBoolean,
-		},
-		[
-			'description',
-			'fallback',
-			'checks',
-			'transforms',
-			'bounds',
-			'weight',
-			'priority',
-			'enabled',
-			'required',
-		],
-	)(value)
-}
+export const isFactor: Guard<Factor> = recordOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		source: isSource,
+		fallback: isFiniteNumber,
+		checks: arrayOf(isCheck),
+		transforms: arrayOf(isTransform),
+		bounds: isBounds,
+		weight: isFiniteNumber,
+		priority: isFiniteNumber,
+		enabled: isBoolean,
+		required: isBoolean,
+	},
+	[
+		'description',
+		'fallback',
+		'checks',
+		'transforms',
+		'bounds',
+		'weight',
+		'priority',
+		'enabled',
+		'required',
+	],
+)
 
 /**
  * Determines whether a value is a {@link FactorGroup} — a group of factors
@@ -545,32 +549,29 @@ export function isFactor(value: unknown): value is Factor {
  * isFactorGroup({ id: 'g1', name: 'g1', aggregation: 'median', factors: [] })                          // false
  * ```
  */
-export function isFactorGroup(value: unknown): value is FactorGroup {
-	return recordOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			factors: arrayOf(isFactor),
-			aggregation: isAggregation,
-			base: isFiniteNumber,
-			bounds: isBounds,
-			enabled: isBoolean,
-			strict: isBoolean,
-		},
-		['description', 'base', 'bounds', 'enabled', 'strict'],
-	)(value)
-}
+export const isFactorGroup: Guard<FactorGroup> = recordOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		factors: arrayOf(isFactor),
+		aggregation: isAggregation,
+		base: isFiniteNumber,
+		bounds: isBounds,
+		enabled: isBoolean,
+		strict: isBoolean,
+	},
+	['description', 'base', 'bounds', 'enabled', 'strict'],
+)
 
 /**
  * Determines whether a value is an {@link Expression} — a boolean expression
  * tree of atoms and compounds, discriminated by `form`.
  *
  * @remarks
- * Recursive through `lazyOf` — recursion is bounded by the stack, not
- * unbounded: nesting beyond the engine's stack budget (roughly 1000 levels)
- * and cyclic input are contained as `false`, never a throw. Input past that
- * bound is rejected, not validated.
+ * Recursive through `lazyOf` — recursion is bounded by `GUARD_DEPTH_LIMIT`, not
+ * unbounded: nesting past the bound and cyclic input are contained as `false`,
+ * never a throw. Input past that bound is rejected, not validated.
  *
  * @param value - The value to test
  * @returns True if `value` is a well-formed expression tree; false otherwise
@@ -584,16 +585,14 @@ export function isFactorGroup(value: unknown): value is FactorGroup {
  * isExpression({ form: 'compound', operator: 'and' })                  // false — operands missing
  * ```
  */
-export function isExpression(value: unknown): value is Expression {
-	return unionOf(
-		recordOf({ form: literalOf('atom'), check: isCheck }),
-		recordOf({
-			form: literalOf('compound'),
-			operator: isLogicalOperator,
-			operands: arrayOf(lazyOf(() => isExpression)),
-		}),
-	)(value)
-}
+export const isExpression: Guard<Expression> = unionOf(
+	recordOf({ form: literalOf('atom'), check: isCheck }),
+	recordOf({
+		form: literalOf('compound'),
+		operator: isLogicalOperator,
+		operands: arrayOf(lazyOf(() => isExpression)),
+	}),
+)
 
 /**
  * Determines whether a value is a {@link Rule} — premises and a conclusion.
@@ -609,20 +608,18 @@ export function isExpression(value: unknown): value is Expression {
  * isRule({ id: 'adult' })                                                                           // false
  * ```
  */
-export function isRule(value: unknown): value is Rule {
-	return recordOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			premises: arrayOf(isExpression),
-			conclusion: isExpression,
-			priority: isFiniteNumber,
-			enabled: isBoolean,
-		},
-		['description', 'priority', 'enabled'],
-	)(value)
-}
+export const isRule: Guard<Rule> = recordOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		premises: arrayOf(isExpression),
+		conclusion: isExpression,
+		priority: isFiniteNumber,
+		enabled: isBoolean,
+	},
+	['description', 'priority', 'enabled'],
+)
 
 /**
  * Determines whether a value is a {@link SymbolicExpression} — an algebraic
@@ -630,10 +627,9 @@ export function isRule(value: unknown): value is Rule {
  * `form`.
  *
  * @remarks
- * Recursive through `lazyOf` — recursion is bounded by the stack, not
- * unbounded: nesting beyond the engine's stack budget (roughly 1000 levels)
- * and cyclic input are contained as `false`, never a throw. Input past that
- * bound is rejected, not validated.
+ * Recursive through `lazyOf` — recursion is bounded by `GUARD_DEPTH_LIMIT`, not
+ * unbounded: nesting past the bound and cyclic input are contained as `false`,
+ * never a throw. Input past that bound is rejected, not validated.
  *
  * @param value - The value to test
  * @returns True if `value` is a well-formed symbolic expression tree; false otherwise
@@ -646,21 +642,22 @@ export function isRule(value: unknown): value is Rule {
  * isSymbolicExpression({ form: 'variable' })                                           // false — name missing
  * ```
  */
-export function isSymbolicExpression(value: unknown): value is SymbolicExpression {
-	return unionOf(
+export const isSymbolicExpression: Guard<SymbolicExpression> = ((
+	operand: Guard<SymbolicExpression>,
+): Guard<SymbolicExpression> =>
+	unionOf(
 		recordOf({ form: literalOf('variable'), name: isString }),
 		recordOf({ form: literalOf('constant'), value: isFiniteNumber }),
 		recordOf(
 			{
 				form: literalOf('operation'),
 				operator: isMathOperation,
-				left: lazyOf(() => isSymbolicExpression),
-				right: lazyOf(() => isSymbolicExpression),
+				left: operand,
+				right: operand,
 			},
 			['right'],
 		),
-	)(value)
-}
+	))(lazyOf(() => isSymbolicExpression))
 
 /**
  * Determines whether a value is an {@link Equation} — `left = right`, solved for
@@ -677,19 +674,17 @@ export function isSymbolicExpression(value: unknown): value is SymbolicExpressio
  * isEquation({ id: 'e1', target: 'x' })                                          // false — sides missing
  * ```
  */
-export function isEquation(value: unknown): value is Equation {
-	return recordOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			left: isSymbolicExpression,
-			right: isSymbolicExpression,
-			target: isString,
-		},
-		['description'],
-	)(value)
-}
+export const isEquation: Guard<Equation> = recordOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		left: isSymbolicExpression,
+		right: isSymbolicExpression,
+		target: isString,
+	},
+	['description'],
+)
 
 /**
  * Determines whether a value is a {@link Fact} — a predicate over positional
@@ -710,12 +705,10 @@ export function isEquation(value: unknown): value is Equation {
  * isFact({ id: 'f1', predicate: 'human' })                      // false — terms missing
  * ```
  */
-export function isFact(value: unknown): value is Fact {
-	return recordOf(
-		{ id: isString, predicate: isString, terms: isArray, confidence: isFiniteNumber },
-		['confidence'],
-	)(value)
-}
+export const isFact: Guard<Fact> = recordOf(
+	{ id: isString, predicate: isString, terms: isArray, confidence: isFiniteNumber },
+	['confidence'],
+)
 
 /**
  * Determines whether a value is a {@link Deduction} — premise patterns and a
@@ -732,20 +725,18 @@ export function isFact(value: unknown): value is Fact {
  * isDeduction({ id: 'mortal' })                                                                                   // false
  * ```
  */
-export function isDeduction(value: unknown): value is Deduction {
-	return recordOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			premises: arrayOf(isFact),
-			conclusion: isFact,
-			confidence: isFiniteNumber,
-			enabled: isBoolean,
-		},
-		['description', 'confidence', 'enabled'],
-	)(value)
-}
+export const isDeduction: Guard<Deduction> = recordOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		premises: arrayOf(isFact),
+		conclusion: isFact,
+		confidence: isFiniteNumber,
+		enabled: isBoolean,
+	},
+	['description', 'confidence', 'enabled'],
+)
 
 /**
  * Determines whether a value is a {@link QuantitativeDefinition}.
@@ -761,23 +752,21 @@ export function isDeduction(value: unknown): value is Deduction {
  * isQuantitativeDefinition({ reasoning: 'quantitative', id: 'risk' })        // false
  * ```
  */
-export function isQuantitativeDefinition(value: unknown): value is QuantitativeDefinition {
-	return recordOf(
-		{
-			reasoning: literalOf('quantitative'),
-			id: isString,
-			name: isString,
-			description: isString,
-			groups: arrayOf(isFactorGroup),
-			aggregation: isAggregation,
-			base: isFiniteNumber,
-			bounds: isBounds,
-			precision: isFiniteNumber,
-			shape: isContractShape,
-		},
-		['description', 'base', 'bounds', 'precision', 'shape'],
-	)(value)
-}
+export const isQuantitativeDefinition: Guard<QuantitativeDefinition> = recordOf(
+	{
+		reasoning: literalOf('quantitative'),
+		id: isString,
+		name: isString,
+		description: isString,
+		groups: arrayOf(isFactorGroup),
+		aggregation: isAggregation,
+		base: isFiniteNumber,
+		bounds: isBounds,
+		precision: isFiniteNumber,
+		shape: isContractShape,
+	},
+	['description', 'base', 'bounds', 'precision', 'shape'],
+)
 
 /**
  * Determines whether a value is a {@link LogicalDefinition}.
@@ -793,21 +782,19 @@ export function isQuantitativeDefinition(value: unknown): value is QuantitativeD
  * isLogicalDefinition({ reasoning: 'logical', id: 'eligibility' })               // false
  * ```
  */
-export function isLogicalDefinition(value: unknown): value is LogicalDefinition {
-	return recordOf(
-		{
-			reasoning: literalOf('logical'),
-			id: isString,
-			name: isString,
-			description: isString,
-			rules: arrayOf(isRule),
-			strategy: isChainStrategy,
-			depth: isFiniteNumber,
-			shape: isContractShape,
-		},
-		['description', 'depth', 'shape'],
-	)(value)
-}
+export const isLogicalDefinition: Guard<LogicalDefinition> = recordOf(
+	{
+		reasoning: literalOf('logical'),
+		id: isString,
+		name: isString,
+		description: isString,
+		rules: arrayOf(isRule),
+		strategy: isChainStrategy,
+		depth: isFiniteNumber,
+		shape: isContractShape,
+	},
+	['description', 'depth', 'shape'],
+)
 
 /**
  * Determines whether a value is a {@link SymbolicDefinition}.
@@ -823,21 +810,19 @@ export function isLogicalDefinition(value: unknown): value is LogicalDefinition 
  * isSymbolicDefinition({ reasoning: 'symbolic', id: 'rate' })        // false
  * ```
  */
-export function isSymbolicDefinition(value: unknown): value is SymbolicDefinition {
-	return recordOf(
-		{
-			reasoning: literalOf('symbolic'),
-			id: isString,
-			name: isString,
-			description: isString,
-			equations: arrayOf(isEquation),
-			variables: isNumberRecord,
-			precision: isFiniteNumber,
-			shape: isContractShape,
-		},
-		['description', 'precision', 'shape'],
-	)(value)
-}
+export const isSymbolicDefinition: Guard<SymbolicDefinition> = recordOf(
+	{
+		reasoning: literalOf('symbolic'),
+		id: isString,
+		name: isString,
+		description: isString,
+		equations: arrayOf(isEquation),
+		variables: isNumberRecord,
+		precision: isFiniteNumber,
+		shape: isContractShape,
+	},
+	['description', 'precision', 'shape'],
+)
 
 /**
  * Determines whether a value is a {@link DeductiveDefinition}.
@@ -853,22 +838,20 @@ export function isSymbolicDefinition(value: unknown): value is SymbolicDefinitio
  * isDeductiveDefinition({ reasoning: 'deductive', id: 'birds' })             // false
  * ```
  */
-export function isDeductiveDefinition(value: unknown): value is DeductiveDefinition {
-	return recordOf(
-		{
-			reasoning: literalOf('deductive'),
-			id: isString,
-			name: isString,
-			description: isString,
-			deductions: arrayOf(isDeduction),
-			facts: arrayOf(isFact),
-			strategy: isChainStrategy,
-			depth: isFiniteNumber,
-			shape: isContractShape,
-		},
-		['description', 'depth', 'shape'],
-	)(value)
-}
+export const isDeductiveDefinition: Guard<DeductiveDefinition> = recordOf(
+	{
+		reasoning: literalOf('deductive'),
+		id: isString,
+		name: isString,
+		description: isString,
+		deductions: arrayOf(isDeduction),
+		facts: arrayOf(isFact),
+		strategy: isChainStrategy,
+		depth: isFiniteNumber,
+		shape: isContractShape,
+	},
+	['description', 'depth', 'shape'],
+)
 
 /**
  * Determines whether a value is a {@link Definition} — a quantitative, logical,
@@ -1534,8 +1517,9 @@ export function isResultFact(value: unknown): value is Fact {
  * isCheckResult({ check: createCheck('age', 'from', 18), state: true, actual: 30 })  // false
  * ```
  */
-export function isCheckResult(value: unknown): value is CheckResult {
-	return whereOf(isObject, (result): result is CheckResult => {
+export const isCheckResult: Guard<CheckResult> = whereOf(
+	isObject,
+	(result): result is CheckResult => {
 		if (isArray(result)) return false
 		const check = Reflect.get(result, 'check')
 		return (
@@ -1546,8 +1530,8 @@ export function isCheckResult(value: unknown): value is CheckResult {
 			isCheckState(Reflect.get(result, 'state')) &&
 			Reflect.has(result, 'actual')
 		)
-	})(value)
-}
+	},
+)
 
 /**
  * Determines whether a value is a {@link ReasonRefusal}.
@@ -1569,14 +1553,12 @@ export function isCheckResult(value: unknown): value is CheckResult {
  * isReasonRefusal({ cause: 'tired' })              // false
  * ```
  */
-export function isReasonRefusal(value: unknown): value is ReasonRefusal {
-	return whereOf(isObject, (refusal): refusal is ReasonRefusal => {
+export const isReasonRefusal: Guard<ReasonRefusal> = transformOf(
+	whereOf(isObject, (refusal): refusal is ReasonRefusal => {
 		if (isArray(refusal)) return false
-		const path = Reflect.get(refusal, 'path')
 		const field = Reflect.get(refusal, 'field')
 		return (
 			isReasonRefusalCause(Reflect.get(refusal, 'cause')) &&
-			(path === undefined || arrayOf(isString)(path)) &&
 			(field === undefined || isFieldPath(field)) &&
 			['rule', 'group', 'factor', 'equation', 'deduction', 'key', 'operator', 'message'].every(
 				(member) => {
@@ -1589,8 +1571,10 @@ export function isReasonRefusal(value: unknown): value is ReasonRefusal {
 				return count === undefined || isFiniteNumber(count)
 			})
 		)
-	})(value)
-}
+	}),
+	(refusal) => Reflect.get(refusal, 'path'),
+	optionalOf(arrayOf(isString)),
+)
 
 /**
  * Determines whether a value is a {@link FactorResult}.
@@ -1610,21 +1594,21 @@ export function isReasonRefusal(value: unknown): value is ReasonRefusal {
  * isFactorResult({ id: 'age', applied: true, value: '5', fallback: false }) // false
  * ```
  */
-export function isFactorResult(value: unknown): value is FactorResult {
-	return whereOf(isObject, (result): result is FactorResult => {
+export const isFactorResult: Guard<FactorResult> = transformOf(
+	whereOf(isObject, (result): result is FactorResult => {
 		if (isArray(result)) return false
 		const raw = Reflect.get(result, 'raw')
-		const checks = Reflect.get(result, 'checks')
 		return (
 			isString(Reflect.get(result, 'id')) &&
 			isBoolean(Reflect.get(result, 'applied')) &&
 			isNumber(Reflect.get(result, 'value')) &&
 			isBoolean(Reflect.get(result, 'fallback')) &&
-			(raw === undefined || isNumber(raw)) &&
-			(checks === undefined || arrayOf(isCheckResult)(checks))
+			(raw === undefined || isNumber(raw))
 		)
-	})(value)
-}
+	}),
+	(result) => Reflect.get(result, 'checks'),
+	optionalOf(arrayOf(isCheckResult)),
+)
 
 /**
  * Determines whether a value is a {@link GroupResult}.
@@ -1640,17 +1624,18 @@ export function isFactorResult(value: unknown): value is FactorResult {
  * isGroupResult({ id: 'risk', applied: true, value: 5 })              // false
  * ```
  */
-export function isGroupResult(value: unknown): value is GroupResult {
-	return whereOf(isObject, (result): result is GroupResult => {
+export const isGroupResult: Guard<GroupResult> = transformOf(
+	whereOf(isObject, (result): result is GroupResult => {
 		return (
 			!isArray(result) &&
 			isString(Reflect.get(result, 'id')) &&
 			isBoolean(Reflect.get(result, 'applied')) &&
-			isNumber(Reflect.get(result, 'value')) &&
-			arrayOf(isFactorResult)(Reflect.get(result, 'factors'))
+			isNumber(Reflect.get(result, 'value'))
 		)
-	})(value)
-}
+	}),
+	(result) => Reflect.get(result, 'factors'),
+	arrayOf(isFactorResult),
+)
 
 /**
  * Determines whether a value is a {@link RuleResult}.
@@ -1666,17 +1651,21 @@ export function isGroupResult(value: unknown): value is GroupResult {
  * isRuleResult({ id: 'adult', state: 'met', premises: [true], checks: [] })  // false
  * ```
  */
-export function isRuleResult(value: unknown): value is RuleResult {
-	return whereOf(isObject, (result): result is RuleResult => {
-		return (
-			!isArray(result) &&
-			isString(Reflect.get(result, 'id')) &&
-			isCheckState(Reflect.get(result, 'state')) &&
-			arrayOf(isCheckState)(Reflect.get(result, 'premises')) &&
-			arrayOf(isCheckResult)(Reflect.get(result, 'checks'))
-		)
-	})(value)
-}
+export const isRuleResult: Guard<RuleResult> = transformOf(
+	transformOf(
+		whereOf(isObject, (result): result is RuleResult => {
+			return (
+				!isArray(result) &&
+				isString(Reflect.get(result, 'id')) &&
+				isCheckState(Reflect.get(result, 'state'))
+			)
+		}),
+		(result) => Reflect.get(result, 'premises'),
+		arrayOf(isCheckState),
+	),
+	(result) => Reflect.get(result, 'checks'),
+	arrayOf(isCheckResult),
+)
 
 /**
  * Determines whether a value is a {@link DeductiveStep}.
@@ -1694,16 +1683,17 @@ export function isRuleResult(value: unknown): value is RuleResult {
  * isDeductiveStep({ fact, deduction: 'mortal' })           // false
  * ```
  */
-export function isDeductiveStep(value: unknown): value is DeductiveStep {
-	return whereOf(isObject, (step): step is DeductiveStep => {
+export const isDeductiveStep: Guard<DeductiveStep> = transformOf(
+	whereOf(isObject, (step): step is DeductiveStep => {
 		return (
 			!isArray(step) &&
 			isResultFact(Reflect.get(step, 'fact')) &&
-			isString(Reflect.get(step, 'deduction')) &&
-			arrayOf(isResultFact)(Reflect.get(step, 'premises'))
+			isString(Reflect.get(step, 'deduction'))
 		)
-	})(value)
-}
+	}),
+	(step) => Reflect.get(step, 'premises'),
+	arrayOf(isResultFact),
+)
 
 /**
  * Determines whether a value is a {@link QuantitativeResult}.
@@ -1720,23 +1710,25 @@ export function isDeductiveStep(value: unknown): value is DeductiveStep {
  * isQuantitativeResult({ reasoning: 'quantitative' })                                          // false
  * ```
  */
-export function isQuantitativeResult(value: unknown): value is QuantitativeResult {
-	return whereOf(isObject, (result): result is QuantitativeResult => {
+export const isQuantitativeResult: Guard<QuantitativeResult> = andOf(
+	whereOf(isObject, (result): result is QuantitativeResult => {
 		return (
 			!isArray(result) &&
 			Reflect.get(result, 'reasoning') === 'quantitative' &&
 			isNumber(Reflect.get(result, 'value')) &&
-			arrayOf(isGroupResult)(Reflect.get(result, 'groups')) &&
 			isNumber(Reflect.get(result, 'count')) &&
-			isBoolean(Reflect.get(result, 'success')) &&
-			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
-			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
+			isBoolean(Reflect.get(result, 'success'))
 		)
-	})(value)
-}
+	}),
+	intersectionOf(
+		transformOf(isObject, (result) => Reflect.get(result, 'groups'), arrayOf(isGroupResult)),
+		transformOf(isObject, (result) => Reflect.get(result, 'trace'), arrayOf(isString)),
+		transformOf(isObject, (result) => Reflect.get(result, 'refusals'), arrayOf(isReasonRefusal)),
+		transformOf(isObject, (result) => Reflect.get(result, 'faults'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'repairs'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'defaulted'), arrayOf(isFieldPath)),
+	),
+)
 
 /**
  * Determines whether a value is a {@link LogicalResult}.
@@ -1753,23 +1745,25 @@ export function isQuantitativeResult(value: unknown): value is QuantitativeResul
  * isLogicalResult({ reasoning: 'logical', rules: [] })                                         // false
  * ```
  */
-export function isLogicalResult(value: unknown): value is LogicalResult {
-	return whereOf(isObject, (result): result is LogicalResult => {
+export const isLogicalResult: Guard<LogicalResult> = andOf(
+	whereOf(isObject, (result): result is LogicalResult => {
 		return (
 			!isArray(result) &&
 			Reflect.get(result, 'reasoning') === 'logical' &&
 			isCheckState(Reflect.get(result, 'conclusion')) &&
-			arrayOf(isRuleResult)(Reflect.get(result, 'rules')) &&
 			isNumber(Reflect.get(result, 'count')) &&
-			isBoolean(Reflect.get(result, 'success')) &&
-			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
-			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
+			isBoolean(Reflect.get(result, 'success'))
 		)
-	})(value)
-}
+	}),
+	intersectionOf(
+		transformOf(isObject, (result) => Reflect.get(result, 'rules'), arrayOf(isRuleResult)),
+		transformOf(isObject, (result) => Reflect.get(result, 'trace'), arrayOf(isString)),
+		transformOf(isObject, (result) => Reflect.get(result, 'refusals'), arrayOf(isReasonRefusal)),
+		transformOf(isObject, (result) => Reflect.get(result, 'faults'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'repairs'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'defaulted'), arrayOf(isFieldPath)),
+	),
+)
 
 /**
  * Determines whether a value is a {@link SymbolicResult}.
@@ -1791,28 +1785,30 @@ export function isLogicalResult(value: unknown): value is LogicalResult {
  * isSymbolicResult({ reasoning: 'symbolic', solutions: { x: '4' }, bindings: {}, ...rest }) // false
  * ```
  */
-export function isSymbolicResult(value: unknown): value is SymbolicResult {
-	return whereOf(isObject, (result): result is SymbolicResult => {
+export const isSymbolicResult: Guard<SymbolicResult> = andOf(
+	whereOf(isObject, (result): result is SymbolicResult => {
 		return (
 			!isArray(result) &&
 			Reflect.get(result, 'reasoning') === 'symbolic' &&
-			['solutions', 'bindings'].every((member) =>
-				whereOf(
-					isObject,
-					(values) =>
-						!isArray(values) &&
-						Object.getOwnPropertyNames(values).every((key) => isNumber(Reflect.get(values, key))),
-				)(Reflect.get(result, member)),
-			) &&
-			isBoolean(Reflect.get(result, 'success')) &&
-			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
-			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
+			['solutions', 'bindings'].every((member) => {
+				const values = Reflect.get(result, member)
+				return (
+					isObject(values) &&
+					!isArray(values) &&
+					Object.getOwnPropertyNames(values).every((key) => isNumber(Reflect.get(values, key)))
+				)
+			}) &&
+			isBoolean(Reflect.get(result, 'success'))
 		)
-	})(value)
-}
+	}),
+	intersectionOf(
+		transformOf(isObject, (result) => Reflect.get(result, 'trace'), arrayOf(isString)),
+		transformOf(isObject, (result) => Reflect.get(result, 'refusals'), arrayOf(isReasonRefusal)),
+		transformOf(isObject, (result) => Reflect.get(result, 'faults'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'repairs'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'defaulted'), arrayOf(isFieldPath)),
+	),
+)
 
 /**
  * Determines whether a value is a {@link DeductiveResult}.
@@ -1829,23 +1825,28 @@ export function isSymbolicResult(value: unknown): value is SymbolicResult {
  * isDeductiveResult({ reasoning: 'deductive', derived: [null], ...rest }) // false
  * ```
  */
-export function isDeductiveResult(value: unknown): value is DeductiveResult {
-	return whereOf(isObject, (result): result is DeductiveResult => {
-		if (isArray(result)) return false
-		const proof = Reflect.get(result, 'proof')
+export const isDeductiveResult: Guard<DeductiveResult> = andOf(
+	whereOf(isObject, (result): result is DeductiveResult => {
 		return (
+			!isArray(result) &&
 			Reflect.get(result, 'reasoning') === 'deductive' &&
-			arrayOf(isResultFact)(Reflect.get(result, 'derived')) &&
-			(proof === undefined || arrayOf(isDeductiveStep)(proof)) &&
-			isBoolean(Reflect.get(result, 'success')) &&
-			arrayOf(isString)(Reflect.get(result, 'trace')) &&
-			arrayOf(isReasonRefusal)(Reflect.get(result, 'refusals')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'faults')) &&
-			arrayOf(isAuditFault)(Reflect.get(result, 'repairs')) &&
-			arrayOf(isFieldPath)(Reflect.get(result, 'defaulted'))
+			isBoolean(Reflect.get(result, 'success'))
 		)
-	})(value)
-}
+	}),
+	intersectionOf(
+		transformOf(isObject, (result) => Reflect.get(result, 'derived'), arrayOf(isResultFact)),
+		transformOf(
+			isObject,
+			(result) => Reflect.get(result, 'proof'),
+			optionalOf(arrayOf(isDeductiveStep)),
+		),
+		transformOf(isObject, (result) => Reflect.get(result, 'trace'), arrayOf(isString)),
+		transformOf(isObject, (result) => Reflect.get(result, 'refusals'), arrayOf(isReasonRefusal)),
+		transformOf(isObject, (result) => Reflect.get(result, 'faults'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'repairs'), arrayOf(isAuditFault)),
+		transformOf(isObject, (result) => Reflect.get(result, 'defaulted'), arrayOf(isFieldPath)),
+	),
+)
 
 /**
  * Determines whether a value is any {@link ReasonResult} arm.
@@ -1885,16 +1886,17 @@ export function isReasonResult(value: unknown): value is ReasonResult {
  * isReasonValidationResult({ valid: true, errors: [] })               // false
  * ```
  */
-export function isReasonValidationResult(value: unknown): value is ReasonValidationResult {
-	return whereOf(isObject, (result): result is ReasonValidationResult => {
-		return (
-			!isArray(result) &&
-			isBoolean(Reflect.get(result, 'valid')) &&
-			arrayOf(isString)(Reflect.get(result, 'errors')) &&
-			arrayOf(isString)(Reflect.get(result, 'warnings'))
-		)
-	})(value)
-}
+export const isReasonValidationResult: Guard<ReasonValidationResult> = transformOf(
+	transformOf(
+		whereOf(isObject, (result): result is ReasonValidationResult => {
+			return !isArray(result) && isBoolean(Reflect.get(result, 'valid'))
+		}),
+		(result) => Reflect.get(result, 'errors'),
+		arrayOf(isString),
+	),
+	(result) => Reflect.get(result, 'warnings'),
+	arrayOf(isString),
+)
 
 /**
  * Determines whether a value is a `DefinitionBuilder` entity — the brand-guarded
@@ -1952,4 +1954,105 @@ export function isDefinitionBuilder(value: unknown): value is DefinitionBuilderI
  */
 export function isSubjectBuilder(value: unknown): value is SubjectBuilderInterface {
 	return isObject(value) && Reflect.get(value, SUBJECT_BUILDER_BRAND) === true
+}
+
+/**
+ * Determines whether a value implements the {@link EvaluatorInterface} contract.
+ *
+ * @param value - The value to test
+ * @returns True if `value` carries `id`, `evaluate`, and `batch` methods; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createEvaluator, isEvaluator } from '@src/core'
+ *
+ * isEvaluator(createEvaluator()) // true
+ * isEvaluator({})                // false
+ * ```
+ */
+export function isEvaluator(value: unknown): value is EvaluatorInterface {
+	return holds(
+		() =>
+			(isObject(value) || isFunction(value)) &&
+			!isArray(value) &&
+			isString(Reflect.get(value, 'id')) &&
+			isFunction(Reflect.get(value, 'evaluate')) &&
+			isFunction(Reflect.get(value, 'batch')),
+	)
+}
+
+/**
+ * Determines whether a value implements the {@link CalculatorInterface} contract.
+ *
+ * @param value - The value to test
+ * @returns True if `value` carries `id`, `apply`, and `chain` methods; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createCalculator, isCalculator } from '@src/core'
+ *
+ * isCalculator(createCalculator()) // true
+ * isCalculator({})                 // false
+ * ```
+ */
+export function isCalculator(value: unknown): value is CalculatorInterface {
+	return holds(
+		() =>
+			(isObject(value) || isFunction(value)) &&
+			!isArray(value) &&
+			isString(Reflect.get(value, 'id')) &&
+			isFunction(Reflect.get(value, 'apply')) &&
+			isFunction(Reflect.get(value, 'chain')),
+	)
+}
+
+/**
+ * Determines whether a value implements the {@link AggregatorInterface} contract.
+ *
+ * @param value - The value to test
+ * @returns True if `value` carries `id` and `aggregate` methods; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createAggregator, isAggregator } from '@src/core'
+ *
+ * isAggregator(createAggregator()) // true
+ * isAggregator({})                 // false
+ * ```
+ */
+export function isAggregator(value: unknown): value is AggregatorInterface {
+	return holds(
+		() =>
+			(isObject(value) || isFunction(value)) &&
+			!isArray(value) &&
+			isString(Reflect.get(value, 'id')) &&
+			isFunction(Reflect.get(value, 'aggregate')),
+	)
+}
+
+/**
+ * Determines whether a value implements the {@link ReasonerInterface} contract.
+ *
+ * @param value - The value to test
+ * @returns True if `value` carries `id`, `reasoning`, `supports`, `validate`, and `reason`; false otherwise
+ *
+ * @example
+ * ```ts
+ * import { createLogicalReasoner, isReasoner } from '@src/core'
+ *
+ * isReasoner(createLogicalReasoner()) // true
+ * isReasoner({})                      // false
+ * ```
+ */
+export function isReasoner(value: unknown): value is ReasonerInterface {
+	return holds(
+		() =>
+			(isObject(value) || isFunction(value)) &&
+			!isArray(value) &&
+			isString(Reflect.get(value, 'id')) &&
+			isReasoning(Reflect.get(value, 'reasoning')) &&
+			isFunction(Reflect.get(value, 'supports')) &&
+			isFunction(Reflect.get(value, 'validate')) &&
+			isFunction(Reflect.get(value, 'reason')),
+	)
 }

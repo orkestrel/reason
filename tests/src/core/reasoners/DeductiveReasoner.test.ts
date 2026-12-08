@@ -9,6 +9,7 @@ import {
 	createFamilyDefinition,
 	createGrantDefinition,
 	ADVERSARIAL_VALUE_SUBJECT,
+	deepFreeze,
 	deriveReference,
 	EXTREME_NUMBERS,
 	expectDeductive,
@@ -20,13 +21,14 @@ import {
 	sparse,
 	TRICKY_KEYS,
 } from '../../../setup.js'
-import type { ReasonResult, ReasonValidationResult } from '@src/core'
-import { seededRandom } from '@orkestrel/contract'
+import type { DeductiveDefinition, ReasonResult, ReasonValidationResult } from '@src/core'
+import { objectShape, seededRandom, stringShape } from '@orkestrel/contract'
 import {
-	createDefinitionBuilder,
-	createFact,
 	createDeduction,
 	createDeductiveDefinition,
+	createDeductiveReasoner,
+	createDefinitionBuilder,
+	createFact,
 	createQuantitativeDefinition,
 	createSubjectBuilder,
 	deductiveResultContract,
@@ -2087,5 +2089,532 @@ describe('DeductiveReasoner — builder build() output passed to supports/valida
 		const results = subjects.map((subject) => reasoner.reason(subject, builtDefinition))
 		const expected = [reasoner.reason({}, definition), reasoner.reason(builtSubject, definition)]
 		expect(results).toEqual(expected)
+	})
+})
+
+describe('DeductiveReasoner — options, trace gating, and validation cache (C4)', () => {
+	it('resolves trace option defaulting to true and rejects invalid option values or keys', () => {
+		const quiet = createDeductiveReasoner({ id: 'quiet-deductive', trace: false })
+		expect(quiet.id).toBe('quiet-deductive')
+		expect(quiet.reason({}, mortality()).trace).toEqual([])
+
+		const verbose = new DeductiveReasoner({ trace: true })
+		expect(verbose.reason({}, mortality()).trace.length).toBeGreaterThan(0)
+		expect(new DeductiveReasoner().reason({}, mortality()).trace.length).toBeGreaterThan(0)
+
+		const badTypeError = captureError(() =>
+			invokeUnchecked(undefined, createDeductiveReasoner, [{ trace: 'no' }]),
+		)
+		expect(badTypeError).toBeInstanceOf(Error)
+		const badKeyError = captureError(() =>
+			invokeUnchecked(undefined, createDeductiveReasoner, [{ extraOption: true }]),
+		)
+		expect(badKeyError).toBeInstanceOf(Error)
+	})
+
+	it('omits trace entries when trace is false without altering any other result field', () => {
+		const quiet = new DeductiveReasoner({ trace: false })
+		const verbose = new DeductiveReasoner({ trace: true })
+
+		const subjectDef = createDeductiveDefinition(
+			'subj-trace',
+			'Subject trace parity',
+			[createFact('base', 'roleRule', ['lead'])],
+			[
+				createDeduction(
+					'd1',
+					[createFact('p1', 'has', ['role', '?r']), createFact('p2', 'roleRule', ['?r'])],
+					createFact('c1', 'eligible', ['?r']),
+				),
+				createDeduction(
+					'd2',
+					[createFact('p3', 'eligible', ['?r'])],
+					createFact('c2', 'approved', ['?r']),
+				),
+			],
+		)
+		const subject = { role: 'lead', count: 2, empty: null }
+		const forwardQuiet = expectDeductive(quiet.reason(subject, subjectDef))
+		const forwardVerbose = expectDeductive(verbose.reason(subject, subjectDef))
+		expect(forwardQuiet.trace).toEqual([])
+		expect(forwardVerbose.trace.length).toBeGreaterThan(0)
+		expect({ ...forwardQuiet, trace: [] }).toEqual({ ...forwardVerbose, trace: [] })
+
+		const backwardDef: DeductiveDefinition = { ...subjectDef, strategy: 'backward' }
+		const backwardQuiet = expectDeductive(quiet.reason(subject, backwardDef))
+		const backwardVerbose = expectDeductive(verbose.reason(subject, backwardDef))
+		expect(backwardQuiet.trace).toEqual([])
+		expect(backwardVerbose.trace.length).toBeGreaterThan(0)
+		expect({ ...backwardQuiet, trace: [] }).toEqual({ ...backwardVerbose, trace: [] })
+
+		const emptyDef = createDeductiveDefinition('empty-trace', 'Empty', [], [])
+		const emptyQuiet = expectDeductive(quiet.reason({ flag: true }, emptyDef))
+		const emptyVerbose = expectDeductive(verbose.reason({ flag: true }, emptyDef))
+		expect(emptyQuiet.trace).toEqual([])
+		expect(emptyVerbose.trace.length).toBeGreaterThan(0)
+		expect({ ...emptyQuiet, trace: [] }).toEqual({ ...emptyVerbose, trace: [] })
+
+		const cappedDef = createDeductiveDefinition(
+			'capped-trace',
+			'Depth cap parity',
+			[createFact('f0', 'p4', ['x'])],
+			createDeductionChain(4),
+			{ depth: 2 },
+		)
+		const cappedQuiet = expectDeductive(quiet.reason({}, cappedDef))
+		const cappedVerbose = expectDeductive(verbose.reason({}, cappedDef))
+		expect(cappedQuiet.trace).toEqual([])
+		expect(cappedVerbose.trace.length).toBeGreaterThan(0)
+		expect({ ...cappedQuiet, trace: [] }).toEqual({ ...cappedVerbose, trace: [] })
+	})
+
+	it('caches validation results only when the definition tree is deeply frozen', () => {
+		const local = new DeductiveReasoner()
+		const mutableFacts = [createFact('f1', 'human', ['ada'])]
+		const mutableDef = createDeductiveDefinition('mut', 'Mutable', mutableFacts, [
+			createDeduction(
+				'd1',
+				[createFact('p1', 'human', ['?x'])],
+				createFact('c1', 'mortal', ['?x']),
+			),
+		])
+		expect(local.validate(mutableDef).valid).toBe(true)
+		mutableFacts.push(createFact('f2', 'human', ['grace'], 2))
+		const afterFactMutation = local.validate(mutableDef)
+		expect(afterFactMutation.valid).toBe(false)
+		expect(afterFactMutation.errors).toContain('Fact "f2" confidence outside [0, 1]')
+
+		const shallowFacts = [createFact('f1', 'human', ['ada'])]
+		const shallowFrozen = Object.freeze({
+			...createDeductiveDefinition('shallow', 'Shallow', shallowFacts, [
+				createDeduction(
+					'd1',
+					[createFact('p1', 'human', ['?x'])],
+					createFact('c1', 'mortal', ['?x']),
+				),
+			]),
+		})
+		expect(local.validate(shallowFrozen).valid).toBe(true)
+		shallowFacts.push(createFact('f2', 'human', ['?literal']))
+		const afterShallowMutation = local.validate(shallowFrozen)
+		expect(afterShallowMutation.warnings).toContain(
+			'Fact "f2" states "?literal", which is a constant and no variable',
+		)
+
+		const mutableTerms: string[] = ['ada']
+		const shallowTermsDef: DeductiveDefinition = Object.freeze({
+			reasoning: 'deductive',
+			id: 'shallow-terms',
+			name: 'Shallow terms',
+			strategy: 'forward',
+			facts: Object.freeze([Object.freeze({ id: 'ft', predicate: 'human', terms: mutableTerms })]),
+			deductions: Object.freeze([]),
+		})
+		expect(local.validate(shallowTermsDef).warnings).toEqual(['Definition has no deduction rules'])
+		mutableTerms[0] = '?note'
+		expect(local.validate(shallowTermsDef).warnings).toContain(
+			'Fact "ft" states "?note", which is a constant and no variable',
+		)
+
+		const frozenDef = deepFreeze(mortality())
+		const cachedFirst = local.validate(frozenDef)
+		const cachedSecond = local.validate(frozenDef)
+		expect(cachedSecond).toBe(cachedFirst)
+		expect(Object.isFrozen(cachedFirst)).toBe(true)
+		expect(Object.isFrozen(cachedFirst.errors)).toBe(true)
+		expect(Object.isFrozen(cachedFirst.warnings)).toBe(true)
+
+		const secondReasoner = new DeductiveReasoner()
+		const otherFirst = secondReasoner.validate(frozenDef)
+		expect(otherFirst).toEqual(cachedFirst)
+		expect(otherFirst).not.toBe(cachedFirst)
+
+		const patternDef = deepFreeze(
+			createDeductiveDefinition(
+				'pat',
+				'Pattern',
+				[createFact('f1', 'human', ['ada'])],
+				[
+					createDeduction(
+						'd1',
+						[createFact('p1', 'human', ['?x'])],
+						createFact('c1', 'mortal', ['?x']),
+					),
+				],
+				{ shape: objectShape({ tag: stringShape({ pattern: /^[a-z]+$/ }) }) },
+			),
+		)
+		const firstPatternValidation = local.validate(patternDef)
+		const secondPatternValidation = local.validate(patternDef)
+		expect(firstPatternValidation.valid).toBe(false)
+		expect(firstPatternValidation.errors).toContain(
+			'Field "tag" carries a pattern, which does not survive JSON',
+		)
+		expect(secondPatternValidation).toEqual(firstPatternValidation)
+		expect(secondPatternValidation).not.toBe(firstPatternValidation)
+	})
+})
+
+describe('DeductiveReasoner — Wave 1 semi-naive hash join semantics (B1, B2, B5)', () => {
+	it('keeps ?-prefixed strings strictly constants across subject and fact multi-premise joins', () => {
+		const blockingDef = createDeductiveDefinition(
+			'b5-block',
+			'Question constants stay constants',
+			[createFact('a1', 'allowed', ['admin'])],
+			[
+				createDeduction(
+					'd1',
+					[createFact('p1', 'has', ['role', '?r']), createFact('p2', 'allowed', ['?r'])],
+					createFact('c1', 'granted', ['?r']),
+				),
+			],
+		)
+		const blockingResult = expectDeductive(reasoner.reason({ role: '?x' }, blockingDef))
+		expect(blockingResult.derived).toEqual([])
+		expect(blockingResult.derived).toEqual(deriveReference(blockingDef, { role: '?x' }))
+
+		const matchingDef = createDeductiveDefinition(
+			'b5-match',
+			'Literal ?x matches stated ?x constant',
+			[createFact('a1', 'allowed', ['?x'])],
+			[
+				createDeduction(
+					'd1',
+					[createFact('p1', 'has', ['role', '?r']), createFact('p2', 'allowed', ['?r'])],
+					createFact('c1', 'granted', ['?r']),
+				),
+			],
+		)
+		const forward = expectDeductive(reasoner.reason({ role: '?x' }, matchingDef))
+		expect(forward.derived).toEqual(deriveReference(matchingDef, { role: '?x' }))
+		expect(forward.derived.map((fact) => [fact.predicate, ...fact.terms])).toContainEqual([
+			'granted',
+			'?x',
+		])
+
+		const backwardDef: DeductiveDefinition = { ...matchingDef, strategy: 'backward' }
+		const backward = expectDeductive(reasoner.reason({ role: '?x' }, backwardDef))
+		expect(backward.derived).toEqual(forward.derived)
+		expect(scanProof(backwardDef, { role: '?x' }, backward)).toEqual([])
+	})
+
+	it('distinguishes signed zero, NaN, and string lookalikes across joins and dedupe', () => {
+		const definition = createDeductiveDefinition(
+			'edge-terms',
+			'Edge term equality',
+			[
+				createFact('z-neg', 'num', [-0]),
+				createFact('z-str', 'num', ['0']),
+				createFact('z-tag', 'numTag', [+0, 'pos-zero']),
+				createFact('z-str-tag', 'numTag', ['0', 'str-zero']),
+				createFact('n-val', 'nanVal', [Number.NaN]),
+				createFact('n-str', 'nanVal', ['NaN']),
+				createFact('n-tag', 'nanTag', [Number.NaN, 'is-nan']),
+				createFact('n-str-tag', 'nanTag', ['NaN', 'is-str']),
+			],
+			[
+				createDeduction(
+					'd-zero',
+					[createFact('p1', 'num', ['?n']), createFact('p2', 'numTag', ['?n', '?label'])],
+					createFact('c1', 'matchedZero', ['?n', '?label']),
+				),
+				createDeduction(
+					'd-nan',
+					[createFact('p1', 'nanVal', ['?v']), createFact('p2', 'nanTag', ['?v', '?label'])],
+					createFact('c2', 'matchedNan', ['?v', '?label']),
+				),
+				createDeduction(
+					'd-dedupe-neg',
+					[createFact('p1', 'num', [-0])],
+					createFact('c3', 'collapsedZero', [-0]),
+				),
+				createDeduction(
+					'd-dedupe-pos',
+					[createFact('p1', 'num', [+0])],
+					createFact('c4', 'collapsedZero', [+0]),
+				),
+			],
+		)
+		const forward = expectDeductive(reasoner.reason({}, definition))
+		expect(forward.derived).toEqual(deriveReference(definition, {}))
+		expect(forward.derived.filter((fact) => fact.predicate === 'matchedZero')).toHaveLength(2)
+		expect(forward.derived.filter((fact) => fact.predicate === 'matchedNan')).toHaveLength(2)
+		expect(forward.derived.filter((fact) => fact.predicate === 'collapsedZero')).toHaveLength(1)
+	})
+
+	it('preserves deterministic order and first-hit confidence on duplicate stated facts', () => {
+		const definition = createDeductiveDefinition(
+			'dup-confidence',
+			'Duplicate confidence determinism',
+			[
+				createFact('p1', 'p', ['a'], 0.3),
+				createFact('p2', 'p', ['a'], 0.9),
+				createFact('q1', 'q', ['a', 'v2'], 0.8),
+				createFact('q2', 'q', ['a', 'v1'], 0.5),
+			],
+			[
+				createDeduction(
+					'd-first-hit',
+					[createFact('a1', 'p', ['?x']), createFact('a2', 'q', ['?x', '?val'])],
+					createFact('c1', 'joined', ['?x']),
+				),
+				createDeduction(
+					'd-ordered',
+					[createFact('b1', 'q', ['?x', '?val']), createFact('b2', 'p', ['a'])],
+					createFact('c2', 'pair', ['?x', '?val']),
+				),
+			],
+		)
+		const forward = expectDeductive(reasoner.reason({}, definition))
+		expect(forward.derived).toEqual(deriveReference(definition, {}))
+		expect(readConfidence(forward, 'joined')).toBe(0.24)
+		expect(forward.derived.map((fact) => [fact.predicate, ...fact.terms])).toContainEqual([
+			'pair',
+			'a',
+			'v2',
+		])
+		expect(readConfidence(forward, 'pair')).toBe(0.24)
+
+		const backwardDef: DeductiveDefinition = { ...definition, strategy: 'backward' }
+		const backward = expectDeductive(reasoner.reason({}, backwardDef))
+		expect(backward.derived).toEqual([requireValue(forward.derived[0])])
+		expect(backward.proof?.[0]?.premises[0]?.confidence).toBe(0.3)
+		expect(scanProof(backwardDef, {}, backward)).toEqual([])
+	})
+
+	it('executes 3-premise selective joins and intra-pass plus self-derivation watermarks identically to reference', () => {
+		const definition = createDeductiveDefinition(
+			'selective-watermark',
+			'Selective join and watermark parity',
+			[
+				createFact('e1', 'edge', ['n1', 'n2']),
+				createFact('e2', 'edge', ['n2', 'n3']),
+				createFact('e3', 'edge', ['n3', 'n4']),
+				createFact('e4', 'edge', ['n2', 'n5']),
+				createFact('t1', 'tag', ['n4', 'gold']),
+				createFact('s1', 'seed', ['n3']),
+				createFact('p0', 'path', ['n1', 'n2']),
+			],
+			[
+				createDeduction(
+					'd-mark-gold',
+					[createFact('m1', 'seed', ['?node'])],
+					createFact('mc', 'tag', ['?node', 'gold']),
+				),
+				createDeduction(
+					'd-three-join',
+					[
+						createFact('j1', 'edge', ['?a', '?b']),
+						createFact('j2', 'edge', ['?b', '?c']),
+						createFact('j3', 'tag', ['?c', 'gold']),
+					],
+					createFact('jc', 'reachGold', ['?a', '?c']),
+				),
+				createDeduction(
+					'd-transitive',
+					[createFact('r1', 'path', ['?x', '?y']), createFact('r2', 'edge', ['?y', '?z'])],
+					createFact('rc', 'path', ['?x', '?z']),
+				),
+				createDeduction(
+					'd-never-fires',
+					[createFact('u1', 'missing', ['?z'])],
+					createFact('uc', 'never', ['?z']),
+				),
+				createDeduction(
+					'd-disabled',
+					[createFact('s1', 'seed', ['?n'])],
+					createFact('sc', 'skipped', ['?n']),
+					{ enabled: false },
+				),
+			],
+		)
+		const forward = expectDeductive(reasoner.reason({}, definition))
+		expect(forward.derived).toEqual(deriveReference(definition, {}))
+		const forwardSignatures = forward.derived.map((fact) => [fact.predicate, ...fact.terms])
+		expect(forwardSignatures).toContainEqual(['reachGold', 'n1', 'n3'])
+		expect(forwardSignatures).toContainEqual(['reachGold', 'n2', 'n4'])
+		expect(forwardSignatures).toContainEqual(['path', 'n1', 'n4'])
+
+		const backwardDef: DeductiveDefinition = { ...definition, strategy: 'backward' }
+		const backward = expectDeductive(reasoner.reason({}, backwardDef))
+		expect(backward.derived).toEqual([requireValue(forward.derived[0])])
+		expect(scanProof(backwardDef, {}, backward)).toEqual([])
+	})
+
+	it('halts at depth cap with deterministic partial derived facts and backward proof', () => {
+		const chain = createDeductionChain(5)
+		const forwardDef = createDeductiveDefinition(
+			'depth-cap-forward',
+			'Depth cap forward',
+			[createFact('f0', 'p5', ['start'])],
+			chain,
+			{ depth: 2 },
+		)
+		const forward = expectDeductive(reasoner.reason({}, forwardDef))
+		expect(forward.success).toBe(false)
+		expect(forward.refusals).toEqual([{ cause: 'depth', depth: 2 }])
+		expect(forward.derived).toEqual(deriveReference(forwardDef, {}))
+		expect(forward.derived).toHaveLength(2)
+
+		const backwardDef: DeductiveDefinition = { ...forwardDef, strategy: 'backward' }
+		const backward = expectDeductive(reasoner.reason({}, backwardDef))
+		expect(backward.success).toBe(false)
+		expect(backward.refusals).toEqual([{ cause: 'depth', depth: 2 }])
+		expect(backward.derived).toEqual([requireValue(forward.derived[1])])
+		expect(backward.proof).toHaveLength(2)
+		expect(scanProof(backwardDef, {}, backward)).toEqual([])
+
+		const quiet = new DeductiveReasoner({ trace: false })
+		const backwardQuiet = expectDeductive(quiet.reason({}, backwardDef))
+		expect(backwardQuiet.trace).toEqual([])
+		expect({ ...backwardQuiet, trace: [] }).toEqual({ ...backward, trace: [] })
+	})
+
+	it('maintains parity after unconstrained rules defer positional indexing until later multi-pass rules', () => {
+		const definition = createDeductiveDefinition(
+			'lazy-pos-parity',
+			'Lazy positional index parity',
+			[
+				createFact('e1', 'edge', ['v1', 'target']),
+				createFact('e2', 'edge', ['v2', 'mid']),
+				createFact('n1', 'node', ['v1']),
+				createFact('n2', 'node', ['v2']),
+				createFact('g1', 'promote', ['v2']),
+			],
+			[
+				createDeduction(
+					'd-unconstrained',
+					[createFact('p1', 'edge', ['?from', '?to'])],
+					createFact('c1', 'seenEdge', ['?from', '?to']),
+				),
+				createDeduction(
+					'd-constrained',
+					[createFact('p2', 'node', ['?x']), createFact('p3', 'edge', ['?x', 'target'])],
+					createFact('c2', 'directHit', ['?x']),
+				),
+				createDeduction(
+					'd-emit-edge',
+					[createFact('p4', 'promote', ['?x'])],
+					createFact('c3', 'edge', ['?x', 'target']),
+				),
+			],
+		)
+		const forward = expectDeductive(reasoner.reason({}, definition))
+		expect(forward.derived).toEqual(deriveReference(definition, {}))
+		expect(forward.derived.map((fact) => [fact.predicate, ...fact.terms])).toContainEqual([
+			'directHit',
+			'v1',
+		])
+		expect(forward.derived.map((fact) => [fact.predicate, ...fact.terms])).toContainEqual([
+			'directHit',
+			'v2',
+		])
+
+		const backwardDef: DeductiveDefinition = { ...definition, strategy: 'backward' }
+		const backward = expectDeductive(reasoner.reason({}, backwardDef))
+		expect(backward.derived).toEqual([requireValue(forward.derived[0])])
+		expect(scanProof(backwardDef, {}, backward)).toEqual([])
+	})
+
+	it('preserves first-premise negative zero sign across tightest-first and 66-premise deductions', () => {
+		const normalDef = createDeductiveDefinition(
+			'neg-zero-tight',
+			'Negative zero tightest-first sign tie',
+			[
+				createFact('p-neg', 'p', [-0, 'a']),
+				createFact('p-1', 'p', [1, 'a']),
+				createFact('p-2', 'p', [2, 'a']),
+				createFact('q-pos', 'q', [0]),
+			],
+			[
+				createDeduction(
+					'd1',
+					[createFact('a1', 'p', ['?x', 'a']), createFact('a2', 'q', ['?x'])],
+					createFact('c1', 'r', ['?x']),
+				),
+			],
+		)
+		const normalForward = expectDeductive(reasoner.reason({}, normalDef))
+		expect(normalForward.derived).toHaveLength(1)
+		expect(Object.is(normalForward.derived[0]?.terms[0], -0)).toBe(true)
+		expect(Object.is(deriveReference(normalDef, {})[0]?.terms[0], -0)).toBe(true)
+		const normalBackwardDef: DeductiveDefinition = { ...normalDef, strategy: 'backward' }
+		const normalBackward = expectDeductive(reasoner.reason({}, normalBackwardDef))
+		expect(Object.is(normalBackward.derived[0]?.terms[0], -0)).toBe(true)
+		expect(scanProof(normalBackwardDef, {}, normalBackward)).toEqual([])
+
+		const wideDef = createDeductiveDefinition(
+			'neg-zero-wide',
+			'Negative zero 66-premise sign tie',
+			[
+				createFact('w0-neg', 'p0', [-0, 'a']),
+				createFact('w0-1', 'p0', [1, 'a']),
+				createFact('w0-2', 'p0', [2, 'a']),
+				...sequence(64).map((idx) => createFact(`w${idx + 1}`, `p${idx + 1}`, ['a'])),
+				createFact('wq', 'q', [0]),
+			],
+			[
+				createDeduction(
+					'd-wide',
+					[
+						createFact('wp0', 'p0', ['?x', 'a']),
+						...sequence(64).map((idx) => createFact(`wp${idx + 1}`, `p${idx + 1}`, ['a'])),
+						createFact('wpq', 'q', ['?x']),
+					],
+					createFact('wc', 'wide', ['?x']),
+				),
+			],
+		)
+		const wideForward = expectDeductive(reasoner.reason({}, wideDef))
+		expect(wideForward.derived).toHaveLength(1)
+		expect(Object.is(wideForward.derived[0]?.terms[0], -0)).toBe(true)
+		expect(Object.is(deriveReference(wideDef, {})[0]?.terms[0], -0)).toBe(true)
+	})
+
+	it('excludes frozen definitions with function-valued terms or subclassed arrays from the validation cache', () => {
+		const local = new DeductiveReasoner()
+		const fnTerm = Object.freeze(Boolean.bind(null))
+		const fnDef = deepFreeze(
+			createDeductiveDefinition(
+				'fn-term',
+				'Function term',
+				[createFact('f1', 'human', [fnTerm])],
+				[
+					createDeduction(
+						'd1',
+						[createFact('p1', 'human', ['?x'])],
+						createFact('c1', 'mortal', ['?x']),
+					),
+				],
+			),
+		)
+		const fnFirst = local.validate(fnDef)
+		const fnSecond = local.validate(fnDef)
+		expect(fnSecond).toEqual(fnFirst)
+		expect(fnSecond).not.toBe(fnFirst)
+
+		const unfrozenFnDef = Object.freeze({
+			...deepFreeze(mortality()),
+			facts: Object.freeze([
+				Object.freeze({ id: 'f1', predicate: 'human', terms: Object.freeze([Number]) }),
+			]),
+		})
+		const unfrozenFnFirst = local.validate(unfrozenFnDef)
+		const unfrozenFnSecond = local.validate(unfrozenFnDef)
+		expect(unfrozenFnSecond).toEqual(unfrozenFnFirst)
+		expect(unfrozenFnSecond).not.toBe(unfrozenFnFirst)
+
+		const subProto = Object.assign(Object.create(Array.prototype), { customTag: true })
+		const subFacts = Object.freeze(
+			Object.setPrototypeOf([deepFreeze(createFact('f1', 'human', ['ada']))], subProto),
+		)
+		const subDef: DeductiveDefinition = Object.freeze({
+			...deepFreeze(mortality()),
+			facts: subFacts,
+		})
+		const subFirst = local.validate(subDef)
+		const subSecond = local.validate(subDef)
+		expect(subFirst.valid).toBe(true)
+		expect(subSecond).not.toBe(subFirst)
 	})
 })
