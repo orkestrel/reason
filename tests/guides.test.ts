@@ -21,14 +21,9 @@ const MODULES = Object.freeze({ [PACKAGE_NAME]: 'src/core', '@src/core': 'src/co
  * A class that one-class-per-file evicted from its single consumer cannot become a
  * local, so it stays exported without being public. Naming it here is what makes that
  * intentional rather than forgotten — and the assertion that follows it fails when a name
- * here stops being stranded, so the list cannot rot.
+ * here stops being stranded, so the list cannot rot. Every class is public, so it is empty.
  */
-const INTERNAL: readonly string[] = Object.freeze([
-	'class Collection',
-	'class DeductionJoin',
-	'class LogicalState',
-	'class SymbolicState',
-])
+const INTERNAL: readonly string[] = Object.freeze([])
 
 await new GuideCommand({
 	root: new URL('../', import.meta.url),
@@ -44,6 +39,11 @@ await new GuideCommand({
 	const { computeSymbolKey, findMissingSymbols } = await import('@orkestrel/guide')
 	const { requireValue } = await import('@orkestrel/test')
 	const {
+		BuilderCollection,
+		DeductionJoin,
+		LogicalState,
+		SymbolicState,
+		indexByArity,
 		appendFactor,
 		appendGroup,
 		createAggregator,
@@ -156,6 +156,7 @@ await new GuideCommand({
 		})
 		it('keeps behavioral interfaces and implementing classes in parity', () => {
 			expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
 
 		// The equality gate: a `Summary` cell against its export's description paragraph, a
@@ -529,6 +530,80 @@ await new GuideCommand({
 				),
 			)
 			expect(deductive.deductions.deduction('mortal')?.name).toBe('mortal')
+		})
+
+		it('`§ Reasoning state and joins` drives the state, the join, and the collection directly', () => {
+			const adult = createRule(
+				'adult',
+				[createAtom('age', 'from', 18)],
+				createAtom('adult', 'equals', true),
+			)
+			const urgent = createRule(
+				'urgent',
+				[createAtom('age', 'from', 21)],
+				createAtom('adult', 'equals', true),
+				{ priority: -1 },
+			)
+
+			const state = new LogicalState([adult, urgent])
+			expect(state.keys).toEqual(['adult'])
+			expect(state.concludes('adult')).toBe(true)
+			expect(state.concluders('adult').map((rule) => rule.id)).toEqual(['urgent', 'adult'])
+			expect(state.atoms(adult).map((atom) => atom.check.field)).toEqual(['age'])
+			expect(state.conclusions(adult)).toEqual([['adult', true]])
+			expect(state.reads(adult)).toEqual([])
+			expect(state.subscribers('adult')).toEqual([])
+			expect(state.pending()).toEqual(['adult'])
+			expect(state.drain().map((rule) => rule.id)).toEqual(['urgent', 'adult'])
+			expect(state.record(urgent, 'unmet')).toBe('unmet')
+			expect(state.outcome(urgent)).toBe('unmet')
+			expect(state.dirty(urgent)).toBe(false)
+			state.set('adult', true)
+			expect(state.has('adult')).toBe(true)
+			expect(state.field('adult')).toBe(true)
+			expect(state.pending()).toEqual([])
+			state.close('adult')
+			expect(state.closed('adult')).toBe(true)
+			state.mark('adult')
+			expect(state.marked('adult')).toBe(true)
+			state.refuse(adult, { cause: 'thrown', rule: 'adult', message: 'boom' })
+			expect(state.refusal(adult)?.cause).toBe('thrown')
+			expect(state.defects(adult)).toEqual([])
+			expect(state.supplied({ adult: false })).toEqual(['adult'])
+
+			const join = new DeductionJoin(
+				indexByArity([
+					createFact('f1', 'parent', ['alice', 'bob']),
+					createFact('f2', 'parent', ['bob', 'carol']),
+				]),
+			)
+			expect(join.count).toBe(2)
+			expect(join.add(createFact('f3', 'parent', ['carol', 'dana']))).toBe(2)
+			const chain = [
+				createFact('p1', 'parent', ['?x', '?y']),
+				createFact('p2', 'parent', ['?y', '?z']),
+			]
+			expect(join.resolve(chain)).toHaveLength(2)
+			expect(join.match(chain, 2).map((match) => match.facts.map((fact) => fact.id))).toEqual([
+				['f2', 'f3'],
+			])
+
+			const solved = new SymbolicState({ x: 2 })
+			solved.set('y', 4)
+			expect(solved.values).toEqual({ x: 2, y: 4 })
+
+			const rules = new BuilderCollection<ReturnType<typeof createRule>>('RuleDraft')
+			rules.seat([adult])
+			rules.append(urgent)
+			rules.prepend(createRule('seed', [], createAtom('seed', 'equals', true)))
+			rules.replace(
+				createRule('adult', [createAtom('age', 'from', 16)], createAtom('adult', 'equals', true)),
+			)
+			expect(rules.entry('urgent')?.priority).toBe(-1)
+			expect(rules.entries().map((rule) => rule.id)).toEqual(['seed', 'adult', 'urgent'])
+			expect(rules.remove('seed')).toBe(true)
+			rules.destroy()
+			expect(() => rules.entries()).toThrow('RuleDraft has been destroyed')
 		})
 
 		it('`§ The subject workspace` mutates fields with SubjectBuilder', () => {

@@ -7,14 +7,14 @@ import type {
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import { isArray } from '@orkestrel/contract'
-import { Collection } from './Collection.js'
+import { BuilderCollection } from './BuilderCollection.js'
 
 /**
  * Implements the {@link EquationManagerInterface} — a self-owning,
  * kind-free manager over a symbolic definition's `equations`.
  *
  * @remarks
- * Owns its `equations` as a private {@link Collection} — copy-on-write state
+ * Owns its `equations` as a private {@link BuilderCollection} — copy-on-write state
  * shared by composition with the other list managers — plus its own
  * {@link Emitter} over {@link EquationManagerEventMap}. Equation order is
  * load-bearing — equations solve strictly in order and each rounded solution
@@ -47,11 +47,12 @@ import { Collection } from './Collection.js'
  * ```
  */
 export class EquationManager implements EquationManagerInterface {
-	readonly #equations: Collection<Equation>
+	readonly #equations: BuilderCollection<Equation>
 	readonly #emitter: Emitter<EquationManagerEventMap>
 
 	constructor(options?: EquationManagerOptions) {
-		this.#equations = new Collection('EquationManager', options?.equations ?? [])
+		this.#equations = new BuilderCollection('EquationManager')
+		this.#equations.seat(options?.equations ?? [])
 		this.#emitter = new Emitter<EquationManagerEventMap>(options)
 	}
 
@@ -60,11 +61,11 @@ export class EquationManager implements EquationManagerInterface {
 	}
 
 	equation(id: string): Equation | undefined {
-		return this.#equations.item(id)
+		return this.#equations.entry(id)
 	}
 
 	equations(): readonly Equation[] {
-		return this.#equations.items()
+		return this.#equations.entries()
 	}
 
 	append(equation: Equation, target?: string): void {
@@ -90,7 +91,7 @@ export class EquationManager implements EquationManagerInterface {
 		if (idOrIds === undefined) {
 			// The snapshot is taken before the first removal, so the loop walks the
 			// collection as it stood when the call began.
-			for (const equation of this.#equations.items()) this.#removeOne(equation.id)
+			for (const equation of this.#equations.entries()) this.#removeOne(equation.id)
 			return
 		}
 		if (isArray<string>(idOrIds)) {

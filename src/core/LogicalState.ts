@@ -1,6 +1,24 @@
-import type { FieldPath } from '@orkestrel/contract'
-import type { Atom, CheckState, Expression, ReasonRefusal, Rule, Subject } from './types.js'
-import { isObject, resolveField } from '@orkestrel/contract'
+import type { FieldPath, OptionFieldsFor } from '@orkestrel/contract'
+import type {
+	Atom,
+	CheckState,
+	Expression,
+	LogicalStateInterface,
+	LogicalStateOptions,
+	ReasonRefusal,
+	Rule,
+	Subject,
+} from './types.js'
+import {
+	arrayOf,
+	defaultOption,
+	isBoolean,
+	isObject,
+	isString,
+	optionalOption,
+	resolveField,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { DEFAULT_PRIORITY } from './constants.js'
 import {
 	extractAtoms,
@@ -9,7 +27,7 @@ import {
 	scanCheck,
 	sortByPriority,
 } from './helpers.js'
-import { isComparable, isComparison, isLogicalOperator } from './validators.js'
+import { isComparable, isComparison, isLogicalOperator, isReasonRefusal } from './validators.js'
 
 /**
  * Stores the static rule topology, derived fields, closed keys, and dirty-rule
@@ -18,23 +36,25 @@ import { isComparable, isComparison, isLogicalOperator } from './validators.js'
  * @remarks
  * A conclusion key is one an enabled rule of the definition concludes. It holds a derived
  * value, or it is closed once every rule that could have concluded it settled without
- * firing, or it is still open and reads `unread`. A closed key a fired rule read is marked:
+ * firing, or it is still pending and reads `unread`. A closed key a fired rule read is marked:
  * deriving it afterwards would retract what that rule stood on. A rule that threw holds its
  * refusal, so it reads `unread` for the rest of the call and runs no further.
  *
- * Static topology (`ordered`, `atoms`, `conclusions`, `reads`, `subscribers`, `sorted`, `keys`,
- * concluded-key atom paths, and premise defects) can be shared from an immutable `template`
- * across calls, while per-call state (`fields`, `open`, `closed`, `marked`, `refusals`,
- * `outcomes`, and `dirty` rules) starts fresh for every evaluation.
+ * Static topology (`ordered`, `atoms`, `conclusions`, `reads`, `subscribers`, `concluders`,
+ * `keys`, concluded-key atom paths, and premise defects) can be shared from an immutable
+ * `template` across calls, while per-call state (`fields`, pending keys, `closed`, `marked`,
+ * `refusals`, `outcomes`, and `dirty` rules) starts fresh for every evaluation. Only a
+ * `LogicalState` holds that private topology, so a `template` of any other kind is refused
+ * at construction.
  */
-export class LogicalState {
+export class LogicalState implements LogicalStateInterface {
 	// Null-prototype, so a conclusion key literally named `__proto__` lands as own data.
 	readonly #fields: Record<string, unknown> = Object.create(null)
 	readonly #emptyRefusals: readonly ReasonRefusal[] = Object.freeze([])
 	readonly #emptyKeys: readonly string[] = Object.freeze([])
 	readonly #emptyAtoms: readonly Atom[] = Object.freeze([])
+	// Each list holds its key's concluding rules by ascending priority, authored order breaking ties.
 	readonly #concluders: ReadonlyMap<string, readonly Rule[]>
-	readonly #sortedConcluders: ReadonlyMap<string, readonly Rule[]>
 	readonly #keys: readonly string[]
 	readonly #rules: readonly Rule[]
 	readonly #ordered: readonly Rule[]
@@ -49,24 +69,29 @@ export class LogicalState {
 	readonly #concludedAtoms: ReadonlyArray<readonly [string, FieldPath]>
 	readonly #cachedDefects: ReadonlyMap<Rule, readonly ReasonRefusal[]> | undefined
 	readonly #defects = new Map<Rule, readonly ReasonRefusal[]>()
-	readonly #open: Set<string>
+	readonly #pending: Set<string>
 	readonly #closed = new Set<string>()
 	readonly #marked = new Set<string>()
 	readonly #refusals = new Map<Rule, ReasonRefusal>()
 	readonly #outcomes = new Map<Rule, CheckState>()
 	readonly #dirty: Set<Rule>
 
-	constructor(
-		rules: readonly Rule[],
-		options?: {
-			readonly template?: LogicalState
-			readonly empty?: boolean
-			readonly skipped?: readonly string[]
-			readonly refusals?: readonly ReasonRefusal[]
-		},
-	) {
-		const template = options?.template
-		if (template !== undefined) {
+	constructor(rules: readonly Rule[], options?: LogicalStateOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				// The brand check admits only a `LogicalState`, the one kind that holds the private topology.
+				template: optionalOption(
+					(value): value is LogicalStateInterface => isObject(value) && #rules in value,
+				),
+				empty: defaultOption(isBoolean, false),
+				skipped: defaultOption(arrayOf(isString), []),
+				refusals: defaultOption(arrayOf(isReasonRefusal), this.#emptyRefusals),
+			} satisfies OptionFieldsFor<LogicalStateOptions>,
+			{ door: 'LogicalState' },
+		)
+		const template = resolved.template
+		if (template !== undefined && #rules in template) {
 			this.#rules = template.#rules
 			this.#ordered = template.#ordered
 			this.#empty = template.#empty
@@ -74,7 +99,6 @@ export class LogicalState {
 			this.#planRefusals = template.#planRefusals
 			this.#positions = template.#positions
 			this.#concluders = template.#concluders
-			this.#sortedConcluders = template.#sortedConcluders
 			this.#keys = template.#keys
 			this.#atoms = template.#atoms
 			this.#conclusions = template.#conclusions
@@ -82,16 +106,16 @@ export class LogicalState {
 			this.#subscribers = template.#subscribers
 			this.#concludedAtoms = template.#concludedAtoms
 			this.#cachedDefects = template.#cachedDefects ?? template.#defects
-			this.#open = new Set(this.#keys)
+			this.#pending = new Set(this.#keys)
 			this.#dirty = new Set(this.#ordered)
 			return
 		}
 
 		this.#rules = rules
 		this.#ordered = this.#orderRules(rules)
-		this.#empty = options?.empty ?? false
-		this.#skipped = options?.skipped ?? this.#emptyKeys
-		this.#planRefusals = options?.refusals ?? this.#emptyRefusals
+		this.#empty = resolved.empty
+		this.#skipped = resolved.skipped
+		this.#planRefusals = resolved.refusals
 		this.#positions = undefined
 		const concluders = new Map<string, Rule[]>()
 		const atoms = new Map<Rule, readonly Atom[]>()
@@ -127,11 +151,11 @@ export class LogicalState {
 					: this.#collectAtoms(premises),
 			)
 		}
-		const sorted = new Map<string, readonly Rule[]>()
+		const ranked = new Map<string, readonly Rule[]>()
 		const keys: string[] = []
 		for (const [key, list] of concluders) {
 			keys.push(key)
-			sorted.set(key, list.length <= 1 ? list : this.#orderRules(list))
+			ranked.set(key, list.length <= 1 ? list : this.#orderRules(list))
 		}
 		const reads = new Map<Rule, readonly string[]>()
 		const subscribers = new Map<string, Rule[]>()
@@ -174,8 +198,7 @@ export class LogicalState {
 			}
 			reads.set(rule, readKeys.length === 0 ? this.#emptyKeys : readKeys)
 		}
-		this.#concluders = concluders
-		this.#sortedConcluders = sorted
+		this.#concluders = ranked
 		this.#keys = keys
 		this.#atoms = atoms
 		this.#conclusions = conclusions
@@ -183,7 +206,7 @@ export class LogicalState {
 		this.#subscribers = subscribers
 		this.#concludedAtoms = this.#indexConcludedAtoms(rules, atoms, concluders)
 		this.#cachedDefects = undefined
-		this.#open = new Set(this.#keys)
+		this.#pending = new Set(this.#keys)
 		this.#dirty = new Set(this.#ordered)
 	}
 
@@ -231,10 +254,6 @@ export class LogicalState {
 		return this.#subscribers.get(key) ?? []
 	}
 
-	sorted(key: string): readonly Rule[] {
-		return this.#sortedConcluders.get(key) ?? []
-	}
-
 	concluders(key: string): readonly Rule[] {
 		return this.#concluders.get(key) ?? []
 	}
@@ -243,8 +262,8 @@ export class LogicalState {
 		return this.#concluders.has(key)
 	}
 
-	open(): readonly string[] {
-		return [...this.#open]
+	pending(): readonly string[] {
+		return [...this.#pending]
 	}
 
 	has(key: string): boolean {
@@ -257,7 +276,7 @@ export class LogicalState {
 
 	set(key: string, value: unknown): void {
 		this.#closed.delete(key)
-		this.#open.delete(key)
+		this.#pending.delete(key)
 		this.#fields[key] = value
 		this.#wake(key)
 	}
@@ -268,7 +287,7 @@ export class LogicalState {
 
 	close(key: string): void {
 		if (this.#closed.has(key)) return
-		this.#open.delete(key)
+		this.#pending.delete(key)
 		this.#closed.add(key)
 		this.#wake(key)
 	}

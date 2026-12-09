@@ -8,6 +8,7 @@ import type {
 	Expression,
 	LogicalDefinition,
 	LogicalReasonerOptions,
+	LogicalStateInterface,
 	Reasoning,
 	ReasonRefusal,
 	ReasonResult,
@@ -131,7 +132,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	readonly #door = new SubjectDoor()
 	readonly #frozen = new WeakSet<object>()
 	readonly #validations = new WeakMap<Definition, ReasonValidationResult>()
-	readonly #plans = new WeakMap<LogicalDefinition, LogicalState | false>()
+	readonly #plans = new WeakMap<LogicalDefinition, LogicalStateInterface | false>()
 
 	constructor(options?: LogicalReasonerOptions) {
 		const resolved = resolveOptions(
@@ -156,10 +157,12 @@ export class LogicalReasoner implements ReasonerInterface {
 		return 'logical'
 	}
 
+	/** Reports whether the definition's `reasoning` equals `logical`. */
 	supports(definition: Definition): boolean {
 		return definition.reasoning === 'logical'
 	}
 
+	/** Reports a definition's structural errors and soft warnings, evaluating nothing. */
 	validate(definition: Definition): ReasonValidationResult {
 		if (!isObject(definition) || definition.reasoning !== 'logical') {
 			return { valid: false, errors: [describeMismatch('logical', definition)], warnings: [] }
@@ -229,6 +232,10 @@ export class LogicalReasoner implements ReasonerInterface {
 		return { valid: errors.length === 0, errors, warnings: scan.warnings }
 	}
 
+	/**
+	 * Evaluates one subject against a definition, throwing only `MISMATCH` for a wrong reasoning — a
+	 * malformed definition yields a failure result.
+	 */
 	reason(subject: Subject, definition: Definition): ReasonResult {
 		if (definition.reasoning !== 'logical') {
 			throw new ReasonError(
@@ -292,7 +299,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		return frozen
 	}
 
-	#plan(definition: LogicalDefinition): LogicalState | false {
+	#plan(definition: LogicalDefinition): LogicalStateInterface | false {
 		const cached = this.#plans.get(definition)
 		if (cached !== undefined) return cached
 		if (!isRunnableDefinition(definition)) {
@@ -312,7 +319,11 @@ export class LogicalReasoner implements ReasonerInterface {
 		return template
 	}
 
-	#applyPlan(plan: LogicalState, trace: string[], refusals: ReasonRefusal[]): readonly Rule[] {
+	#applyPlan(
+		plan: LogicalStateInterface,
+		trace: string[],
+		refusals: ReasonRefusal[],
+	): readonly Rule[] {
 		if (plan.empty) {
 			if (this.#trace) trace.push('No rules defined')
 			refusals.push({ cause: 'definition' })
@@ -516,7 +527,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	#chain(
 		definition: LogicalDefinition,
 		subject: Subject,
-		state: LogicalState,
+		state: LogicalStateInterface,
 		trace: string[],
 		refusals: ReasonRefusal[],
 	): void {
@@ -536,7 +547,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	// first; a refusal ends the walk too.
 	#settle(
 		subject: Subject,
-		state: LogicalState,
+		state: LogicalStateInterface,
 		trace: string[],
 		refusals: ReasonRefusal[],
 		pass: number,
@@ -581,7 +592,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		return this.#settle(subject, state, trace, refusals, pass + 1, depth)
 	}
 
-	#markClosedReads(rule: Rule, state: LogicalState): void {
+	#markClosedReads(rule: Rule, state: LogicalStateInterface): void {
 		for (const key of state.reads(rule)) {
 			if (state.closed(key)) state.mark(key)
 		}
@@ -591,7 +602,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	// read as closed both refuse, because either would retract what is already settled.
 	#derive(
 		rule: Rule,
-		state: LogicalState,
+		state: LogicalStateInterface,
 		trace: string[] | undefined,
 		refusals: ReasonRefusal[],
 		place: string,
@@ -613,26 +624,30 @@ export class LogicalReasoner implements ReasonerInterface {
 		}
 	}
 
-	// Closes every open key whose concluding rules have all settled unmet. Runs only once nothing
+	// Closes every pending key whose concluding rules have all settled unmet. Runs only once nothing
 	// fires, and the caller fires again after it, since closing a key can make a rule met. When
 	// nothing settles and nothing waits on a real input, what remains only waits on itself, and
 	// it closes too. True if anything closed.
-	#close(subject: Subject, state: LogicalState): boolean {
-		const open = state.open()
-		if (open.length === 0) return false
-		const settled = open.filter((key) =>
+	#close(subject: Subject, state: LogicalStateInterface): boolean {
+		const pending = state.pending()
+		if (pending.length === 0) return false
+		const settled = pending.filter((key) =>
 			state.concluders(key).every((rule) => state.outcome(rule) === 'unmet'),
 		)
-		const closing = settled.length > 0 ? settled : this.#findFreeKeys(open, subject, state)
+		const closing = settled.length > 0 ? settled : this.#findFreeKeys(pending, subject, state)
 		for (const key of closing) state.close(key)
 		return closing.length > 0
 	}
 
 	// An unread rule is blocked when it reads something no closing can supply: an input, a closed
 	// key an ordering cannot use, a malformed atom. Blocking spreads to the rules that read what
-	// a blocked rule concludes. An open key no blocked rule concludes is free to close once all
+	// a blocked rule concludes. A pending key no blocked rule concludes is free to close once all
 	// it waits on waits on it too, so a cycle closes alone and what reads it settles afterwards.
-	#findFreeKeys(open: readonly string[], subject: Subject, state: LogicalState): readonly string[] {
+	#findFreeKeys(
+		pending: readonly string[],
+		subject: Subject,
+		state: LogicalStateInterface,
+	): readonly string[] {
 		const unread = state.ordered.filter((rule) => state.outcome(rule) === 'unread')
 		const held = new Map<Rule, readonly Check[]>()
 		const unreadReaders = new Map<string, Rule[]>()
@@ -643,7 +658,7 @@ export class LogicalReasoner implements ReasonerInterface {
 					? rule.premises.flatMap((premise) => this.#findUnreadChecks(premise, subject, state))
 					: []
 			held.set(rule, checks)
-			if (checks.length === 0 || checks.some((check) => !this.#isOpen(check, state))) {
+			if (checks.length === 0 || checks.some((check) => !this.#isPending(check, state))) {
 				blocked.add(rule)
 			}
 			for (const check of checks) {
@@ -658,7 +673,9 @@ export class LogicalReasoner implements ReasonerInterface {
 				for (const reader of unreadReaders.get(key) ?? []) blocked.add(reader)
 			}
 		}
-		const unblocked = open.filter((key) => !state.concluders(key).some((rule) => blocked.has(rule)))
+		const unblocked = pending.filter(
+			(key) => !state.concluders(key).some((rule) => blocked.has(rule)),
+		)
 		if (unblocked.length === 0) return []
 		const waits = unread.flatMap((rule) =>
 			state
@@ -682,7 +699,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		})
 	}
 
-	#isOpen(check: Check, state: LogicalState): boolean {
+	#isPending(check: Check, state: LogicalStateInterface): boolean {
 		const key = formatField(check.field)
 		return state.concludes(key) && !state.has(key) && !state.closed(key)
 	}
@@ -694,7 +711,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		rules: readonly Rule[],
 		subject: Subject,
 		trace: string[],
-		template?: LogicalState,
+		template?: LogicalStateInterface,
 	): void {
 		const depth = definition.depth ?? DEFAULT_DEPTH
 		const proved = attempt(() => {
@@ -712,7 +729,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		depth: number,
 		proofs: Map<Rule, CheckState>,
 		subject: Subject,
-		state: LogicalState,
+		state: LogicalStateInterface,
 		trace: string[],
 		maxDepth: number,
 	): CheckState {
@@ -742,7 +759,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		depth: number,
 		proofs: Map<Rule, CheckState>,
 		subject: Subject,
-		state: LogicalState,
+		state: LogicalStateInterface,
 		trace: string[],
 		maxDepth: number,
 	): CheckState {
@@ -763,7 +780,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		}
 		const outcomes: CheckState[] = []
 		// Priority selects the first establishing candidate the proof trace records, independently of the answer.
-		for (const candidate of state.sorted(key)) {
+		for (const candidate of state.concluders(key)) {
 			const outcome = this.#proveRule(candidate, depth, proofs, subject, state, trace, maxDepth)
 			// Matched by field alone: the goal re-reads what the candidate actually concluded.
 			if (outcome === 'met') return this.#readCheck(check, subject, state).state
@@ -772,13 +789,13 @@ export class LogicalReasoner implements ReasonerInterface {
 		return outcomes.includes('unread') ? 'unread' : readClosedState(check.operator)
 	}
 
-	#readCheck(check: Check, subject: Subject, state: LogicalState): CheckResult {
+	#readCheck(check: Check, subject: Subject, state: LogicalStateInterface): CheckResult {
 		return this.#consult(check, subject, state) ?? { check, state: 'unread', actual: undefined }
 	}
 
 	// Reads one check as a result this package owns, or `undefined` when the evaluator answered
 	// one with no state.
-	#consult(check: Check, subject: Subject, state: LogicalState): CheckResult | undefined {
+	#consult(check: Check, subject: Subject, state: LogicalStateInterface): CheckResult | undefined {
 		const key = typeof check.field === 'string' ? check.field : formatField(check.field)
 		const concluded = state.concludes(key)
 		if (concluded && !state.has(key)) {
@@ -798,7 +815,7 @@ export class LogicalReasoner implements ReasonerInterface {
 			: undefined
 	}
 
-	#consultState(check: Check, subject: Subject, state: LogicalState): CheckState {
+	#consultState(check: Check, subject: Subject, state: LogicalStateInterface): CheckState {
 		const key = typeof check.field === 'string' ? check.field : formatField(check.field)
 		const concluded = state.concludes(key)
 		if (concluded && !state.has(key)) {
@@ -815,7 +832,11 @@ export class LogicalReasoner implements ReasonerInterface {
 		return isCheckState(read) ? read : 'unread'
 	}
 
-	#evaluateExpression(expression: Expression, subject: Subject, state: LogicalState): CheckState {
+	#evaluateExpression(
+		expression: Expression,
+		subject: Subject,
+		state: LogicalStateInterface,
+	): CheckState {
 		if (expression.form === 'atom') return this.#consultState(expression.check, subject, state)
 		const operands = expression.operands
 		const states: CheckState[] = []
@@ -828,7 +849,7 @@ export class LogicalReasoner implements ReasonerInterface {
 
 	// The backstop: a rule that passed its guard and still threw holds its refusal and reads
 	// unread, so the rules beside it answer.
-	#evaluateRule(rule: Rule, subject: Subject, state: LogicalState): CheckState {
+	#evaluateRule(rule: Rule, subject: Subject, state: LogicalStateInterface): CheckState {
 		if (state.refusal(rule) !== undefined) {
 			return state.record(rule, 'unread')
 		}
@@ -849,7 +870,7 @@ export class LogicalReasoner implements ReasonerInterface {
 		}
 	}
 
-	#buildRuleResult(rule: Rule, subject: Subject, state: LogicalState): RuleResult {
+	#buildRuleResult(rule: Rule, subject: Subject, state: LogicalStateInterface): RuleResult {
 		if (state.refusal(rule) !== undefined) {
 			const unread = rule.premises.map((): CheckState => 'unread')
 			return { id: rule.id, state: 'unread', premises: unread, checks: [] }
@@ -895,7 +916,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	#findUnreadChecks(
 		expression: Expression,
 		subject: Subject,
-		state: LogicalState,
+		state: LogicalStateInterface,
 	): readonly Check[] {
 		if (this.#evaluateExpression(expression, subject, state) !== 'unread') return []
 		if (expression.form === 'atom') return [expression.check]
@@ -910,7 +931,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	#collectFaults(
 		rules: readonly Rule[],
 		subject: Subject,
-		state: LogicalState,
+		state: LogicalStateInterface,
 		refusals: ReasonRefusal[],
 	): readonly AuditFault[] {
 		const faults: AuditFault[] = []

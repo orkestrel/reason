@@ -1,10 +1,46 @@
 import type { Fact } from '@src/core'
-import { createFact, indexByArity } from '@src/core'
-import { DeductionJoin } from '../../../src/core/DeductionJoin.js'
+import { DeductionJoin, createFact, indexByArity } from '@src/core'
+import { isContractError } from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
-import { createRecorder } from '@orkestrel/test'
+import { captureError, createRecorder } from '@orkestrel/test'
 
 describe('DeductionJoin', () => {
+	it('writes each newly registered object id into the identities table it was given', () => {
+		const identities = new Map<object, number>()
+		const marker = { label: 'ada' }
+		const join = new DeductionJoin(new Map(), { identities })
+		join.add(createFact('a', 'owns', [marker, 'x']))
+		expect(identities.size).toBe(0)
+		expect(join.resolve([createFact('p', 'owns', [marker, '?what'])])).toEqual([{ '?what': 'x' }])
+		expect(identities.has(marker)).toBe(true)
+		const shared = new DeductionJoin(new Map(), { identities })
+		shared.add(createFact('b', 'owns', [marker, 'y']))
+		expect(shared.resolve([createFact('p', 'owns', [marker, '?what'])])).toEqual([{ '?what': 'y' }])
+		expect(identities.size).toBe(1)
+	})
+
+	it('refuses an identities option that is not a Map', () => {
+		for (const identities of [new WeakMap(), [], 'table', 3]) {
+			const refused = captureError(() =>
+				Reflect.construct(DeductionJoin, [new Map(), { identities }]),
+			)
+			expect(isContractError(refused)).toBe(true)
+			expect(isContractError(refused) ? refused.message : undefined).toContain(
+				'DeductionJoin: identities must be',
+			)
+		}
+		const unknown = captureError(() =>
+			Reflect.construct(DeductionJoin, [new Map(), { identity: new Map() }]),
+		)
+		expect(isContractError(unknown)).toBe(true)
+		expect(isContractError(unknown) ? unknown.message : undefined).toContain(
+			'DeductionJoin: unknown option "identity"',
+		)
+		expect(Reflect.construct(DeductionJoin, [new Map(), { identities: undefined }])).toBeInstanceOf(
+			DeductionJoin,
+		)
+	})
+
 	it('joins consistent bindings in fact order and starts each resolution from empty bindings', () => {
 		const join = new DeductionJoin(
 			indexByArity([

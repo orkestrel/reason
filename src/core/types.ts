@@ -745,7 +745,7 @@ export interface DeductiveResult {
 	readonly defaulted: readonly FieldPath[]
 }
 
-/** Represents one indexed fact alongside its insertion order in a {@link DeductionJoin}. */
+/** Represents one indexed fact alongside its insertion order in a {@link DeductionJoinInterface}. */
 export interface DeductionEntry {
 	readonly fact: Fact
 	readonly order: number
@@ -759,10 +759,54 @@ export interface DeductionRange {
 	readonly count: number
 }
 
-/** Represents one bound premise match returned by {@link DeductionJoin.match}. */
+/** Represents one bound premise match returned by {@link DeductionJoinInterface.match}. */
 export interface DeductionMatch {
 	readonly bindings: Readonly<Record<string, unknown>>
 	readonly facts: readonly Fact[]
+}
+
+/**
+ * Configures the `DeductionJoin` constructor.
+ *
+ * @remarks
+ * `identities` — the object-identity table that keys object terms in the position buckets,
+ * shared across joins so one object keeps one identity. The join writes the id of each newly
+ * registered object into this `Map`. Default: a fresh empty table.
+ */
+export interface DeductionJoinOptions {
+	readonly identities?: Map<object, number>
+}
+
+/**
+ * Joins premise bindings against a predicate-and-arity fact index.
+ *
+ * @remarks
+ * Facts keep their insertion order, which is the order every match sorts by. A premise is
+ * matched under the bindings the premises before it made, so a `?` string a fact holds stays
+ * a constant after a variable binds it. The join is the deductive reasoner's per-call index;
+ * it is never shared across calls.
+ */
+export interface DeductionJoinInterface {
+	/** Holds how many facts the join indexes. */
+	readonly count: number
+	/**
+	 * Indexes one fact after the facts already held and returns its insertion order.
+	 */
+	add(fact: Fact): number
+	/**
+	 * Returns the bindings under which every premise matches indexed facts, in insertion order;
+	 * no premise yields one empty binding set, and a premise nothing matches yields none.
+	 */
+	resolve(premises: readonly Fact[]): ReadonlyArray<Readonly<Record<string, unknown>>>
+	/**
+	 * Returns each premise match among the first `limit` facts that rests on at least one fact at
+	 * or after `watermark`, with the facts it matched.
+	 *
+	 * @remarks
+	 * A `watermark` below zero (the default, `-1`) matches every fact; `limit` defaults to
+	 * every fact the join holds. A `limit` at or below a non-negative `watermark` matches nothing.
+	 */
+	match(premises: readonly Fact[], watermark?: number, limit?: number): readonly DeductionMatch[]
 }
 
 /** Represents any reasoning result, discriminated by `reasoning`. */
@@ -1008,6 +1052,159 @@ export interface AggregatorInterface {
 }
 
 /**
+ * Configures the `LogicalState` constructor.
+ *
+ * @remarks
+ * `template` — a state whose static rule topology (ordered rules, atoms, conclusions, reads,
+ * subscribers, and concluders) this one shares instead of recomputing; per-call state still
+ * starts fresh. `empty` — whether the definition held no enabled rules. `skipped` — the ids of
+ * the rules left out of the plan. `refusals` — the refusals the plan itself carries. When
+ * `template` is set, the positional `rules` argument is ignored alongside `empty`, `skipped`,
+ * and `refusals`. Default: derived from the rules.
+ */
+export interface LogicalStateOptions {
+	readonly template?: LogicalStateInterface
+	readonly empty?: boolean
+	readonly skipped?: readonly string[]
+	readonly refusals?: readonly ReasonRefusal[]
+}
+
+/**
+ * Stores the static rule topology, derived fields, closed keys, and dirty-rule wakeup state
+ * of one logical reasoning call.
+ *
+ * @remarks
+ * A conclusion key is one an enabled rule of the definition concludes. It holds a derived
+ * value, or it is closed once every rule that could have concluded it settled without
+ * firing, or it is still pending and reads `unread`. A closed key a fired rule read is marked:
+ * deriving it afterwards would retract what that rule stood on. A rule that threw holds its
+ * refusal, so it reads `unread` for the rest of the call and runs no further. The topology
+ * accessors are pure reads shareable across calls; the rest is per-call state.
+ */
+export interface LogicalStateInterface {
+	/** Holds the fields derived so far, keyed by conclusion key. */
+	readonly fields: Subject
+	/** Lists every key a rule concludes. */
+	readonly keys: readonly string[]
+	/** Lists the rules the state was built over, in the order given. */
+	readonly rules: readonly Rule[]
+	/** Lists the rules ordered by ascending priority, authored order breaking ties. */
+	readonly ordered: readonly Rule[]
+	/** True when the definition held no enabled rules; false otherwise. */
+	readonly empty: boolean
+	/** Lists the ids of the rules the plan left out. */
+	readonly skipped: readonly string[]
+	/** Lists the refusals the plan itself carries. */
+	readonly refusals: readonly ReasonRefusal[]
+	/**
+	 * Lists the atoms a rule reads.
+	 */
+	atoms(rule: Rule): readonly Atom[]
+	/**
+	 * Lists the key-and-value pairs a rule concludes.
+	 */
+	conclusions(rule: Rule): ReadonlyArray<readonly [string, unknown]>
+	/**
+	 * Lists the keys a rule reads.
+	 */
+	reads(rule: Rule): readonly string[]
+	/**
+	 * Lists the rules that read a key.
+	 */
+	subscribers(key: string): readonly Rule[]
+	/**
+	 * Lists the rules that conclude a key, ordered by ascending priority, authored order
+	 * breaking ties.
+	 */
+	concluders(key: string): readonly Rule[]
+	/**
+	 * Reports whether any rule concludes a key.
+	 */
+	concludes(key: string): boolean
+	/**
+	 * Lists the conclusion keys still pending — neither derived nor closed.
+	 */
+	pending(): readonly string[]
+	/**
+	 * Reports whether a key holds a derived value.
+	 */
+	has(key: string): boolean
+	/**
+	 * Returns the value a key holds, or `undefined` when it holds none.
+	 */
+	field(key: string): unknown
+	/**
+	 * Derives a key's value, which leaves it neither pending nor closed, and wakes the rules that
+	 * read it.
+	 */
+	set(key: string, value: unknown): void
+	/**
+	 * Reports whether a key is closed.
+	 */
+	closed(key: string): boolean
+	/**
+	 * Closes a key and wakes the rules that read it; closing a closed key does nothing.
+	 */
+	close(key: string): void
+	/**
+	 * Reports whether a fired rule read a key while it was closed.
+	 */
+	marked(key: string): boolean
+	/**
+	 * Marks a closed key a fired rule read.
+	 */
+	mark(key: string): void
+	/**
+	 * Returns the refusal a rule threw, or `undefined` when it holds none.
+	 */
+	refusal(rule: Rule): ReasonRefusal | undefined
+	/**
+	 * Holds the refusal a rule threw.
+	 */
+	refuse(rule: Rule, refusal: ReasonRefusal): void
+	/**
+	 * Returns the state a rule settled on, or `undefined` when it has not settled.
+	 */
+	outcome(rule: Rule): CheckState | undefined
+	/**
+	 * Holds the state a rule settled on, clears the rule's dirty mark, and returns the state.
+	 */
+	record(rule: Rule, state: CheckState): CheckState
+	/**
+	 * Reports whether a rule still awaits evaluation.
+	 */
+	dirty(rule: Rule): boolean
+	/**
+	 * Returns the rules awaiting evaluation in priority order and clears them.
+	 */
+	drain(): readonly Rule[]
+	/**
+	 * Lists the premise defects a rule carries, computed once per rule.
+	 */
+	defects(rule: Rule): readonly ReasonRefusal[]
+	/**
+	 * Lists the conclusion keys a subject already holds, each once.
+	 */
+	supplied(subject: Subject): readonly string[]
+}
+
+/**
+ * Stores numeric bindings for one symbolic reasoning call.
+ *
+ * @remarks
+ * Built over its seed values alone: the bindings are copied at construction, so writes never
+ * reach the caller's record.
+ */
+export interface SymbolicStateInterface {
+	/** Holds the bindings, keyed by variable name. */
+	readonly values: Readonly<Record<string, number>>
+	/**
+	 * Binds a variable to a number, replacing any earlier binding.
+	 */
+	set(name: string, value: number): void
+}
+
+/**
  * Declares a reasoning strategy adapter — one per {@link Reasoning}.
  *
  * @remarks
@@ -1175,6 +1372,54 @@ export interface ReasonInterface {
 // `ReasonError('DESTROYED', …)`. `seat` is the owning builder's bulk re-seat
 // channel (used by `merge`) — it replaces the whole collection in one silent
 // call (no per-element events).
+
+/**
+ * Holds the id-keyed collection state the `DefinitionBuilder`'s list managers share.
+ *
+ * @remarks
+ * Held by composition, never inherited: each manager keeps one in a `#` field and exposes only
+ * the members its own interface declares. It owns the collection as copy-on-write state and
+ * emits nothing — the owning manager emits, after the mutation. `destroy()` is idempotent;
+ * every other call after it throws `ReasonError('DESTROYED', …)` naming the owner.
+ *
+ * @typeParam T - An id-carrying element type
+ */
+export interface BuilderCollectionInterface<T extends { readonly id: string }> {
+	/**
+	 * Returns the one entry carrying an id, or `undefined` when none does.
+	 */
+	entry(id: string): T | undefined
+	/**
+	 * Lists every entry in order.
+	 */
+	entries(): readonly T[]
+	/**
+	 * Replaces the whole collection in one silent assignment.
+	 */
+	seat(entries: readonly T[]): void
+	/**
+	 * Inserts an entry at the end, or after `target`, removing a same-id entry first; a
+	 * `target` naming no entry throws `TARGET`.
+	 */
+	append(entry: T, target?: string): void
+	/**
+	 * Inserts an entry at the start, or before `target`, removing a same-id entry first; a
+	 * `target` naming no entry throws `TARGET`.
+	 */
+	prepend(entry: T, target?: string): void
+	/**
+	 * Swaps a same-id entry in place, appending it when the collection carries none.
+	 */
+	replace(entry: T): void
+	/**
+	 * Removes the entry carrying an id and reports whether one was there.
+	 */
+	remove(id: string): boolean
+	/**
+	 * Tears the collection down idempotently; every other call after it throws `DESTROYED`.
+	 */
+	destroy(): void
+}
 
 /**
  * Declares the {@link DefinitionBuilderInterface} manager over a quantitative

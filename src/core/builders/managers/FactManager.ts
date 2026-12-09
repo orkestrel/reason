@@ -7,14 +7,14 @@ import type {
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import { isArray } from '@orkestrel/contract'
-import { Collection } from './Collection.js'
+import { BuilderCollection } from './BuilderCollection.js'
 
 /**
  * Implements the {@link FactManagerInterface} — a self-owning, kind-free
  * manager over a deductive definition's `facts`.
  *
  * @remarks
- * Owns its `facts` as a private {@link Collection} — copy-on-write state shared
+ * Owns its `facts` as a private {@link BuilderCollection} — copy-on-write state shared
  * by composition with the other list managers — plus its own {@link Emitter}
  * over {@link FactManagerEventMap}. `Fact.id` is an authoring label — the
  * runtime content-dedups facts by predicate+arity+terms, independently of this
@@ -42,11 +42,12 @@ import { Collection } from './Collection.js'
  * ```
  */
 export class FactManager implements FactManagerInterface {
-	readonly #facts: Collection<Fact>
+	readonly #facts: BuilderCollection<Fact>
 	readonly #emitter: Emitter<FactManagerEventMap>
 
 	constructor(options?: FactManagerOptions) {
-		this.#facts = new Collection('FactManager', options?.facts ?? [])
+		this.#facts = new BuilderCollection('FactManager')
+		this.#facts.seat(options?.facts ?? [])
 		this.#emitter = new Emitter<FactManagerEventMap>(options)
 	}
 
@@ -55,11 +56,11 @@ export class FactManager implements FactManagerInterface {
 	}
 
 	fact(id: string): Fact | undefined {
-		return this.#facts.item(id)
+		return this.#facts.entry(id)
 	}
 
 	facts(): readonly Fact[] {
-		return this.#facts.items()
+		return this.#facts.entries()
 	}
 
 	append(fact: Fact, target?: string): void {
@@ -85,7 +86,7 @@ export class FactManager implements FactManagerInterface {
 		if (idOrIds === undefined) {
 			// The snapshot is taken before the first removal, so the loop walks the
 			// collection as it stood when the call began.
-			for (const fact of this.#facts.items()) this.#removeOne(fact.id)
+			for (const fact of this.#facts.entries()) this.#removeOne(fact.id)
 			return
 		}
 		if (isArray<string>(idOrIds)) {

@@ -7,14 +7,14 @@ import type {
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import { isArray } from '@orkestrel/contract'
-import { Collection } from './Collection.js'
+import { BuilderCollection } from './BuilderCollection.js'
 
 /**
  * Implements the {@link RuleManagerInterface} — a self-owning, kind-free
  * manager over a logical definition's `rules`.
  *
  * @remarks
- * Owns its `rules` as a private {@link Collection} — copy-on-write state shared
+ * Owns its `rules` as a private {@link BuilderCollection} — copy-on-write state shared
  * by composition with the other list managers — plus its own {@link Emitter}
  * over {@link RuleManagerEventMap}. Rule order is load-bearing — the forward
  * conclusion is the last declared non-disabled rule, so `append` without a
@@ -45,11 +45,12 @@ import { Collection } from './Collection.js'
  * ```
  */
 export class RuleManager implements RuleManagerInterface {
-	readonly #rules: Collection<Rule>
+	readonly #rules: BuilderCollection<Rule>
 	readonly #emitter: Emitter<RuleManagerEventMap>
 
 	constructor(options?: RuleManagerOptions) {
-		this.#rules = new Collection('RuleManager', options?.rules ?? [])
+		this.#rules = new BuilderCollection('RuleManager')
+		this.#rules.seat(options?.rules ?? [])
 		this.#emitter = new Emitter<RuleManagerEventMap>(options)
 	}
 
@@ -58,11 +59,11 @@ export class RuleManager implements RuleManagerInterface {
 	}
 
 	rule(id: string): Rule | undefined {
-		return this.#rules.item(id)
+		return this.#rules.entry(id)
 	}
 
 	rules(): readonly Rule[] {
-		return this.#rules.items()
+		return this.#rules.entries()
 	}
 
 	append(rule: Rule, target?: string): void {
@@ -88,7 +89,7 @@ export class RuleManager implements RuleManagerInterface {
 		if (idOrIds === undefined) {
 			// The snapshot is taken before the first removal, so the loop walks the
 			// collection as it stood when the call began.
-			for (const rule of this.#rules.items()) this.#removeOne(rule.id)
+			for (const rule of this.#rules.entries()) this.#removeOne(rule.id)
 			return
 		}
 		if (isArray<string>(idOrIds)) {

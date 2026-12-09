@@ -1,12 +1,21 @@
-import type { DeductionEntry, DeductionMatch, DeductionRange, Fact } from './types.js'
-import { isString } from '@orkestrel/contract'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type {
+	DeductionEntry,
+	DeductionJoinInterface,
+	DeductionJoinOptions,
+	DeductionMatch,
+	DeductionRange,
+	Fact,
+} from './types.js'
+import { isString, lazyOption, resolveOptionFields } from '@orkestrel/contract'
 import { factToArityKey, matchFacts, termToKey } from './helpers.js'
 
 /**
  * Joins premise bindings against a predicate-and-arity fact index with per-position hash buckets.
  *
  * @remarks
- * Maintains `(predicate+arity)` buckets beside lazy per-position `(pos + '\0' + termKey)` hash
+ * Writes the id of each object it newly registers into the `identities` table of its options,
+ * which the caller may share across joins so one object keeps one identity. Maintains `(predicate+arity)` buckets beside lazy per-position `(pos + '\0' + termKey)` hash
  * buckets, selects the tightest constrained premise first during multi-premise joins, verifies
  * every candidate with `matchFacts` (`equalValues` SameValueZero equality), re-binds surviving
  * tuples in authored premise order so first-bound `-0`/`+0` signs win canonically, and sorts
@@ -14,14 +23,25 @@ import { factToArityKey, matchFacts, termToKey } from './helpers.js'
  * under the bindings the premises before it made, and never instantiated first, so a `?` string
  * a fact holds stays a constant after a variable binds it.
  */
-export class DeductionJoin {
+export class DeductionJoin implements DeductionJoinInterface {
 	readonly #identities: Map<object, number>
 	readonly #buckets = new Map<string, DeductionEntry[]>()
 	readonly #positions = new Map<string, Map<string, DeductionEntry[]>>()
 	readonly #facts: Fact[] = []
 
-	constructor(index: ReadonlyMap<string, readonly Fact[]>, identities?: Map<object, number>) {
-		this.#identities = identities ?? new Map<object, number>()
+	constructor(index: ReadonlyMap<string, readonly Fact[]>, options?: DeductionJoinOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				// A guard that narrows to `ReadonlyMap` would refuse a table the join must write to.
+				identities: lazyOption(
+					(value): value is Map<object, number> => value instanceof Map,
+					() => new Map<object, number>(),
+				),
+			} satisfies OptionFieldsFor<DeductionJoinOptions>,
+			{ door: 'DeductionJoin' },
+		)
+		this.#identities = resolved.identities
 		for (const [arityKey, seed] of index) {
 			if (seed.length === 0) continue
 			const bucket: DeductionEntry[] = []

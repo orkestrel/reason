@@ -7,14 +7,14 @@ import type {
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import { isArray } from '@orkestrel/contract'
-import { Collection } from './Collection.js'
+import { BuilderCollection } from './BuilderCollection.js'
 
 /**
  * Implements the {@link GroupManagerInterface} — a self-owning, kind-free
  * manager over a quantitative definition's `groups`.
  *
  * @remarks
- * Owns its `groups` as a private {@link Collection} — copy-on-write state
+ * Owns its `groups` as a private {@link BuilderCollection} — copy-on-write state
  * shared by composition with the other list managers — plus its own
  * {@link Emitter} over {@link GroupManagerEventMap}. Every write verb delegates
  * to the collection, then emits (the affected group id) after the mutation.
@@ -42,11 +42,12 @@ import { Collection } from './Collection.js'
  * ```
  */
 export class GroupManager implements GroupManagerInterface {
-	readonly #groups: Collection<FactorGroup>
+	readonly #groups: BuilderCollection<FactorGroup>
 	readonly #emitter: Emitter<GroupManagerEventMap>
 
 	constructor(options?: GroupManagerOptions) {
-		this.#groups = new Collection('GroupManager', options?.groups ?? [])
+		this.#groups = new BuilderCollection('GroupManager')
+		this.#groups.seat(options?.groups ?? [])
 		this.#emitter = new Emitter<GroupManagerEventMap>(options)
 	}
 
@@ -55,11 +56,11 @@ export class GroupManager implements GroupManagerInterface {
 	}
 
 	group(id: string): FactorGroup | undefined {
-		return this.#groups.item(id)
+		return this.#groups.entry(id)
 	}
 
 	groups(): readonly FactorGroup[] {
-		return this.#groups.items()
+		return this.#groups.entries()
 	}
 
 	append(group: FactorGroup, target?: string): void {
@@ -85,7 +86,7 @@ export class GroupManager implements GroupManagerInterface {
 		if (idOrIds === undefined) {
 			// The snapshot is taken before the first removal, so the loop walks the
 			// collection as it stood when the call began.
-			for (const group of this.#groups.items()) this.#removeOne(group.id)
+			for (const group of this.#groups.entries()) this.#removeOne(group.id)
 			return
 		}
 		if (isArray<string>(idOrIds)) {

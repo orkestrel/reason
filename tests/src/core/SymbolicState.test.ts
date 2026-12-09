@@ -1,4 +1,4 @@
-import { SymbolicState } from '../../../src/core/SymbolicState.js'
+import { SymbolicState } from '@src/core'
 import { describe, expect, it } from 'vitest'
 
 describe('SymbolicState', () => {

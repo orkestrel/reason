@@ -128,10 +128,12 @@ export class SymbolicReasoner implements ReasonerInterface {
 		return 'symbolic'
 	}
 
+	/** Reports whether the definition's `reasoning` equals `symbolic`. */
 	supports(definition: Definition): boolean {
 		return definition.reasoning === 'symbolic'
 	}
 
+	/** Reports a definition's structural errors and soft warnings, evaluating nothing. */
 	validate(definition: Definition): ReasonValidationResult {
 		if (isObject(definition)) {
 			const cached = this.#validations.get(definition)
@@ -148,6 +150,10 @@ export class SymbolicReasoner implements ReasonerInterface {
 		return snapshot
 	}
 
+	/**
+	 * Evaluates one subject against a definition, throwing only `MISMATCH` for a wrong reasoning — a
+	 * malformed definition yields a failure result.
+	 */
 	reason(subject: Subject, definition: Definition): ReasonResult {
 		if (definition.reasoning !== 'symbolic') {
 			throw new ReasonError(

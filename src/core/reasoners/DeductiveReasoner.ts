@@ -135,10 +135,12 @@ export class DeductiveReasoner implements ReasonerInterface {
 		return 'deductive'
 	}
 
+	/** Reports whether the definition's `reasoning` equals `deductive`. */
 	supports(definition: Definition): boolean {
 		return definition.reasoning === 'deductive'
 	}
 
+	/** Reports a definition's structural errors and soft warnings, evaluating nothing. */
 	validate(definition: Definition): ReasonValidationResult {
 		if (isObject(definition)) {
 			const cached = this.#validations.get(definition)
@@ -157,6 +159,10 @@ export class DeductiveReasoner implements ReasonerInterface {
 		return result
 	}
 
+	/**
+	 * Evaluates one subject against a definition, throwing only `MISMATCH` for a wrong reasoning — a
+	 * malformed definition yields a failure result.
+	 */
 	reason(subject: Subject, definition: Definition): ReasonResult {
 		if (definition.reasoning !== 'deductive') {
 			throw new ReasonError(
@@ -187,7 +193,7 @@ export class DeductiveReasoner implements ReasonerInterface {
 
 		const identities = new Map<object, number>()
 		const seen = new Set<string>()
-		const join = new DeductionJoin(new Map(), identities)
+		const join = new DeductionJoin(new Map(), { identities })
 		this.#selectFacts(definition.facts, identities, seen, join, refusals)
 		if (isSuccess(injected)) {
 			for (let index = 0; index < injected.value.facts.length; index += 1) {

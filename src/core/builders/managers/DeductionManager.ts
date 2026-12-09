@@ -7,14 +7,14 @@ import type {
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
 import { isArray } from '@orkestrel/contract'
-import { Collection } from './Collection.js'
+import { BuilderCollection } from './BuilderCollection.js'
 
 /**
  * Implements the {@link DeductionManagerInterface} — a self-owning,
  * kind-free manager over a deductive definition's `deductions`.
  *
  * @remarks
- * Owns its `deductions` as a private {@link Collection} — copy-on-write state
+ * Owns its `deductions` as a private {@link BuilderCollection} — copy-on-write state
  * shared by composition with the other list managers — plus its own
  * {@link Emitter} over {@link DeductionManagerEventMap}. Deduction order is
  * load-bearing — backward proving iterates in declaration order and returns on
@@ -52,11 +52,12 @@ import { Collection } from './Collection.js'
  * ```
  */
 export class DeductionManager implements DeductionManagerInterface {
-	readonly #deductions: Collection<Deduction>
+	readonly #deductions: BuilderCollection<Deduction>
 	readonly #emitter: Emitter<DeductionManagerEventMap>
 
 	constructor(options?: DeductionManagerOptions) {
-		this.#deductions = new Collection('DeductionManager', options?.deductions ?? [])
+		this.#deductions = new BuilderCollection('DeductionManager')
+		this.#deductions.seat(options?.deductions ?? [])
 		this.#emitter = new Emitter<DeductionManagerEventMap>(options)
 	}
 
@@ -65,11 +66,11 @@ export class DeductionManager implements DeductionManagerInterface {
 	}
 
 	deduction(id: string): Deduction | undefined {
-		return this.#deductions.item(id)
+		return this.#deductions.entry(id)
 	}
 
 	deductions(): readonly Deduction[] {
-		return this.#deductions.items()
+		return this.#deductions.entries()
 	}
 
 	append(deduction: Deduction, target?: string): void {
@@ -95,7 +96,7 @@ export class DeductionManager implements DeductionManagerInterface {
 		if (idOrIds === undefined) {
 			// The snapshot is taken before the first removal, so the loop walks the
 			// collection as it stood when the call began.
-			for (const deduction of this.#deductions.items()) this.#removeOne(deduction.id)
+			for (const deduction of this.#deductions.entries()) this.#removeOne(deduction.id)
 			return
 		}
 		if (isArray<string>(idOrIds)) {

@@ -112,7 +112,7 @@ import {
 import { afterEach, vi } from 'vitest'
 import type { createRecorder } from '@orkestrel/test'
 import { createRecorders, invokeUnchecked, requireValue } from '@orkestrel/test'
-import { Collection } from '../src/core/builders/managers/Collection.js'
+import { BuilderCollection } from '../src/core/builders/managers/BuilderCollection.js'
 import {
 	createDefinitionContract,
 	createLogicalDefinitionContract,
@@ -2765,31 +2765,32 @@ export function createEntry(id: string, value = 0): Entry {
 	return { id, value }
 }
 
-export function createCollection(...ids: readonly string[]) {
-	const entries = ids.map((id) => createEntry(id))
-	return new Collection<Entry>('TestOwner', entries)
+export function createBuilderCollection(...ids: readonly string[]) {
+	const collection = new BuilderCollection<Entry>('TestOwner')
+	collection.seat(ids.map((id) => createEntry(id)))
+	return collection
 }
 
-export function createCollectionTargetCalls(
-	items: ReturnType<typeof createCollection>,
+export function createBuilderCollectionTargetCalls(
+	collection: ReturnType<typeof createBuilderCollection>,
 ): ReadonlyArray<() => unknown> {
 	return [
-		() => items.append(createEntry('b'), 'absent'),
-		() => items.prepend(createEntry('c'), 'absent'),
+		() => collection.append(createEntry('b'), 'absent'),
+		() => collection.prepend(createEntry('c'), 'absent'),
 	]
 }
 
-export function createCollectionDestroyedCalls(
-	items: ReturnType<typeof createCollection>,
+export function createBuilderCollectionDestroyedCalls(
+	collection: ReturnType<typeof createBuilderCollection>,
 ): ReadonlyArray<() => unknown> {
 	return [
-		() => items.item('a'),
-		() => items.items(),
-		() => items.append(createEntry('b')),
-		() => items.prepend(createEntry('c')),
-		() => items.replace(createEntry('a')),
-		() => items.remove('a'),
-		() => items.seat([]),
+		() => collection.entry('a'),
+		() => collection.entries(),
+		() => collection.append(createEntry('b')),
+		() => collection.prepend(createEntry('c')),
+		() => collection.replace(createEntry('a')),
+		() => collection.remove('a'),
+		() => collection.seat([]),
 	]
 }
 

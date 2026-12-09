@@ -16,9 +16,9 @@ import {
 	createAheadDefinition,
 	createAncestry,
 	createBatchEvaluator,
-	createCollection,
-	createCollectionDestroyedCalls,
-	createCollectionTargetCalls,
+	createBuilderCollection,
+	createBuilderCollectionDestroyedCalls,
+	createBuilderCollectionTargetCalls,
 	createCompoundDefinition,
 	createCycleThrough,
 	createDeductionChain,
@@ -928,10 +928,12 @@ describe('builder and manager helpers', () => {
 		for (const call of createEquationManagerDestroyedCalls(equations))
 			expect(call).toThrow('destroyed')
 
-		const collection = createCollection('a')
-		for (const call of createCollectionTargetCalls(collection)) expect(call).toThrow('absent')
+		const collection = createBuilderCollection('a')
+		for (const call of createBuilderCollectionTargetCalls(collection))
+			expect(call).toThrow('absent')
 		collection.destroy()
-		for (const call of createCollectionDestroyedCalls(collection)) expect(call).toThrow('destroyed')
+		for (const call of createBuilderCollectionDestroyedCalls(collection))
+			expect(call).toThrow('destroyed')
 	})
 
 	it('runs definition builder scenario helpers and destruction call guards', () => {

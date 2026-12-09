@@ -155,10 +155,12 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		return 'quantitative'
 	}
 
+	/** Reports whether the definition's `reasoning` equals `quantitative`. */
 	supports(definition: Definition): boolean {
 		return definition.reasoning === 'quantitative'
 	}
 
+	/** Reports a definition's structural errors and soft warnings, evaluating nothing. */
 	validate(definition: Definition): ReasonValidationResult {
 		if (!isObject(definition) || definition.reasoning !== 'quantitative') {
 			return { valid: false, errors: [describeMismatch('quantitative', definition)], warnings: [] }
@@ -177,6 +179,10 @@ export class QuantitativeReasoner implements ReasonerInterface {
 		return snapshot
 	}
 
+	/**
+	 * Evaluates one subject against a definition, throwing only `MISMATCH` for a wrong reasoning — a
+	 * malformed definition yields a failure result.
+	 */
 	reason(subject: Subject, definition: Definition): ReasonResult {
 		if (definition.reasoning !== 'quantitative') {
 			throw new ReasonError(

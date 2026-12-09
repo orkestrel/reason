@@ -1,5 +1,6 @@
-import { LogicalState } from '../../../src/core/LogicalState.js'
-import { createAtom, createRule } from '@src/core'
+import { LogicalState, createAtom, createRule } from '@src/core'
+import { isContractError } from '@orkestrel/contract'
+import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 
 describe('LogicalState', () => {
@@ -61,7 +62,7 @@ describe('LogicalState', () => {
 		expect(state.has('__proto__')).toBe(true)
 	})
 
-	it('pre-extracts priority order, atoms, conclusions, closed reads, and sorted concluders', () => {
+	it('pre-extracts priority order, atoms, conclusions, closed reads, and ranked concluders', () => {
 		const low = createRule(
 			'low',
 			[createAtom('mid', 'equals', true)],
@@ -88,8 +89,7 @@ describe('LogicalState', () => {
 		const state = new LogicalState([low, high, mid])
 
 		expect(state.ordered.map((rule) => rule.id)).toEqual(['high', 'mid', 'low'])
-		expect(state.sorted('out').map((rule) => rule.id)).toEqual(['high', 'low'])
-		expect(state.concluders('out').map((rule) => rule.id)).toEqual(['low', 'high'])
+		expect(state.concluders('out').map((rule) => rule.id)).toEqual(['high', 'low'])
 		expect(state.conclusions(high)).toEqual([['out', 2]])
 		expect(state.atoms(high).map((atom) => atom.check.field)).toEqual(['mid', 'mid', 'input'])
 		expect(state.reads(high)).toEqual(['mid'])
@@ -125,7 +125,7 @@ describe('LogicalState', () => {
 		expect(state.subscribers('mid').map((rule) => rule.id)).toEqual(['high', 'low'])
 		expect(state.subscribers('gate').map((rule) => rule.id)).toEqual(['high'])
 		expect(state.subscribers('seed')).toEqual([])
-		expect(state.open()).toEqual(['out', 'mid', 'gate'])
+		expect(state.pending()).toEqual(['out', 'mid', 'gate'])
 
 		expect(state.drain().map((rule) => rule.id)).toEqual(['high', 'gate-rule', 'mid-rule', 'low'])
 		expect(state.drain()).toEqual([])
@@ -135,7 +135,7 @@ describe('LogicalState', () => {
 		expect(state.outcome(high)).toBe('unread')
 
 		state.set('mid', true)
-		expect(state.open()).toEqual(['out', 'gate'])
+		expect(state.pending()).toEqual(['out', 'gate'])
 		expect(state.dirty(high)).toBe(true)
 		expect(state.dirty(low)).toBe(true)
 		expect(state.dirty(gate)).toBe(false)
@@ -143,7 +143,7 @@ describe('LogicalState', () => {
 
 		state.close('gate')
 		expect(state.closed('gate')).toBe(true)
-		expect(state.open()).toEqual(['out'])
+		expect(state.pending()).toEqual(['out'])
 		expect(state.drain().map((rule) => rule.id)).toEqual(['high'])
 
 		// Re-closing an already closed key does not re-queue subscribers.
@@ -199,8 +199,60 @@ describe('LogicalState', () => {
 		expect(second.marked('done')).toBe(false)
 		expect(second.refusal(reader)).toBeUndefined()
 		expect(second.outcome(broken)).toBeUndefined()
-		expect(second.open()).toEqual(['done', 'bad'])
+		expect(second.pending()).toEqual(['done', 'bad'])
 		expect(second.drain().map((rule) => rule.id)).toEqual(['broken', 'reader'])
+	})
+
+	it('breaks a priority tie in concluders by authored order', () => {
+		const first = createRule(
+			'first',
+			[createAtom('a', 'equals', 1)],
+			createAtom('out', 'equals', 1),
+		)
+		const second = createRule(
+			'second',
+			[createAtom('a', 'equals', 1)],
+			createAtom('out', 'equals', 2),
+		)
+		const urgent = createRule(
+			'urgent',
+			[createAtom('a', 'equals', 1)],
+			createAtom('out', 'equals', 3),
+			{
+				priority: -1,
+			},
+		)
+		const state = new LogicalState([first, second, urgent])
+		expect(state.concluders('out').map((rule) => rule.id)).toEqual(['urgent', 'first', 'second'])
+	})
+
+	it('refuses a template that is not a LogicalState, and an option of the wrong type', () => {
+		const template = new LogicalState([concluding])
+		const lookalike = { ...template, rules: template.rules }
+		const cases: ReadonlyArray<readonly [string, unknown]> = [
+			['template', { template: lookalike }],
+			['template', { template: 'state' }],
+			['empty', { empty: 'no' }],
+			['skipped', { skipped: [1] }],
+			['refusals', { refusals: [{ cause: 'tired' }] }],
+		]
+		for (const [path, options] of cases) {
+			const refused = captureError(() => Reflect.construct(LogicalState, [[concluding], options]))
+			expect(isContractError(refused)).toBe(true)
+			expect(isContractError(refused) ? refused.message : undefined).toContain(
+				`LogicalState: ${path} must be`,
+			)
+		}
+		const unknown = captureError(() =>
+			Reflect.construct(LogicalState, [[concluding], { templat: template }]),
+		)
+		expect(isContractError(unknown)).toBe(true)
+		expect(isContractError(unknown) ? unknown.message : undefined).toContain(
+			'LogicalState: unknown option "templat"',
+		)
+		expect(Reflect.construct(LogicalState, [[concluding], { template }])).toBeInstanceOf(
+			LogicalState,
+		)
 	})
 
 	it('finds supplied conclusion keys across flat keys and nested field paths', () => {
