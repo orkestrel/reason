@@ -8,7 +8,7 @@ import {
 	isSuccess,
 	repairValue,
 } from '@orkestrel/contract'
-import { findFilledPaths } from './helpers.js'
+import { findFilledPaths, matchesFrozenTree } from './helpers.js'
 
 /**
  * Admits a subject through a definition's shape before any reasoner reads it.
@@ -67,7 +67,7 @@ export class SubjectDoor implements SubjectDoorInterface {
 		const known = this.#contracts.get(shape)
 		if (known !== undefined) return known
 		const contract = createContract(shape)
-		this.#contracts.set(shape, contract)
+		if (matchesFrozenTree(shape)) this.#contracts.set(shape, contract)
 		return contract
 	}
 

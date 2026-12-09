@@ -459,19 +459,19 @@ describe('Reason — options (validate / bail)', () => {
 		expect(events.error.calls[0]?.[0]).toBe('string-throw')
 	})
 
-	it('validates one definition once per identity when validate is true', () => {
+	it('validates one frozen definition once per identity when validate is true', () => {
 		const validations = createRecorder<[Definition]>()
 		// A REAL counting reasoner (recorder-style, not a mock) — its validate
 		// tallies calls, its reason returns a fixed real result.
 		const counting = createRecordedReasoner(validations)
 		const reason = createReason({ reasoners: [counting], validate: true })
-		const definition = buildStaticDefinition()
+		const definition = deepFreeze(buildStaticDefinition())
 		reason.reason([{}, {}, {}], definition)
 		reason.reason({}, definition)
 		expect(validations.count).toBe(1)
 		expect(validations.calls).toEqual([[definition]])
 		// An equal definition that is another object is another definition.
-		reason.reason({}, { ...definition })
+		reason.reason({}, deepFreeze({ ...definition }))
 		expect(validations.count).toBe(2)
 	})
 
@@ -982,5 +982,28 @@ describe('Reason — builder build() output passed to reason()', () => {
 		expect(
 			reason.reason([plainSubject, builtSubject, anotherBuiltSubject], AGE_DEFINITION),
 		).toEqual(results)
+	})
+})
+
+describe('Reason — mutable definition validation cache guard', () => {
+	it('re-validates mutable definitions on mutation while caching frozen ones', () => {
+		const reason = createReason({ reasoners: [createQuantitativeReasoner()] })
+		const mutable = { ...AGE_DEFINITION }
+		expect(reason.reason({ age: 25 }, mutable).success).toBe(true)
+		mutable.id = ''
+		const error = captureError(() => reason.reason({ age: 25 }, mutable))
+		expect(isReasonError(error) && error.code).toBe('INVALID')
+
+		const validations = createRecorder<[Definition]>()
+		const counting = createReason({ reasoners: [createRecordedReasoner(validations)] })
+		const freshMutable = { ...AGE_DEFINITION }
+		const frozen = deepFreeze({ ...AGE_DEFINITION })
+		counting.reason([{}, {}, {}], freshMutable)
+		counting.reason({ age: 25 }, freshMutable)
+		counting.reason([{}, {}], frozen)
+		counting.reason({ age: 25 }, frozen)
+		expect(validations.count).toBe(3)
+		counting.destroy()
+		reason.destroy()
 	})
 })

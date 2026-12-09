@@ -26,7 +26,7 @@ import {
 	preview,
 	resolveOptions,
 } from '@orkestrel/contract'
-import { buildRefusedResult } from './helpers.js'
+import { buildRefusedResult, matchesFrozenTree } from './helpers.js'
 import { DEFAULT_REASON_BAIL, DEFAULT_VALIDATE } from './constants.js'
 import { ReasonError } from './errors.js'
 import { isReasoner } from './validators.js'
@@ -122,9 +122,12 @@ export class Reason implements ReasonInterface {
 	): ReasonResult | readonly ReasonResult[] {
 		this.#ensureAlive()
 		if (isArray<Subject>(subject)) {
-			return subject.map((entry) => this.#reasonOne(entry, definition))
+			if (subject.length === 0) return []
+			const reasoner = this.#prepare(definition)
+			return subject.map((entry) => this.#execute(reasoner, entry, definition))
 		}
-		return this.#reasonOne(subject, definition)
+		const reasoner = this.#prepare(definition)
+		return this.#execute(reasoner, subject, definition)
 	}
 
 	register(reasoner: ReasonerInterface): void {
@@ -173,9 +176,8 @@ export class Reason implements ReasonInterface {
 		this.#emitter.destroy()
 	}
 
-	// Dispatch one subject: registry lookup → optional validation → run, with
-	// the bail policy deciding whether a reasoner throw escapes.
-	#reasonOne(subject: Subject, definition: Definition): ReasonResult {
+	// Resolve reasoner and validate once per call (or once per frozen definition identity).
+	#prepare(definition: Definition): ReasonerInterface {
 		const reasoner = this.#reasoners.get(definition.reasoning)
 		if (!reasoner) {
 			// Bypasses bail and emits nothing — a registry miss is caller misuse.
@@ -196,7 +198,7 @@ export class Reason implements ReasonInterface {
 					reasoning: definition.reasoning,
 				})
 			}
-			if (isObject(definition)) {
+			if (matchesFrozenTree(definition)) {
 				if (seen !== undefined) {
 					seen.add(definition)
 				} else {
@@ -207,6 +209,10 @@ export class Reason implements ReasonInterface {
 			}
 		}
 
+		return reasoner
+	}
+
+	#execute(reasoner: ReasonerInterface, subject: Subject, definition: Definition): ReasonResult {
 		try {
 			const result = reasoner.reason(subject, definition)
 			this.#emitter.emit('reason', result)

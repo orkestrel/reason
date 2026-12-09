@@ -387,20 +387,20 @@ describe('SubjectDoor — total', () => {
 		expect(own.admit({ age: 2 }, age).subject).toEqual({ age: 2 })
 	})
 
-	it('retains the compiled contract when a cached shape object is mutated in place', () => {
+	it('recompiles a non-frozen shape when mutated in place while caching frozen shapes', () => {
 		const own = createSubjectDoor()
 		const properties: Record<string, ContractShape> = { age: numberShape() }
-		const mutableShape = {
-			category: 'object' as const,
+		const mutableShape: ContractShape = {
+			category: 'object',
 			properties,
 			additionalProperties: false,
 		}
 		expect(own.admit({ age: 1 }, mutableShape).subject).toEqual({ age: 1 })
-		// Mutating the same shape object keeps the cached contract keyed on shape identity.
+		// Mutating a non-frozen shape recompiles the updated properties rather than keeping a stale contract.
 		properties.age = booleanShape()
-		expect(own.admit({ age: 2 }, mutableShape).subject).toEqual({ age: 2 })
-		// A fresh shape object compiles the updated properties.
-		expect(own.admit({ age: 2 }, { ...mutableShape }).subject).toBeUndefined()
+		expect(own.admit({ age: 2 }, mutableShape).subject).toBeUndefined()
+		expect(own.admit({ age: true }, mutableShape).subject).toEqual({ age: true })
+		expect(own.admit({ age: 2 }, age).subject).toEqual({ age: 2 })
 	})
 })
 
