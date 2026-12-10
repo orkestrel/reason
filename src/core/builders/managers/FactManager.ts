@@ -1,4 +1,5 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type { EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	Fact,
 	FactManagerEventMap,
@@ -6,7 +7,15 @@ import type {
 	FactManagerOptions,
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { isArray } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isArray,
+	isFunction,
+	isRecord,
+	optionalOption,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { BuilderCollection } from './BuilderCollection.js'
 
 /**
@@ -46,9 +55,20 @@ export class FactManager implements FactManagerInterface {
 	readonly #emitter: Emitter<FactManagerEventMap>
 
 	constructor(options?: FactManagerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				facts: defaultOption((value): value is readonly Fact[] => isArray<Fact>(value), []),
+				on: optionalOption((value): value is EmitterHooks<FactManagerEventMap> => isRecord(value)),
+				error: optionalOption(isFunction),
+			} satisfies OptionFieldsFor<FactManagerOptions>,
+			{ door: 'FactManager' },
+		)
 		this.#facts = new BuilderCollection('FactManager')
-		this.#facts.seat(options?.facts ?? [])
-		this.#emitter = new Emitter<FactManagerEventMap>(options)
+		this.#facts.seat(resolved.facts)
+		this.#emitter = new Emitter<FactManagerEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<FactManagerEventMap> {

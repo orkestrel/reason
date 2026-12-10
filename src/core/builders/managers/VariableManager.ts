@@ -1,11 +1,20 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type { EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	VariableManagerEventMap,
 	VariableManagerInterface,
 	VariableManagerOptions,
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { isArray } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isArray,
+	isFunction,
+	isRecord,
+	optionalOption,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { ReasonError } from '../../errors.js'
 
 /**
@@ -47,8 +56,24 @@ export class VariableManager implements VariableManagerInterface {
 	#destroyed = false
 
 	constructor(options?: VariableManagerOptions) {
-		this.#variables = options?.variables ?? {}
-		this.#emitter = new Emitter<VariableManagerEventMap>(options)
+		const resolved = resolveOptionFields(
+			options,
+			{
+				variables: defaultOption(
+					(value): value is Readonly<Record<string, number>> => isRecord(value),
+					{},
+				),
+				on: optionalOption((value): value is EmitterHooks<VariableManagerEventMap> =>
+					isRecord(value),
+				),
+				error: optionalOption(isFunction),
+			} satisfies OptionFieldsFor<VariableManagerOptions>,
+			{ door: 'VariableManager' },
+		)
+		this.#variables = resolved.variables
+		this.#emitter = new Emitter<VariableManagerEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<VariableManagerEventMap> {

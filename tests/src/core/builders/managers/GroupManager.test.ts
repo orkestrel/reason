@@ -5,6 +5,7 @@ import {
 } from '../../../../setup.js'
 import { createFactorGroup, createGroupManager, GroupManager, isReasonError } from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { isContractError } from '@orkestrel/contract'
 import { captureError } from '@orkestrel/test'
 
 // `GroupManager` — the self-owning, kind-free manager over a quantitative
@@ -51,6 +52,26 @@ describe('GroupManager — construction and accessors', () => {
 		expect(new GroupManager({ groups: seed }).groups()).toEqual(
 			createGroupManager({ groups: seed }).groups(),
 		)
+	})
+})
+
+describe('GroupManager — option refusals', () => {
+	it('refuses unknown and malformed options and keeps valid ones', () => {
+		for (const options of [
+			null,
+			{ bogus: true },
+			{ groups: 'a' },
+			{ on: 'bad' },
+			{ error: 'bad' },
+		]) {
+			const refused = captureError(() => Reflect.construct(GroupManager, [options]))
+			expect(isContractError(refused)).toBe(true)
+			expect(String(refused)).toContain('GroupManager')
+		}
+		expect(createGroupManager(undefined).groups()).toEqual([])
+		expect(Reflect.construct(GroupManager, [{ groups: undefined }]).groups()).toEqual([])
+		expect(Reflect.construct(GroupManager, [undefined])).toBeInstanceOf(GroupManager)
+		expect(Reflect.construct(GroupManager, [{ groups: undefined }])).toBeInstanceOf(GroupManager)
 	})
 })
 

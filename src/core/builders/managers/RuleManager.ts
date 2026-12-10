@@ -1,4 +1,5 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type { EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	Rule,
 	RuleManagerEventMap,
@@ -6,7 +7,15 @@ import type {
 	RuleManagerOptions,
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { isArray } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isArray,
+	isFunction,
+	isRecord,
+	optionalOption,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { BuilderCollection } from './BuilderCollection.js'
 
 /**
@@ -49,9 +58,20 @@ export class RuleManager implements RuleManagerInterface {
 	readonly #emitter: Emitter<RuleManagerEventMap>
 
 	constructor(options?: RuleManagerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				rules: defaultOption((value): value is readonly Rule[] => isArray<Rule>(value), []),
+				on: optionalOption((value): value is EmitterHooks<RuleManagerEventMap> => isRecord(value)),
+				error: optionalOption(isFunction),
+			} satisfies OptionFieldsFor<RuleManagerOptions>,
+			{ door: 'RuleManager' },
+		)
 		this.#rules = new BuilderCollection('RuleManager')
-		this.#rules.seat(options?.rules ?? [])
-		this.#emitter = new Emitter<RuleManagerEventMap>(options)
+		this.#rules.seat(resolved.rules)
+		this.#emitter = new Emitter<RuleManagerEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<RuleManagerEventMap> {

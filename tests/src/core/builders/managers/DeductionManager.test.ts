@@ -6,6 +6,7 @@ import {
 } from '../../../../setup.js'
 import { createDeductionManager, DeductionManager, isReasonError } from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { isContractError } from '@orkestrel/contract'
 import { captureError } from '@orkestrel/test'
 
 // `DeductionManager` — the self-owning, kind-free manager over a deductive
@@ -37,6 +38,30 @@ describe('DeductionManager — construction and accessors', () => {
 		const seed = [deduction('a')]
 		expect(new DeductionManager({ deductions: seed }).deductions()).toEqual(
 			createDeductionManager({ deductions: seed }).deductions(),
+		)
+	})
+})
+
+describe('DeductionManager — option refusals', () => {
+	it('refuses unknown and malformed options and keeps valid ones', () => {
+		for (const options of [
+			null,
+			{ bogus: true },
+			{ deductions: 'a' },
+			{ on: 'bad' },
+			{ error: 'bad' },
+		]) {
+			const refused = captureError(() => Reflect.construct(DeductionManager, [options]))
+			expect(isContractError(refused)).toBe(true)
+			expect(String(refused)).toContain('DeductionManager')
+		}
+		expect(Reflect.construct(DeductionManager, [undefined])).toBeInstanceOf(DeductionManager)
+		expect(Reflect.construct(DeductionManager, [{ deductions: undefined }])).toBeInstanceOf(
+			DeductionManager,
+		)
+		expect(createDeductionManager(undefined).deductions()).toEqual([])
+		expect(Reflect.construct(DeductionManager, [{ deductions: undefined }]).deductions()).toEqual(
+			[],
 		)
 	})
 })

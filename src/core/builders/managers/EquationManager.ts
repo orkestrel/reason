@@ -1,4 +1,5 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type { EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	Equation,
 	EquationManagerEventMap,
@@ -6,7 +7,15 @@ import type {
 	EquationManagerOptions,
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { isArray } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isArray,
+	isFunction,
+	isRecord,
+	optionalOption,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { BuilderCollection } from './BuilderCollection.js'
 
 /**
@@ -51,9 +60,25 @@ export class EquationManager implements EquationManagerInterface {
 	readonly #emitter: Emitter<EquationManagerEventMap>
 
 	constructor(options?: EquationManagerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				equations: defaultOption(
+					(value): value is readonly Equation[] => isArray<Equation>(value),
+					[],
+				),
+				on: optionalOption((value): value is EmitterHooks<EquationManagerEventMap> =>
+					isRecord(value),
+				),
+				error: optionalOption(isFunction),
+			} satisfies OptionFieldsFor<EquationManagerOptions>,
+			{ door: 'EquationManager' },
+		)
 		this.#equations = new BuilderCollection('EquationManager')
-		this.#equations.seat(options?.equations ?? [])
-		this.#emitter = new Emitter<EquationManagerEventMap>(options)
+		this.#equations.seat(resolved.equations)
+		this.#emitter = new Emitter<EquationManagerEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<EquationManagerEventMap> {

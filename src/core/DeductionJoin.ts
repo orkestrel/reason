@@ -7,7 +7,7 @@ import type {
 	DeductionRange,
 	Fact,
 } from './types.js'
-import { isString, lazyOption, resolveOptionFields } from '@orkestrel/contract'
+import { isMap, isString, lazyOption, resolveOptionFields } from '@orkestrel/contract'
 import { factToArityKey, matchFacts, termToKey } from './helpers.js'
 
 /**
@@ -34,8 +34,11 @@ export class DeductionJoin implements DeductionJoinInterface {
 			options,
 			{
 				// A guard that narrows to `ReadonlyMap` would refuse a table the join must write to.
+				// `isMap` admits any value whose prototype chain reaches this realm's `Map.prototype`: a
+				// `Map`, a subclass, and also a proxy or an `Object.create(Map.prototype)` object, which
+				// throws later on `get` or `set`. It refuses a `Map` from another realm and a non-`Map` value.
 				identities: lazyOption(
-					(value): value is Map<object, number> => value instanceof Map,
+					(value): value is Map<object, number> => isMap(value),
 					() => new Map<object, number>(),
 				),
 			} satisfies OptionFieldsFor<DeductionJoinOptions>,

@@ -6,6 +6,7 @@ import {
 } from '../../../../setup.js'
 import { createFactManager, FactManager, isReasonError } from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { isContractError } from '@orkestrel/contract'
 import { captureError } from '@orkestrel/test'
 
 // `FactManager` — the self-owning, kind-free manager over a deductive
@@ -38,6 +39,26 @@ describe('FactManager — construction and accessors', () => {
 		expect(new FactManager({ facts: seed }).facts()).toEqual(
 			createFactManager({ facts: seed }).facts(),
 		)
+	})
+})
+
+describe('FactManager — option refusals', () => {
+	it('refuses unknown and malformed options and keeps valid ones', () => {
+		for (const options of [
+			null,
+			{ bogus: true },
+			{ facts: 'a' },
+			{ on: 'bad' },
+			{ error: 'bad' },
+		]) {
+			const refused = captureError(() => Reflect.construct(FactManager, [options]))
+			expect(isContractError(refused)).toBe(true)
+			expect(String(refused)).toContain('FactManager')
+		}
+		expect(createFactManager(undefined).facts()).toEqual([])
+		expect(Reflect.construct(FactManager, [{ facts: undefined }]).facts()).toEqual([])
+		expect(Reflect.construct(FactManager, [undefined])).toBeInstanceOf(FactManager)
+		expect(Reflect.construct(FactManager, [{ facts: undefined }])).toBeInstanceOf(FactManager)
 	})
 })
 

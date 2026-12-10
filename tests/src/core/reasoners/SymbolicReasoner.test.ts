@@ -1206,38 +1206,42 @@ describe('SymbolicReasoner — unicode & adversarial variable names', () => {
 		expect(expectSymbolic(reasoner.reason({}, definition)).solutions[emoji]).toBe(99)
 	})
 
-	it.for(TRICKY_KEYS.filter((key) => key !== '__proto__'))(
-		'binds non-__proto__ TRICKY_KEY %s as a definition variable name',
-		(key) => {
-			const definition = createSymbolicDefinition(
-				'd',
-				'd',
-				[
-					createEquation(
-						'e1',
-						createVariable('y'),
-						createOperation('add', createVariable(key), createConstant(1)),
-						'y',
-					),
-				],
-				{ variables: { [key]: 41 } },
-			)
-			expect(expectSymbolic(reasoner.reason({}, definition)).solutions.y).toBe(42)
-		},
-	)
+	it.for(TRICKY_KEYS)('binds TRICKY_KEY %s as a definition variable name', (key) => {
+		const definition = createSymbolicDefinition(
+			'd',
+			'd',
+			[
+				createEquation(
+					'e1',
+					createVariable('y'),
+					createOperation('add', createVariable(key), createConstant(1)),
+					'y',
+				),
+			],
+			{ variables: { [key]: 41 } },
+		)
+		expect(expectSymbolic(reasoner.reason({}, definition)).solutions.y).toBe(42)
+	})
 
-	it('fails to bind a __proto__ subject field when setter drops the number', () => {
+	it('binds a __proto__ subject field as own data in the null-prototype store', () => {
 		const definition = createSymbolicDefinition('d', 'd', [
 			createEquation('e1', createVariable('y'), createVariable('__proto__'), 'y'),
 		])
 		const result = expectSymbolic(reasoner.reason({ ['__proto__']: 5 }, definition))
-		// `bindings['__proto__'] = 5` hits the prototype setter, which ignores a non-object, so
-		// no own key is created; reading `__proto__` yields Object.prototype — a non-number that
-		// trips the non-finite guard as "[object Object]". A prototype-key hazard; flagged, not fixed.
-		expect(result.success).toBe(false)
-		expect(result.refusals).toEqual([
-			{ cause: 'value', equation: 'e1', key: 'y', actual: Object.prototype },
+		// The state store has a null prototype, so `__proto__` lands as an own key and reads back
+		// as the bound number instead of `Object.prototype`.
+		expect(result.refusals).toEqual([])
+		expect(result.success).toBe(true)
+		expect(result.solutions.y).toBe(5)
+	})
+
+	it('reads an inherited-member name as unbound rather than as Object.prototype data', () => {
+		const definition = createSymbolicDefinition('d', 'd', [
+			createEquation('e1', createVariable('y'), createVariable('toString'), 'y'),
 		])
+		const result = expectSymbolic(reasoner.reason({}, definition))
+		expect(result.success).toBe(false)
+		expect(result.solutions.y).toBeUndefined()
 	})
 })
 

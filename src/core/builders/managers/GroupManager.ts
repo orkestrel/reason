@@ -1,4 +1,5 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type { EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	FactorGroup,
 	GroupManagerEventMap,
@@ -6,7 +7,15 @@ import type {
 	GroupManagerOptions,
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { isArray } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isArray,
+	isFunction,
+	isRecord,
+	optionalOption,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { BuilderCollection } from './BuilderCollection.js'
 
 /**
@@ -46,9 +55,23 @@ export class GroupManager implements GroupManagerInterface {
 	readonly #emitter: Emitter<GroupManagerEventMap>
 
 	constructor(options?: GroupManagerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				groups: defaultOption(
+					(value): value is readonly FactorGroup[] => isArray<FactorGroup>(value),
+					[],
+				),
+				on: optionalOption((value): value is EmitterHooks<GroupManagerEventMap> => isRecord(value)),
+				error: optionalOption(isFunction),
+			} satisfies OptionFieldsFor<GroupManagerOptions>,
+			{ door: 'GroupManager' },
+		)
 		this.#groups = new BuilderCollection('GroupManager')
-		this.#groups.seat(options?.groups ?? [])
-		this.#emitter = new Emitter<GroupManagerEventMap>(options)
+		this.#groups.seat(resolved.groups)
+		this.#emitter = new Emitter<GroupManagerEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<GroupManagerEventMap> {

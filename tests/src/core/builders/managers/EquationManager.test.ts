@@ -6,6 +6,7 @@ import {
 } from '../../../../setup.js'
 import { createConstant, createEquationManager, EquationManager, isReasonError } from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { isContractError } from '@orkestrel/contract'
 import { captureError } from '@orkestrel/test'
 
 // `EquationManager` — the self-owning, kind-free manager over a symbolic
@@ -37,6 +38,28 @@ describe('EquationManager — construction and accessors', () => {
 		const seed = [equation('a')]
 		expect(new EquationManager({ equations: seed }).equations()).toEqual(
 			createEquationManager({ equations: seed }).equations(),
+		)
+	})
+})
+
+describe('EquationManager — option refusals', () => {
+	it('refuses unknown and malformed options and keeps valid ones', () => {
+		for (const options of [
+			null,
+			{ bogus: true },
+			{ equations: 'a' },
+			{ on: 'bad' },
+			{ error: 'bad' },
+		]) {
+			const refused = captureError(() => Reflect.construct(EquationManager, [options]))
+			expect(isContractError(refused)).toBe(true)
+			expect(String(refused)).toContain('EquationManager')
+		}
+		expect(createEquationManager(undefined).equations()).toEqual([])
+		expect(Reflect.construct(EquationManager, [{ equations: undefined }]).equations()).toEqual([])
+		expect(Reflect.construct(EquationManager, [undefined])).toBeInstanceOf(EquationManager)
+		expect(Reflect.construct(EquationManager, [{ equations: undefined }])).toBeInstanceOf(
+			EquationManager,
 		)
 	})
 })

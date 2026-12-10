@@ -1,4 +1,5 @@
-import type { EmitterInterface } from '@orkestrel/emitter'
+import type { OptionFieldsFor } from '@orkestrel/contract'
+import type { EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	Deduction,
 	DeductionManagerEventMap,
@@ -6,7 +7,15 @@ import type {
 	DeductionManagerOptions,
 } from '../../types.js'
 import { Emitter } from '@orkestrel/emitter'
-import { isArray } from '@orkestrel/contract'
+import {
+	defaultOption,
+	isArray,
+	isFunction,
+	isRecord,
+	optionalOption,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { BuilderCollection } from './BuilderCollection.js'
 
 /**
@@ -56,9 +65,25 @@ export class DeductionManager implements DeductionManagerInterface {
 	readonly #emitter: Emitter<DeductionManagerEventMap>
 
 	constructor(options?: DeductionManagerOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				deductions: defaultOption(
+					(value): value is readonly Deduction[] => isArray<Deduction>(value),
+					[],
+				),
+				on: optionalOption((value): value is EmitterHooks<DeductionManagerEventMap> =>
+					isRecord(value),
+				),
+				error: optionalOption(isFunction),
+			} satisfies OptionFieldsFor<DeductionManagerOptions>,
+			{ door: 'DeductionManager' },
+		)
 		this.#deductions = new BuilderCollection('DeductionManager')
-		this.#deductions.seat(options?.deductions ?? [])
-		this.#emitter = new Emitter<DeductionManagerEventMap>(options)
+		this.#deductions.seat(resolved.deductions)
+		this.#emitter = new Emitter<DeductionManagerEventMap>(
+			pickDefined({ on: resolved.on, error: resolved.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<DeductionManagerEventMap> {

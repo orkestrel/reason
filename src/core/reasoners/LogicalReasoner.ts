@@ -924,7 +924,7 @@ export class LogicalReasoner implements ReasonerInterface {
 	}
 
 	// Names why each unread rule refused, and returns the input fields among those reasons. A
-	// rule unread only through an open conclusion adds nothing, because the rule concluding that
+	// rule unread only through a pending conclusion adds nothing, because the rule concluding that
 	// key names the input. A rule with no input to name still refuses, whether its key closed with
 	// no value or holds one the read cannot use, so `success` cannot read true beside it. A derived
 	// key is never a missing input, so it is a refusal and not a fault.

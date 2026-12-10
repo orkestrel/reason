@@ -6,6 +6,7 @@ import {
 } from '../../../../setup.js'
 import { createAtom, createRule, createRuleManager, isReasonError, RuleManager } from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { isContractError } from '@orkestrel/contract'
 import { captureError } from '@orkestrel/test'
 
 // `RuleManager` — the self-owning, kind-free manager over a logical
@@ -46,6 +47,26 @@ describe('RuleManager — construction and accessors', () => {
 		expect(new RuleManager({ rules: seed }).rules()).toEqual(
 			createRuleManager({ rules: seed }).rules(),
 		)
+	})
+})
+
+describe('RuleManager — option refusals', () => {
+	it('refuses unknown and malformed options and keeps valid ones', () => {
+		for (const options of [
+			null,
+			{ bogus: true },
+			{ rules: 'a' },
+			{ on: 'bad' },
+			{ error: 'bad' },
+		]) {
+			const refused = captureError(() => Reflect.construct(RuleManager, [options]))
+			expect(isContractError(refused)).toBe(true)
+			expect(String(refused)).toContain('RuleManager')
+		}
+		expect(createRuleManager(undefined).rules()).toEqual([])
+		expect(Reflect.construct(RuleManager, [{ rules: undefined }]).rules()).toEqual([])
+		expect(Reflect.construct(RuleManager, [undefined])).toBeInstanceOf(RuleManager)
+		expect(Reflect.construct(RuleManager, [{ rules: undefined }])).toBeInstanceOf(RuleManager)
 	})
 })
 

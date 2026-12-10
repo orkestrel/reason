@@ -5,6 +5,7 @@ import {
 } from '../../../../setup.js'
 import { createVariableManager, isReasonError, VariableManager } from '@src/core'
 import { describe, expect, it } from 'vitest'
+import { isContractError } from '@orkestrel/contract'
 import { captureError } from '@orkestrel/test'
 
 // `VariableManager` — the self-owning, kind-free manager over a symbolic
@@ -31,6 +32,28 @@ describe('VariableManager — construction and accessors', () => {
 	it('constructs identically through the class and the factory', () => {
 		expect(new VariableManager({ variables: { x: 1 } }).variables()).toEqual(
 			createVariableManager({ variables: { x: 1 } }).variables(),
+		)
+	})
+})
+
+describe('VariableManager — option refusals', () => {
+	it('refuses unknown and malformed options and keeps valid ones', () => {
+		for (const options of [
+			null,
+			{ bogus: true },
+			{ variables: 'a' },
+			{ on: 'bad' },
+			{ error: 'bad' },
+		]) {
+			const refused = captureError(() => Reflect.construct(VariableManager, [options]))
+			expect(isContractError(refused)).toBe(true)
+			expect(String(refused)).toContain('VariableManager')
+		}
+		expect(createVariableManager(undefined).variables()).toEqual({})
+		expect(Reflect.construct(VariableManager, [{ variables: undefined }]).variables()).toEqual({})
+		expect(Reflect.construct(VariableManager, [undefined])).toBeInstanceOf(VariableManager)
+		expect(Reflect.construct(VariableManager, [{ variables: undefined }])).toBeInstanceOf(
+			VariableManager,
 		)
 	})
 })

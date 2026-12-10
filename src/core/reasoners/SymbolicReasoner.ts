@@ -232,7 +232,7 @@ export class SymbolicReasoner implements ReasonerInterface {
 		const faults = filterUniqueFaults(leaves)
 		return {
 			reasoning: 'symbolic',
-			solutions: solutions.values,
+			solutions: { ...solutions.values },
 			bindings,
 			success: refusals.length === 0 && faults.length === 0,
 			trace,
