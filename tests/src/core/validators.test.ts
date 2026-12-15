@@ -1254,6 +1254,17 @@ describe('isLogicalResult', () => {
 			expect(isLogicalResult({ ...sound, count })).toBe(true)
 		}
 	})
+
+	it('accepts valid derived records and refuses malformed derived payloads', () => {
+		expect(
+			isLogicalResult({ ...sound, derived: { adult: true, tier: 'gold', score: 1, tag: null } }),
+		).toBe(true)
+		expect(isLogicalResult({ ...sound, derived: Object.freeze(Object.create(null)) })).toBe(true)
+		expect(isLogicalResult({ ...sound, derived: null })).toBe(false)
+		expect(isLogicalResult({ ...sound, derived: [] })).toBe(false)
+		expect(isLogicalResult({ ...sound, derived: { bad: {} } })).toBe(false)
+		expect(isLogicalResult({ ...sound, derived: { bad: Number.NaN } })).toBe(false)
+	})
 })
 
 describe('isSymbolicResult', () => {

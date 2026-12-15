@@ -1,4 +1,4 @@
-import type { AuditFault, ContractShape, FieldPath } from '@orkestrel/contract'
+import type { AuditFault, ContractShape, FieldPath, LiteralValue } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type { DEFINITION_BUILDER_BRAND, SUBJECT_BUILDER_BRAND } from './constants.js'
 
@@ -670,13 +670,16 @@ export interface RuleResult {
  * through conclusions and never a conclusion key. A rule can refuse with no input field to
  * name (an ordering read on a settled conclusion, an unknown operator); its entry in
  * `refusals` names it, and `faults` stays empty. `repairs` and `defaulted` report what the
- * {@link SubjectDoorInterface} changed.
+ * {@link SubjectDoorInterface} changed. `derived` holds the conclusion keys settled by met
+ * rules (`{}` when none fired or the run refused; optional only for backwards structural
+ * compatibility with external fixtures).
  */
 export interface LogicalResult {
 	readonly reasoning: 'logical'
 	readonly conclusion: CheckState
 	readonly rules: readonly RuleResult[]
 	readonly count: number
+	readonly derived?: Readonly<Record<string, LiteralValue | null>>
 	readonly success: boolean
 	readonly trace: readonly string[]
 	readonly refusals: readonly ReasonRefusal[]

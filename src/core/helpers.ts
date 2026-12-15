@@ -341,9 +341,10 @@ export function settleComparison(actual: unknown, operator: string, expected: un
  * that could have has settled.
  *
  * @remarks
- * Closed-world applies to these keys alone. `equals` and `any` are unmet, `not` and
- * `none` are met, and an ordering or range comparison is unread, because it needs a
- * number and the key holds none.
+ * Closed-world applies to these keys alone, closing an underived key without writing
+ * `false`. `equals` and `any` read `unmet` (so `equals false` on a closed key is `unmet`),
+ * `not` and `none` read `met` (so `not true` is `met`), and an ordering or range comparison is
+ * `unread`, because it needs a number and the key holds none.
  *
  * @param operator - The comparison reading the key
  * @returns The settled state
@@ -1295,7 +1296,14 @@ export function buildRefusedResult(
 		case 'quantitative':
 			return { reasoning: 'quantitative', value: 0, groups: [], count: 0, ...refused }
 		case 'logical':
-			return { reasoning: 'logical', conclusion: 'unread', rules: [], count: 0, ...refused }
+			return {
+				reasoning: 'logical',
+				conclusion: 'unread',
+				rules: [],
+				count: 0,
+				derived: Object.freeze(Object.create(null)),
+				...refused,
+			}
 		case 'symbolic':
 			return { reasoning: 'symbolic', solutions: {}, bindings: {}, ...refused }
 		case 'deductive':
@@ -2249,8 +2257,10 @@ export function scanExpression(expression: Expression): readonly string[] {
  *
  * @remarks
  * `extractConclusions` ignores connectives and operators, so `not(blocked)` would assert
- * `blocked = true`. `false` is refused because a settled pass writes it to mean "this
- * rule did not fire".
+ * `blocked = true`. Literal `false` is refused so underived closed keys keep one clean
+ * `not true` negation in rules without shadowing a fired `false`, and so downstream settled-pass
+ * projections such as `@orkestrel/qualifier`'s `reasonResultToProjection` can write `false` for
+ * unfired rules without colliding with any met rule's concluded value.
  *
  * @param expression - The conclusion to scan
  * @returns The messages naming each fault, empty when the conclusion is well formed

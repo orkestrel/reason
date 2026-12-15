@@ -1354,7 +1354,7 @@ describe('buildRefusedResult — empty type-shaped failure result', () => {
 		],
 		[
 			createLogicalDefinition('l', 'L', []),
-			{ reasoning: 'logical', conclusion: 'unread', rules: [], count: 0 },
+			{ reasoning: 'logical', conclusion: 'unread', rules: [], count: 0, derived: {} },
 		],
 		[
 			createSymbolicDefinition('s', 'S', []),

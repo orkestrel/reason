@@ -449,6 +449,9 @@ export const logicalResultShape: ContractShape = objectShape({
 	conclusion: literalShape(CHECK_STATES),
 	rules: arrayShape(ruleResultShape),
 	count: numberShape(),
+	derived: optionalShape(
+		recordShape(nullableShape(unionShape(stringShape(), numberShape(), booleanShape()))),
+	),
 	success: booleanShape(),
 	trace: arrayShape(stringShape()),
 	refusals: arrayShape(reasonRefusalShape),

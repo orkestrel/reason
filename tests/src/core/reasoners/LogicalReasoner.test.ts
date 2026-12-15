@@ -61,8 +61,11 @@ import {
 	createQuantitativeDefinition,
 	createRule,
 	createSubjectBuilder,
+	isLogicalResult,
 	isReasonError,
 	LogicalReasoner,
+	logicalResultContract,
+	projectResult,
 } from '@src/core'
 import { seededRandom } from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
@@ -3162,5 +3165,118 @@ describe('LogicalReasoner — deep-frozen plan & validation caching (C4)', () =>
 		expect(secondSubVal).not.toBe(firstSubVal)
 		expect(subReasonResult.success).toBe(true)
 		expect(subReasonResult.conclusion).toBe('met')
+	})
+
+	it('populates frozen null-prototype derived facts on met runs and empty frozen derived on refused or unmet runs', () => {
+		const definition = createLogicalDefinition('derived-test', 'Derived Test', [
+			createRule('r1', [createAtom('age', 'from', 18)], createAtom('adult', 'equals', true)),
+			createRule(
+				'r2',
+				[createAtom('adult', 'equals', true), createAtom('vip', 'equals', true)],
+				createAtom('tier', 'equals', 'gold'),
+			),
+			createRule('r3', [createAtom('age', 'from', 65)], createAtom('senior', 'equals', true)),
+			createRule(
+				'proto',
+				[createAtom('age', 'from', 18)],
+				createAtom(['__proto__', 'flag'], 'equals', 'safe'),
+			),
+		])
+
+		const metResult = expectLogical(reasoner.reason({ age: 30, vip: true }, definition))
+		expect(metResult.success).toBe(true)
+		expect(metResult.derived).toEqual({ adult: true, tier: 'gold', '__proto__.flag': 'safe' })
+		expect(Object.isFrozen(metResult.derived)).toBe(true)
+		expect(Object.getPrototypeOf(metResult.derived)).toBeNull()
+		expect(metResult.derived?.['adult']).toBe(true)
+		expect(metResult.derived?.['tier']).toBe('gold')
+		expect(metResult.derived?.['senior']).toBeUndefined()
+		expect(Object.hasOwn(Object.prototype, 'flag')).toBe(false)
+		expect(isLogicalResult(metResult)).toBe(true)
+		expect(logicalResultContract.is(projectResult(metResult))).toBe(true)
+
+		const unreadResult = expectLogical(reasoner.reason({}, definition))
+		expect(unreadResult.success).toBe(false)
+		expect(unreadResult.derived).toEqual({})
+		expect(Object.isFrozen(unreadResult.derived)).toBe(true)
+		expect(Object.getPrototypeOf(unreadResult.derived)).toBeNull()
+		expect(isLogicalResult(unreadResult)).toBe(true)
+		expect(logicalResultContract.is(projectResult(unreadResult))).toBe(true)
+	})
+
+	it('closes underived conclusion keys as met on not true and unmet on equals false', () => {
+		const definition = createLogicalDefinition('closed-not-true', 'Closed Not True', [
+			createRule(
+				'first',
+				[createAtom('flag', 'equals', true)],
+				createAtom('blocked', 'equals', true),
+			),
+			createRule(
+				'uses-not-true',
+				[createAtom('blocked', 'not', true)],
+				createAtom('allowed', 'equals', true),
+			),
+			createRule(
+				'uses-equals-false',
+				[createAtom('blocked', 'equals', false)],
+				createAtom('never', 'equals', true),
+			),
+		])
+
+		const closedResult = expectLogical(reasoner.reason({ flag: false }, definition))
+		expect(closedResult.success).toBe(true)
+		expect(closedResult.derived).toEqual({ allowed: true })
+		expect(closedResult.rules.find((rule) => rule.id === 'uses-not-true')?.state).toBe('met')
+		expect(closedResult.rules.find((rule) => rule.id === 'uses-equals-false')?.state).toBe('unmet')
+	})
+
+	it('emits soft validation warnings on concluded-key equals false and primitive type mismatches without failing valid', () => {
+		const warnedDef = createLogicalDefinition('warn-concluded', 'Warn Concluded', [
+			createRule(
+				'r1',
+				[createAtom('input', 'equals', false)],
+				createAtom('accepted', 'equals', 'yes'),
+			),
+			createRule(
+				'r2',
+				[createAtom('accepted', 'equals', false)],
+				createAtom('doneFalse', 'equals', true),
+			),
+			createRule(
+				'r3',
+				[createAtom('accepted', 'equals', true)],
+				createAtom('doneBool', 'equals', true),
+			),
+			createRule(
+				'r4',
+				[createAtom('accepted', 'not', 'no')],
+				createAtom('doneClean', 'equals', true),
+			),
+		])
+
+		const warned = reasoner.validate(warnedDef)
+		expect(warned.valid).toBe(true)
+		expect(warned.errors).toEqual([])
+		expect(warned.warnings).toHaveLength(2)
+		expect(warned.warnings[0]).toContain(
+			'Premise on concluded key "accepted" compares equals false',
+		)
+		expect(warned.warnings[1]).toContain(
+			'Premise on concluded key "accepted" compares boolean against rules that conclude string',
+		)
+
+		const cleanDef = createLogicalDefinition('clean-concluded', 'Clean Concluded', [
+			createRule(
+				'r1',
+				[createAtom('input', 'equals', false)],
+				createAtom('accepted', 'equals', 'yes'),
+			),
+			createRule(
+				'r2',
+				[createAtom('accepted', 'equals', 'yes')],
+				createAtom('done', 'equals', true),
+			),
+		])
+		expect(reasoner.validate(cleanDef)).toEqual({ valid: true, errors: [], warnings: [] })
 	})
 })

@@ -1,4 +1,4 @@
-import type { AuditFault, OptionFieldsFor } from '@orkestrel/contract'
+import type { AuditFault, LiteralValue, OptionFieldsFor } from '@orkestrel/contract'
 import type {
 	Check,
 	CheckResult,
@@ -39,6 +39,7 @@ import {
 	describeMismatch,
 	equalValues,
 	extractAtoms,
+	extractConclusions,
 	filterUniqueFaults,
 	findDuplicates,
 	findNegativeCycles,
@@ -84,11 +85,12 @@ import {
  *
  * Forward chaining runs in two phases. An atom on a conclusion key no rule has derived reads
  * `unread`, so a rule reading it holds, and rules fire to convergence. Then every such key whose
- * concluding rules have all settled unmet closes (`equals` and `any` unmet, `not` and `none` met,
- * ordering and range unread), and held rules run again. A key no rule can settle because it
- * only waits on itself closes too, so a positive cycle is unmet rather than stuck. Rules fire
- * from one snapshot per pass, in ascending `priority` order. Deriving a key a fired rule read as
- * closed refuses as unstratified, and hitting `depth` refuses.
+ * concluding rules have all settled unmet closes without writing `false` (`equals` and `any` read
+ * `unmet`, `not` and `none` read `met` — write `not true` rather than `equals false` — and
+ * ordering or range comparisons read `unread`), and held rules run again. A key no rule can
+ * settle because it only waits on itself closes too, so a positive cycle is unmet rather than stuck.
+ * Rules fire from one snapshot per pass, in ascending `priority` order. Deriving a key a fired rule
+ * read as closed refuses as unstratified, and hitting `depth` refuses.
  *
  * Backward chaining answers from that same loop, so both strategies reach one model and refuse
  * the same runs, and `depth` counts the same passes in each. What differs is the trace: after the
@@ -202,13 +204,15 @@ export class LogicalReasoner implements ReasonerInterface {
 		const enabled = definition.rules.filter((rule) => rule.enabled !== false)
 		const cycles = findNegativeCycles(enabled)
 		const shape = definition.shape
+		const concluders = collectConcluders(enabled)
 		const reads = enabled.flatMap((rule) =>
 			rule.premises.flatMap((premise) => extractAtoms(premise)).map((atom) => atom.check),
 		)
 		const scan =
 			shape === undefined
 				? { errors: [], warnings: [] }
-				: scanShapeReads(shape, reads, [], new Set(collectConcluders(enabled).keys()))
+				: scanShapeReads(shape, reads, [], new Set(concluders.keys()))
+		const concludedWarnings = this.#scanConcludedReads(enabled, concluders)
 		const errors = [
 			...(definition.id ? [] : ['Definition must have an id']),
 			...(definition.name ? [] : ['Definition must have a name']),
@@ -229,7 +233,60 @@ export class LogicalReasoner implements ReasonerInterface {
 				: [...scanShape(shape), ...scanShapeConclusions(shape, enabled)]),
 			...scan.errors,
 		]
-		return { valid: errors.length === 0, errors, warnings: scan.warnings }
+		return {
+			valid: errors.length === 0,
+			errors,
+			warnings: [...new Set([...scan.warnings, ...concludedWarnings])],
+		}
+	}
+
+	#scanConcludedReads(
+		enabled: readonly Rule[],
+		concluders: ReadonlyMap<string, readonly Rule[]>,
+	): readonly string[] {
+		const warnings: string[] = []
+		const typesByKey = new Map<string, Set<string>>()
+		for (const [key, rules] of concluders) {
+			const types = new Set<string>()
+			for (const rule of rules) {
+				for (const [concludedKey, concludedValue] of Object.entries(
+					extractConclusions(rule.conclusion),
+				)) {
+					if (concludedKey === key && concludedValue !== null) {
+						types.add(typeof concludedValue)
+					}
+				}
+			}
+			typesByKey.set(key, types)
+		}
+		for (const rule of enabled) {
+			for (const premise of rule.premises) {
+				for (const atom of extractAtoms(premise)) {
+					const { field, operator, value } = atom.check
+					const name = formatField(field)
+					const concludedTypes = typesByKey.get(name)
+					if (concludedTypes === undefined) continue
+					if (operator === 'equals' && value === false) {
+						warnings.push(
+							`Premise on concluded key "${name}" compares equals false, which no rule can conclude; use "not" with true for an underived key`,
+						)
+						continue
+					}
+					if (
+						(operator === 'equals' || operator === 'not') &&
+						isComparable(value) &&
+						value !== null &&
+						concludedTypes.size > 0 &&
+						!concludedTypes.has(typeof value)
+					) {
+						warnings.push(
+							`Premise on concluded key "${name}" compares ${typeof value} against rules that conclude ${[...concludedTypes].join(', ')}`,
+						)
+					}
+				}
+			}
+		}
+		return warnings
 	}
 
 	/**
@@ -287,8 +344,8 @@ export class LogicalReasoner implements ReasonerInterface {
 		if (this.#trace && definition.strategy === 'backward') {
 			this.#prove(definition, rules, admitted, trace, frozen ? chained.value.state : undefined)
 		}
-		const { results, faults } = chained.value
-		return this.#buildResult(results, faults, trace, refusals, admission)
+		const { results, faults, state } = chained.value
+		return this.#buildResult(results, faults, trace, refusals, admission, state)
 	}
 
 	#isFrozen(root: unknown): boolean {
@@ -504,13 +561,31 @@ export class LogicalReasoner implements ReasonerInterface {
 		trace: readonly string[],
 		refusals: readonly ReasonRefusal[],
 		admission: SubjectAdmission,
+		state?: LogicalStateInterface,
 	): ReasonResult {
 		const success = refusals.length === 0 && faults.length === 0
+		const derived: Record<string, LiteralValue | null> = Object.create(null)
+		if (success && state !== undefined) {
+			for (const key of state.keys) {
+				if (!state.has(key)) continue
+				const value = state.field(key)
+				if (isComparable(value)) {
+					Reflect.defineProperty(derived, key, {
+						value,
+						enumerable: true,
+						writable: true,
+						configurable: true,
+					})
+				}
+			}
+		}
+		Object.freeze(derived)
 		return {
 			reasoning: 'logical',
 			conclusion: success ? (rules.at(-1)?.state ?? 'unmet') : 'unread',
 			rules,
 			count: rules.reduce((total, rule) => (rule.state === 'met' ? total + 1 : total), 0),
+			derived,
 			success,
 			trace,
 			refusals,

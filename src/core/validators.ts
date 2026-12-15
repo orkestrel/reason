@@ -1747,11 +1747,18 @@ export const isQuantitativeResult: Guard<QuantitativeResult> = andOf(
  */
 export const isLogicalResult: Guard<LogicalResult> = andOf(
 	whereOf(isObject, (result): result is LogicalResult => {
+		const derived: unknown = Reflect.get(result, 'derived')
+		const validDerived =
+			derived === undefined ||
+			(isObject(derived) &&
+				!isArray(derived) &&
+				Object.getOwnPropertyNames(derived).every((key) => isComparable(Reflect.get(derived, key))))
 		return (
 			!isArray(result) &&
 			Reflect.get(result, 'reasoning') === 'logical' &&
 			isCheckState(Reflect.get(result, 'conclusion')) &&
 			isNumber(Reflect.get(result, 'count')) &&
+			validDerived &&
 			isBoolean(Reflect.get(result, 'success'))
 		)
 	}),

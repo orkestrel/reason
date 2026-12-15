@@ -407,6 +407,7 @@ describe('Reason — options (validate / bail)', () => {
 			conclusion: 'unread',
 			rules: [],
 			count: 0,
+			derived: {},
 			success: false,
 			trace: [],
 			refusals: [{ cause: 'thrown', message: 'boom' }],
