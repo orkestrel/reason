@@ -9,7 +9,6 @@ import {
 	buildStaticDefinition,
 	buildSubjects,
 	buildSymbolicNest,
-	collectTexts,
 	computeBackwardConclusion,
 	computeDepthBoundary,
 	createAdultDefinition,
@@ -336,11 +335,6 @@ describe('scanOwnedTexts', () => {
 		const pushed = { ...run, result: { ...run.result, refusals } }
 		expect(scanOwnedTexts(pushed)).toEqual(['boom'])
 		expect(scanOwnedTexts({ ...pushed, thrown: 'boom' })).toEqual([])
-	})
-
-	it('reads the keys of records with collectTexts only when asked', () => {
-		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, true)).toEqual(['a', 'b', 'c', 'd', 'e'])
-		expect(collectTexts({ a: ['b', { c: 1 }], d: 'e' }, false)).toEqual(['b', 'e'])
 	})
 })
 

@@ -111,7 +111,7 @@ import {
 } from '@src/core'
 import { afterEach, vi } from 'vitest'
 import type { createRecorder } from '@orkestrel/test'
-import { createRecorders, invokeUnchecked, requireValue } from '@orkestrel/test'
+import { collectTexts, createRecorders, invokeUnchecked, requireValue } from '@orkestrel/test'
 import { BuilderCollection } from '../src/core/builders/managers/BuilderCollection.js'
 import {
 	createDefinitionContract,
@@ -1940,17 +1940,6 @@ export function readArrayNode(node: object): readonly unknown[] | undefined {
 	return isArray<unknown>(node) ? node : undefined
 }
 
-/** Collects every string a value holds, the keys of its records included when asked. */
-export function collectTexts(value: unknown, keyed: boolean): readonly string[] {
-	if (typeof value === 'string') return [value]
-	if (isArray<unknown>(value)) return value.flatMap((entry) => collectTexts(entry, keyed))
-	if (!isRecord(value)) return []
-	return Object.entries(value).flatMap(([key, entry]) => [
-		...(keyed ? [key] : []),
-		...collectTexts(entry, keyed),
-	])
-}
-
 /**
  * Scans a run's result for a text nothing it read holds.
  *
@@ -1966,15 +1955,15 @@ export function scanOwnedTexts(run: OwnedRun): readonly string[] {
 	const { trace: _trace, faults: _faults, repairs: _repairs, ...result } = run.result
 	const subject = new Set(Object.keys(run.subject))
 	const held = new Set([
-		...collectTexts(run.definition, true),
-		...collectTexts(run.subject, true),
+		...collectTexts(run.definition, { keyed: true }),
+		...collectTexts(run.subject, { keyed: true }),
 		...REASONINGS,
 		...CHECK_STATES,
 		...REASON_REFUSAL_CAUSES,
 		SUBJECT_PREDICATE,
 		...(run.thrown === undefined ? [] : [run.thrown]),
 	])
-	return collectTexts(result, false).filter(
+	return collectTexts(result).filter(
 		(text) =>
 			!held.has(text) &&
 			!(
