@@ -10,7 +10,15 @@ import {
 	buildSubjects,
 	buildSymbolicNest,
 	computeBackwardConclusion,
+	computeBinaryEce,
 	computeDepthBoundary,
+	countStationaryAlarms,
+	measureEvidenceNullRate,
+	measureEvidenceStopTime,
+	measureShiftDelay,
+	nextStandardNormal,
+	nextUnitRandom,
+	formatSymbolicFormula,
 	createAdultDefinition,
 	createAheadDefinition,
 	createAncestry,
@@ -985,5 +993,44 @@ describe('fixture classes', () => {
 		const guarded = new ResultGuardFixture({ reasoning: 'quantitative' })
 		expect(guarded.fixture).toBe(true)
 		expect(Object.getOwnPropertyDescriptor(guarded, 'reasoning')?.value).toBe('quantitative')
+	})
+})
+
+describe('statistical calibration and drift helpers', () => {
+	it('produces deterministic random draws, finite ECE, and drift trial summaries', () => {
+		const prng = { seed: 7 }
+		const draw = nextUnitRandom(prng)
+		expect(draw).toBeGreaterThan(0)
+		expect(draw).toBeLessThan(1)
+		expect(Number.isFinite(nextStandardNormal({ seed: 11 }))).toBe(true)
+		expect(computeBinaryEce([0.2, 0.8], [0, 1], 2)).toBeCloseTo(0.2, 12)
+		expect(
+			countStationaryAlarms(1, 2, 3, () => ({
+				observe: () => ({ status: 'stable' }),
+			})),
+		).toEqual({ alarms: 0, checks: 3 })
+		expect(
+			measureShiftDelay(1, 2, 4, 1.5, 100, () => ({
+				observe: () => ({ status: 'stable' }),
+			})),
+		).toBe(4)
+		expect(
+			measureEvidenceNullRate(2, 5, 0.05, () => ({
+				observe: () => ({ status: 'open' }),
+			})),
+		).toBe(0)
+		expect(
+			measureEvidenceStopTime(2, 5, 0.15, 200, () => ({
+				observe: () => ({ status: 'open' }),
+			})),
+		).toBe(5)
+		expect(
+			formatSymbolicFormula({
+				form: 'operation',
+				operator: 'add',
+				left: { form: 'variable', name: 'a' },
+				right: { form: 'constant', value: 2 },
+			}),
+		).toBe('(a + 2)')
 	})
 })

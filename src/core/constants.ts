@@ -1,4 +1,4 @@
-import type { MathOperation } from './types.js'
+import type { CompactHeadPolarity, MathOperation } from './types.js'
 
 // Frozen default data for the reasons module — constants are
 // UPPER_SNAKE_CASE data, and this is the sole home for module-scope literal
@@ -217,3 +217,44 @@ export const DEFINITION_BUILDER_BRAND: unique symbol = Symbol('reasons.definitio
  * match the other's guard.
  */
 export const SUBJECT_BUILDER_BRAND: unique symbol = Symbol('reasons.subjectBuilder')
+
+/** Holds the default split-conformal miscoverage target for {@link ScoreCalibrator}. */
+export const CALIBRATION_DEFAULT_ALPHA = 0.1
+
+/** Holds the default two-sided CUSUM alarm threshold for {@link DriftMonitor}. */
+export const DRIFT_MONITOR_THRESHOLD = 7
+
+/** Holds the default two-sided CUSUM slack allowance for {@link DriftMonitor}. */
+export const DRIFT_MONITOR_ALLOWANCE = 0.75
+
+/** Holds the default Welford baseline warmup sample count for {@link DriftMonitor}. */
+export const DRIFT_MONITOR_WARMUP = 30
+
+/** Holds the frozen zero-exponent dimensionless SI vector `[0, 0, 0, 0, 0, 0, 0]`. */
+export const DIMENSIONLESS_VECTOR: readonly [
+	number,
+	number,
+	number,
+	number,
+	number,
+	number,
+	number,
+] = Object.freeze([0, 0, 0, 0, 0, 0, 0])
+
+/** Holds the default modular power exponent used to expand a `CompactHead` ASCII codebook. */
+export const COMPACT_HEAD_EXPONENT = 11
+
+/** Lists the class-score selection polarities supported by `CompactHead`. */
+export const COMPACT_HEAD_POLARITIES: readonly CompactHeadPolarity[] = Object.freeze(['min', 'max'])
+
+/** Holds the default null hypothesis rate `mu` for {@link EvidenceMonitor}. */
+export const EVIDENCE_DEFAULT_BASELINE = 0.05
+
+/** Holds the default Type-I error bound `alpha` for {@link EvidenceMonitor}. */
+export const EVIDENCE_DEFAULT_ALPHA = 0.05
+
+/** Holds the default predictable-bet fraction ceiling relative to `1 / baseline`. */
+export const EVIDENCE_MAX_FRACTION = 0.95
+
+/** Holds the default search node budget for {@link ConstraintSolver}. */
+export const CONSTRAINT_NODE_LIMIT = 10000

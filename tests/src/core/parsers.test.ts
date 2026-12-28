@@ -1,4 +1,5 @@
 import {
+	compareTemporalIntervals,
 	createAtom,
 	createConstant,
 	createDeduction,
@@ -18,9 +19,14 @@ import {
 	createSymbolicReasoner,
 	createVariable,
 	parseDefinition,
+	parseEquation,
+	parseFormula,
 	parseReasonResult,
+	parseTemporalInterval,
 } from '@src/core'
+import { requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
+import { formatSymbolicFormula } from '../../setup.js'
 
 // `parseDefinition` — the JSON boundary of the definition family. It is
 // `parseJSONAs` composed with the exact-record `isDefinition` guard, so it must
@@ -180,5 +186,90 @@ describe('parseReasonResult — the result JSON round trip', () => {
 	it('refuses a prototype-poisoning payload without throwing', () => {
 		expect(parseReasonResult('{"__proto__": {"pollutedResult": true}}')).toBeUndefined()
 		expect(Reflect.get(Object.prototype, 'pollutedResult')).toBeUndefined()
+	})
+})
+
+describe('parseTemporalInterval and compareTemporalIntervals', () => {
+	it('parses ISO dates, ranges, leap days, named dates, and fiscal quarters into exact UTC epoch days', () => {
+		const leap = parseTemporalInterval('2024-02-29')
+		expect(leap).toBeDefined()
+		expect(leap?.end).toBe((leap?.start ?? 0) + 1)
+		expect(parseTemporalInterval('2026-02-29')).toBeUndefined()
+
+		const q1 = requireValue(parseTemporalInterval('Q1 2026'), 'expected Q1 2026')
+		const q2 = requireValue(parseTemporalInterval('2026 Q2'), 'expected 2026 Q2')
+		const range = requireValue(parseTemporalInterval('2026-01-01/2026-03-31'), 'expected ISO range')
+		const jan15 = requireValue(parseTemporalInterval('Jan 15, 2026'), 'expected Jan 15, 2026')
+		const fy2025 = requireValue(parseTemporalInterval('FY2025', { fiscal: 4 }), 'expected FY2025')
+		const fyQ1 = requireValue(
+			parseTemporalInterval('Q1 FY2025', { fiscal: 4 }),
+			'expected Q1 FY2025',
+		)
+		expect(fyQ1.start).toBe(fy2025.start)
+		expect(compareTemporalIntervals(q1, range)).toBe('equals')
+		expect(compareTemporalIntervals(q1, q2)).toBe('meets')
+		expect(compareTemporalIntervals(jan15, q1)).toBe('inside')
+		expect(compareTemporalIntervals(q1, jan15)).toBe('contains')
+		expect(compareTemporalIntervals(q2, q1)).toBe('after')
+	})
+
+	it('refuses vague unanchored spans and reversed or invalid dates', () => {
+		for (const vague of [
+			'recently',
+			'last week',
+			'yesterday',
+			'soon',
+			'Q1',
+			'2026-03-31/2026-01-01',
+			'2026-13-01',
+			'',
+		]) {
+			expect(parseTemporalInterval(vague)).toBeUndefined()
+		}
+		expect(parseTemporalInterval('Q1 2026', { fiscal: 13 })).toBeUndefined()
+	})
+})
+
+describe('parseFormula and parseEquation', () => {
+	it('parses precedence, right-associative power, functions, and round-trips formatted ASTs', () => {
+		const expr = requireValue(
+			parseFormula('(revenue - cogs) / revenue + 2 ^ 3 ^ 2'),
+			'expected parsed formula',
+		)
+		const formatted = formatSymbolicFormula(expr)
+		expect(parseFormula(formatted)).toEqual(expr)
+
+		const fnExpr = requireValue(
+			parseFormula('abs(-5) + min(a, max(b, 2)) + round(avg(x, y))'),
+			'expected parsed function formula',
+		)
+		expect(parseFormula(formatSymbolicFormula(fnExpr))).toEqual(fnExpr)
+
+		const eq = parseEquation('total = price * qty', 'eq-1', 'total', 'Total')
+		expect(eq?.id).toBe('eq-1')
+		expect(eq?.target).toBe('total')
+		expect(eq?.name).toBe('Total')
+	})
+
+	it('refuses ambiguous -2^2, postfix %, implicit multiply, NaN, and malformed equations', () => {
+		for (const bad of [
+			'-2^2',
+			'-x^2',
+			'25%',
+			'2x',
+			'2(x)',
+			'(a + b',
+			'a +',
+			'unknown(1)',
+			'min(1)',
+			'NaN',
+			'Infinity',
+			'',
+		]) {
+			expect(parseFormula(bad)).toBeUndefined()
+		}
+		expect(parseEquation('a == b', 'e', 'a')).toBeUndefined()
+		expect(parseEquation('a = b = c', 'e', 'a')).toBeUndefined()
+		expect(parseEquation('a <= b', 'e', 'a')).toBeUndefined()
 	})
 })

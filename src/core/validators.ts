@@ -8,6 +8,7 @@ import type {
 	Check,
 	CheckResult,
 	CheckState,
+	CompactHeadPolarity,
 	Comparison,
 	Deduction,
 	DeductiveClearKey,
@@ -16,6 +17,10 @@ import type {
 	DeductiveStep,
 	Definition,
 	DefinitionBuilderInterface,
+	DimensionVector,
+	CalibrationPoint,
+	RationalUnit,
+	TemporalInterval,
 	Equation,
 	EvaluatorInterface,
 	Expression,
@@ -80,6 +85,7 @@ import {
 	whereOf,
 } from '@orkestrel/contract'
 import {
+	COMPACT_HEAD_POLARITIES,
 	AGGREGATIONS,
 	CHAIN_STRATEGIES,
 	CHECK_STATES,
@@ -2062,4 +2068,146 @@ export function isReasoner(value: unknown): value is ReasonerInterface {
 			isFunction(Reflect.get(value, 'validate')) &&
 			isFunction(Reflect.get(value, 'reason')),
 	)
+}
+
+/**
+ * Determines whether a value is a 7-exponent finite integer SI {@link DimensionVector}.
+ */
+export function isDimensionVector(value: unknown): value is DimensionVector {
+	return holds(() => {
+		if (!isArray(value) || value.length !== 7) return false
+		const state = { index: 0 }
+		while (state.index < 7) {
+			const item: unknown = value[state.index]
+			if (!isNumber(item) || !Number.isFinite(item) || !Number.isInteger(item)) return false
+			state.index += 1
+		}
+		return true
+	})
+}
+
+/**
+ * Checks whether two 7-exponent SI {@link DimensionVector} tuples match element-for-element.
+ */
+export function matchesDimensionVector(left: DimensionVector, right: DimensionVector): boolean {
+	return holds(() => {
+		if (!isDimensionVector(left) || !isDimensionVector(right)) return false
+		const state = { index: 0 }
+		while (state.index < 7) {
+			const l = left[state.index]
+			const r = right[state.index]
+			if (l !== r) return false
+			state.index += 1
+		}
+		return true
+	})
+}
+
+/**
+ * Determines whether a value is a valid {@link CalibrationPoint} with finite score and binary
+ * outcome (`0` or `1`).
+ */
+export function isCalibrationPoint(value: unknown): value is CalibrationPoint {
+	return holds(() => {
+		if (!isObject(value) || isArray(value)) return false
+		const score: unknown = Reflect.get(value, 'score')
+		const outcome: unknown = Reflect.get(value, 'outcome')
+		return isNumber(score) && Number.isFinite(score) && (outcome === 0 || outcome === 1)
+	})
+}
+
+/**
+ * Determines whether a value is a valid {@link RationalUnit} with non-empty symbol, valid
+ * dimension vector, `bigint` numerator, positive `bigint` denominator, and optional non-empty tag.
+ */
+export function isRationalUnit(value: unknown): value is RationalUnit {
+	return holds(() => {
+		if (!isObject(value) || isArray(value)) return false
+		const symbol: unknown = Reflect.get(value, 'symbol')
+		const dimensions: unknown = Reflect.get(value, 'dimensions')
+		const numerator: unknown = Reflect.get(value, 'numerator')
+		const denominator: unknown = Reflect.get(value, 'denominator')
+		const tag: unknown = Reflect.get(value, 'tag')
+		return (
+			isString(symbol) &&
+			symbol.length > 0 &&
+			isDimensionVector(dimensions) &&
+			typeof numerator === 'bigint' &&
+			typeof denominator === 'bigint' &&
+			denominator > 0n &&
+			(tag === undefined || (isString(tag) && tag.length > 0))
+		)
+	})
+}
+
+/**
+ * Checks whether a value is a positive safe integer (rejecting `0`, `-0`, floats, and unsafe
+ * magnitudes).
+ */
+export function isCompactPositiveInteger(value: unknown): value is number {
+	return holds(
+		() => isNumber(value) && Number.isSafeInteger(value) && !Object.is(value, -0) && value >= 1,
+	)
+}
+
+/**
+ * Checks whether a value is a {@link CompactHeadPolarity}: `'min'` or `'max'`.
+ */
+export function isCompactHeadPolarity(value: unknown): value is CompactHeadPolarity {
+	return holds(() => COMPACT_HEAD_POLARITIES.some((entry) => entry === value))
+}
+
+/**
+ * Checks whether a value is a non-empty string of printable ASCII characters (`32..126`).
+ */
+export function isCompactCodebook(value: unknown): value is string {
+	return holds(() => {
+		if (!isString(value) || value.length === 0) return false
+		const state = { index: 0 }
+		while (state.index < value.length) {
+			const code = value.charCodeAt(state.index)
+			if (code < 32 || code > 126) return false
+			state.index += 1
+		}
+		return true
+	})
+}
+
+/**
+ * Checks whether a value is a non-empty array of unique non-empty class labels.
+ */
+export function isCompactHeadLabels(value: unknown): value is readonly string[] {
+	return holds(() => {
+		if (!isArray(value) || value.length === 0) return false
+		const seen = new Set<string>()
+		const state = { index: 0 }
+		while (state.index < value.length) {
+			const entry: unknown = value[state.index]
+			if (!isString(entry) || entry.length === 0 || seen.has(entry)) return false
+			seen.add(entry)
+			state.index += 1
+		}
+		return true
+	})
+}
+
+/**
+ * Determines whether a value is a valid half-open UTC epoch-day {@link TemporalInterval}.
+ */
+export function isTemporalInterval(value: unknown): value is TemporalInterval {
+	return holds(() => {
+		if (!isObject(value) || isArray(value)) return false
+		const start: unknown = Reflect.get(value, 'start')
+		const end: unknown = Reflect.get(value, 'end')
+		const label: unknown = Reflect.get(value, 'label')
+		return (
+			isNumber(start) &&
+			Number.isSafeInteger(start) &&
+			isNumber(end) &&
+			Number.isSafeInteger(end) &&
+			start < end &&
+			isString(label) &&
+			label.length > 0
+		)
+	})
 }

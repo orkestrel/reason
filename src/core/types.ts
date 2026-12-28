@@ -2262,3 +2262,349 @@ export interface SubjectBuilderOptions {
 	readonly on?: EmitterHooks<SubjectBuilderEventMap>
 	readonly error?: EmitterErrorHandler
 }
+
+// === Score calibration
+
+/**
+ * Names the binary admission outcome emitted by {@link ScoreCalibratorInterface.decide}.
+ */
+export type CalibrationDecision = 'admit' | 'escalate'
+
+/**
+ * Pairs a raw scalar model score with its observed binary ground-truth outcome (`0` or `1`).
+ */
+export interface CalibrationPoint {
+	readonly score: number
+	readonly outcome: 0 | 1
+}
+
+/**
+ * Configures {@link ScoreCalibrator} split-conformal miscoverage target `alpha`.
+ */
+export interface CalibrationOptions {
+	readonly alpha?: number
+}
+
+/**
+ * Summarizes a Venn-Abers probability interval, minimax probability, interval width, and
+ * split-conformal admission decision for one query score.
+ */
+export interface CalibrationEstimate {
+	readonly lower: number
+	readonly upper: number
+	readonly probability: number
+	readonly width: number
+	readonly decision: CalibrationDecision
+}
+
+/**
+ * Calibrates binary decision scores using Pool-Adjacent-Violators isotonic regression,
+ * Venn-Abers probability bounds, and finite-sample split-conformal thresholds.
+ */
+export interface ScoreCalibratorInterface {
+	readonly count: number
+	readonly alpha: number
+	readonly threshold: number
+	/** Fits calibration points and recomputes the split-conformal admission threshold. */
+	fit(points: readonly CalibrationPoint[]): void
+	/** Computes Venn-Abers probability bounds and the split-conformal admission decision for `score`. */
+	estimate(score: number): CalibrationEstimate
+	/** Returns `'admit'` when `score` meets the split-conformal threshold, else `'escalate'`. */
+	decide(score: number): CalibrationDecision
+}
+
+// === Online drift detection
+
+/**
+ * Names the two-sided CUSUM stability state reported by {@link DriftMonitorInterface}.
+ */
+export type DriftStatus = 'stable' | 'shifted'
+
+/**
+ * Configures Welford baseline warmup and two-sided CUSUM slack (`allowance`) and alarm
+ * (`threshold`) parameters for {@link DriftMonitor}.
+ */
+export interface DriftMonitorOptions {
+	readonly threshold?: number
+	readonly allowance?: number
+	readonly warmup?: number
+}
+
+/**
+ * Captures the online Welford statistics, two-sided CUSUM accumulators, and drift status after
+ * observing a stream sample.
+ */
+export interface DriftSnapshot {
+	readonly count: number
+	readonly mean: number
+	readonly variance: number
+	readonly upper: number
+	readonly lower: number
+	readonly status: DriftStatus
+}
+
+/**
+ * Monitors a scalar stream in `O(1)` memory with Welford online mean/variance and two-sided
+ * CUSUM change-point detection.
+ */
+export interface DriftMonitorInterface {
+	readonly count: number
+	readonly status: DriftStatus
+	readonly snapshot: DriftSnapshot
+	/** Records one finite scalar observation, updates Welford statistics, locks warmup baseline, and advances CUSUM state. */
+	observe(value: number): DriftSnapshot
+	/** Clears all observed samples, Welford accumulators, locked baseline, and CUSUM state. */
+	clear(): void
+}
+
+// === Exact rational dimensional quantities
+
+/**
+ * Encodes the seven SI base-unit exponents in order:
+ * `[length, mass, time, current, temperature, amount, luminous]`.
+ */
+export type DimensionVector = readonly [number, number, number, number, number, number, number]
+
+/**
+ * Defines a rational unit conversion factor relative to its dimension's canonical base unit,
+ * with an optional opaque tag (such as `'USD'`) that refuses incompatible arithmetic.
+ */
+export interface RationalUnit {
+	readonly symbol: string
+	readonly dimensions: DimensionVector
+	readonly numerator: bigint
+	readonly denominator: bigint
+	readonly tag?: string
+}
+
+/**
+ * Represents an exact canonical `bigint` rational scalar paired with a 7-exponent SI dimension
+ * vector and optional opaque domain tag.
+ */
+export interface QuantityInterface {
+	readonly numerator: bigint
+	readonly denominator: bigint
+	readonly dimensions: DimensionVector
+	readonly tag?: string
+	readonly value: number
+}
+
+// === Compact linear heads (relayed from @orkestrel/infer)
+
+/**
+ * Names whether a {@link CompactHeadInterface} selects the lowest or highest class score.
+ */
+export type CompactHeadPolarity = 'min' | 'max'
+
+/**
+ * Scores and classifies fixed-width numeric feature vectors through a folded linear head.
+ */
+export interface CompactHeadInterface {
+	/** Lists the class labels in score-row order. */
+	readonly labels: readonly string[]
+	/** Holds the expected length of each input feature vector. */
+	readonly width: number
+	/** Selects whether `classify` picks the lowest (`'min'`) or highest (`'max'`) score. */
+	readonly polarity: CompactHeadPolarity
+	/** Computes one linear score per class for `features`. */
+	score(features: ArrayLike<number>): Float64Array
+	/** Returns the label selected by `polarity` for `features`. */
+	classify(features: ArrayLike<number>): string
+}
+
+/**
+ * Configures a {@link CompactHeadInterface} from a direct weight matrix or a compact ASCII
+ * codebook, with an optional linear projection basis, class bias, and selection polarity.
+ */
+export interface CompactHeadOptions {
+	/** Lists the unique non-empty class labels in score-row order. */
+	readonly labels: readonly string[]
+	/** Holds the expected length of each input feature vector. */
+	readonly width: number
+	/** Supplies a row-major `[labels.length * width]` weight matrix when not using `codebook`. */
+	readonly matrix?: Float64Array
+	/** Supplies a printable ASCII codebook expanded into raw weights when `matrix` is absent. */
+	readonly codebook?: string
+	/** Overrides the modular power exponent used to expand `codebook`; defaults to `COMPACT_HEAD_EXPONENT`. */
+	readonly exponent?: number
+	/** Supplies an optional row-major `[rawWidth * width]` linear basis folded into the matrix. */
+	readonly basis?: Float64Array
+	/** Supplies an optional `[labels.length]` offset vector added to each class score. */
+	readonly bias?: Float64Array
+	/** Selects whether `classify` picks `'min'` or `'max'`; defaults to `'max'`. */
+	readonly polarity?: CompactHeadPolarity
+}
+
+// === Temporal intervals and Allen relations
+
+/**
+ * Names the closed interval relation emitted by `compareTemporalIntervals`.
+ */
+export type AllenRelation =
+	| 'before'
+	| 'meets'
+	| 'overlaps'
+	| 'starts'
+	| 'inside'
+	| 'finishes'
+	| 'equals'
+	| 'contains'
+	| 'after'
+
+/**
+ * Configures fiscal-year alignment when parsing fiscal year or quarter labels.
+ */
+export interface TemporalIntervalOptions {
+	/** Holds the 1-based month (`1..12`) that starts the fiscal year; defaults to `1` (January). */
+	readonly fiscal?: number
+}
+
+/**
+ * Represents a half-open UTC epoch-day span `[start, end)` (`start < end`, zero DST drift).
+ */
+export interface TemporalInterval {
+	/** Holds the inclusive UTC epoch-day start (`0` = `1970-01-01`). */
+	readonly start: number
+	/** Holds the exclusive UTC epoch-day end (`end > start`). */
+	readonly end: number
+	/** Holds the trimmed input label from which the interval was parsed. */
+	readonly label: string
+}
+
+// === Anytime-valid sequential evidence monitoring
+
+/**
+ * Names the sequential `e`-process decision status reported by {@link EvidenceMonitorInterface}.
+ */
+export type EvidenceStatus = 'open' | 'rejected'
+
+/**
+ * Configures an anytime-valid sequential `e`-process {@link EvidenceMonitorInterface}.
+ */
+export interface EvidenceMonitorOptions {
+	/** Holds the null hypothesis expected rate `mu` in `(0, 1)`; defaults to `EVIDENCE_DEFAULT_BASELINE`. */
+	readonly baseline?: number
+	/** Holds the Type-I error bound `alpha` in `(0, 1)`; defaults to `EVIDENCE_DEFAULT_ALPHA`. */
+	readonly alpha?: number
+	/** Holds the maximum fraction of `1 / baseline` allowed for predictable bets; defaults to `0.95`. */
+	readonly fraction?: number
+}
+
+/**
+ * Captures the sequential `e`-process wealth, rejection threshold, sample count, and status.
+ */
+export interface EvidenceSnapshot {
+	/** Holds the number of observations processed since creation or the last `clear`. */
+	readonly count: number
+	/** Holds the nonnegative martingale wealth `E_t`. */
+	readonly wealth: number
+	/** Holds the rejection threshold `1 / alpha`. */
+	readonly threshold: number
+	/** Reports whether the null hypothesis stays `'open'` or has been `'rejected'`. */
+	readonly status: EvidenceStatus
+}
+
+/**
+ * Monitors sequential bounded `[0, 1]` samples with an anytime-valid nonnegative supermartingale
+ * (`e`-process) that preserves Type-I error `<= alpha` under continuous peeking.
+ */
+export interface EvidenceMonitorInterface {
+	/** Holds the number of observations processed since creation or the last `clear`. */
+	readonly count: number
+	/** Holds the current martingale wealth `E_t`. */
+	readonly wealth: number
+	/** Holds the rejection threshold `1 / alpha`. */
+	readonly threshold: number
+	/** Holds the current decision status (`'open'` or `'rejected'`). */
+	readonly status: EvidenceStatus
+	/** Returns a frozen snapshot of the current evidence state. */
+	readonly snapshot: EvidenceSnapshot
+	/** Records one sample in `[0, 1]`, updates wealth using a predictable bet, and returns the snapshot. */
+	observe(sample: number): EvidenceSnapshot
+	/** Clears all observed samples, wealth, and status back to initial state. */
+	clear(): void
+}
+
+// === Finite-domain constraint solving
+
+/**
+ * Names the termination outcome of {@link ConstraintSolverInterface.solve}.
+ */
+export type ConstraintOutcome = 'satisfied' | 'unsatisfiable' | 'exhausted'
+
+/**
+ * Names the scalar comparison operators supported inside finite-domain constraints.
+ */
+export type ConstraintRelation = 'equals' | 'not' | 'above' | 'below' | 'from' | 'to'
+
+/**
+ * Declares a named finite-domain variable and its candidate numeric values.
+ */
+export interface ConstraintDomain {
+	/** Names the variable uniquely inside a {@link ConstraintProblem}. */
+	readonly name: string
+	/** Lists the finite candidate values for this variable. */
+	readonly values: readonly number[]
+}
+
+/**
+ * Enforces `left + (offset ?? 0) <relation> right` across two domain variables.
+ */
+export interface PairConstraint {
+	readonly form: 'pair'
+	readonly left: string
+	readonly right: string
+	readonly relation: ConstraintRelation
+	readonly offset?: number
+}
+
+/**
+ * Enforces `sum(variables) <relation> target` across one or more domain variables.
+ */
+export interface SumConstraint {
+	readonly form: 'sum'
+	readonly variables: readonly string[]
+	readonly relation: ConstraintRelation
+	readonly target: number
+}
+
+/**
+ * Represents one finite-domain constraint discriminated by `form`.
+ */
+export type Constraint = PairConstraint | SumConstraint
+
+/**
+ * Bundles finite variable domains and constraints handed to {@link ConstraintSolverInterface.solve}.
+ */
+export interface ConstraintProblem {
+	readonly domains: readonly ConstraintDomain[]
+	readonly constraints: readonly Constraint[]
+}
+
+/**
+ * Configures the search node budget for {@link ConstraintSolverInterface}.
+ */
+export interface ConstraintOptions {
+	/** Holds the maximum search nodes explored before returning `'exhausted'`; defaults to `CONSTRAINT_NODE_LIMIT`. */
+	readonly limit?: number
+}
+
+/**
+ * Reports the solver outcome, optional satisfying assignment, and explored search node count.
+ */
+export interface ConstraintResult {
+	readonly outcome: ConstraintOutcome
+	readonly assignment?: Readonly<Record<string, number>>
+	readonly nodes: number
+}
+
+/**
+ * Solves bounded finite-domain CSPs using AC-3 arc consistency, linear-sum bounds propagation,
+ * and MRV backtracking search.
+ */
+export interface ConstraintSolverInterface {
+	/** Holds the maximum search node budget per `solve` call. */
+	readonly limit: number
+	/** Solves `problem` deterministically within `limit` search nodes. */
+	solve(problem: ConstraintProblem): ConstraintResult
+}

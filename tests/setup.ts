@@ -3037,3 +3037,193 @@ export function generateRuleSet(random: () => number): readonly Rule[] {
 		),
 	)
 }
+
+/** Advances a deterministic Mulberry32 generator and returns a uniform number in `(0, 1)`. */
+export function nextUnitRandom(state: { seed: number }): number {
+	state.seed = (state.seed + 0x6d2b79f5) | 0
+	const t1 = Math.imul(state.seed ^ (state.seed >>> 15), 1 | state.seed)
+	const t2 = (t1 + Math.imul(t1 ^ (t1 >>> 7), 61 | t1)) ^ t1
+	const unit = ((t2 ^ (t2 >>> 14)) >>> 0) / 4294967296
+	return unit <= 1e-12 ? 1e-12 : unit
+}
+
+/** Draws a deterministic standard normal sample using Box-Muller transform. */
+export function nextStandardNormal(state: { seed: number }): number {
+	const u1 = nextUnitRandom(state)
+	const u2 = nextUnitRandom(state)
+	return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2)
+}
+
+/** Computes equal-width expected calibration error (ECE) over binary outcomes. */
+export function computeBinaryEce(
+	scores: readonly number[],
+	outcomes: ReadonlyArray<0 | 1>,
+	bins: number,
+): number {
+	const counts = new Int32Array(bins)
+	const predSum = new Float64Array(bins)
+	const trueSum = new Float64Array(bins)
+	const cursor = { index: 0 }
+	while (cursor.index < scores.length) {
+		const score = scores[cursor.index] ?? 0
+		const outcome = outcomes[cursor.index] ?? 0
+		const clamped = score < 0 ? 0 : score > 1 ? 1 : score
+		const rawBin = Math.floor(clamped * bins)
+		const bin = rawBin >= bins ? bins - 1 : rawBin
+		counts[bin] = (counts[bin] ?? 0) + 1
+		predSum[bin] = (predSum[bin] ?? 0) + clamped
+		trueSum[bin] = (trueSum[bin] ?? 0) + outcome
+		cursor.index += 1
+	}
+	const acc = { total: 0 }
+	const bState = { index: 0 }
+	while (bState.index < bins) {
+		const count = counts[bState.index] ?? 0
+		if (count > 0) {
+			const meanPred = (predSum[bState.index] ?? 0) / count
+			const meanTrue = (trueSum[bState.index] ?? 0) / count
+			acc.total += (count / scores.length) * Math.abs(meanPred - meanTrue)
+		}
+		bState.index += 1
+	}
+	return acc.total
+}
+
+/** Counts post-warmup false alarms emitted by `observe` over stationary standard-normal trials. */
+export function countStationaryAlarms(
+	runs: number,
+	warmup: number,
+	steps: number,
+	make: () => { observe(value: number): { readonly status: 'stable' | 'shifted' } },
+): { readonly alarms: number; readonly checks: number } {
+	const stats = { alarms: 0, checks: 0 }
+	const seedState = { index: 0 }
+	while (seedState.index < runs) {
+		const prng = { seed: 2000 + seedState.index * 53 }
+		const monitor = make()
+		const step = { index: 0 }
+		while (step.index < warmup + steps) {
+			const snap = monitor.observe(nextStandardNormal(prng))
+			if (step.index >= warmup) {
+				stats.checks += 1
+				if (snap.status === 'shifted') stats.alarms += 1
+			}
+			step.index += 1
+		}
+		seedState.index += 1
+	}
+	return stats
+}
+
+/** Measures mean detection delay (in post-warmup samples) for a signed mean shift. */
+export function measureShiftDelay(
+	runs: number,
+	warmup: number,
+	horizon: number,
+	shift: number,
+	seedBase: number,
+	make: () => { observe(value: number): { readonly status: 'stable' | 'shifted' } },
+): number {
+	const totals = { sum: 0 }
+	const seedState = { index: 0 }
+	while (seedState.index < runs) {
+		const prng = { seed: seedBase + seedState.index * 37 }
+		const monitor = make()
+		const warm = { index: 0 }
+		while (warm.index < warmup) {
+			monitor.observe(nextStandardNormal(prng))
+			warm.index += 1
+		}
+		const probe = { count: 0 }
+		while (probe.count < horizon) {
+			probe.count += 1
+			if (monitor.observe(nextStandardNormal(prng) + shift).status === 'shifted') break
+		}
+		totals.sum += probe.count
+		seedState.index += 1
+	}
+	return totals.sum / runs
+}
+
+/** Runs `runs` null Bernoulli trajectories with every-step peeking and returns the Type-I reject rate. */
+export function measureEvidenceNullRate(
+	runs: number,
+	horizon: number,
+	baseline: number,
+	make: () => { observe(sample: number): { readonly status: 'open' | 'rejected' } },
+): number {
+	const stats = { rejected: 0 }
+	const seedState = { index: 0 }
+	while (seedState.index < runs) {
+		const prng = { seed: 9000 + seedState.index * 71 }
+		const monitor = make()
+		const step = { index: 0, hit: false }
+		while (step.index < horizon) {
+			const sample = nextUnitRandom(prng) < baseline ? 1 : 0
+			if (monitor.observe(sample).status === 'rejected') {
+				step.hit = true
+				break
+			}
+			step.index += 1
+		}
+		if (step.hit) stats.rejected += 1
+		seedState.index += 1
+	}
+	return stats.rejected / runs
+}
+
+/** Measures mean stopping step (capped at `horizon`) under Bernoulli rate `rate`. */
+export function measureEvidenceStopTime(
+	runs: number,
+	horizon: number,
+	rate: number,
+	seedBase: number,
+	make: () => { observe(sample: number): { readonly status: 'open' | 'rejected' } },
+): number {
+	const stats = { total: 0 }
+	const seedState = { index: 0 }
+	while (seedState.index < runs) {
+		const prng = { seed: seedBase + seedState.index * 59 }
+		const monitor = make()
+		const step = { count: 0 }
+		while (step.count < horizon) {
+			step.count += 1
+			const sample = nextUnitRandom(prng) < rate ? 1 : 0
+			if (monitor.observe(sample).status === 'rejected') break
+		}
+		stats.total += step.count
+		seedState.index += 1
+	}
+	return stats.total / runs
+}
+
+/** Formats a {@link SymbolicExpression} tree into unambiguous fully parenthesized infix notation. */
+export function formatSymbolicFormula(node: SymbolicExpression): string {
+	if (node.form === 'variable') return node.name
+	if (node.form === 'constant') return String(node.value)
+	const left = formatSymbolicFormula(node.left)
+	if (
+		node.operator === 'round' ||
+		node.operator === 'ceil' ||
+		node.operator === 'floor' ||
+		node.operator === 'abs'
+	) {
+		return `${node.operator}(${left})`
+	}
+	const right = node.right === undefined ? '0' : formatSymbolicFormula(node.right)
+	if (node.operator === 'minimum') return `min(${left}, ${right})`
+	if (node.operator === 'maximum') return `max(${left}, ${right})`
+	if (node.operator === 'average') return `avg(${left}, ${right})`
+	if (node.operator === 'percentage') return `pct(${left}, ${right})`
+	const symbol =
+		node.operator === 'add'
+			? '+'
+			: node.operator === 'subtract'
+				? '-'
+				: node.operator === 'multiply'
+					? '*'
+					: node.operator === 'divide'
+						? '/'
+						: '^'
+	return `(${left} ${symbol} ${right})`
+}

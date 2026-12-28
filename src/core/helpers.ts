@@ -1,11 +1,15 @@
 import type {
 	Aggregation,
+	AllenRelation,
 	Atom,
 	Bounds,
+	CalibrationPoint,
 	CheckResult,
 	CheckState,
+	CompactHeadPolarity,
 	Definition,
 	DefinitionEnvelope,
+	DimensionVector,
 	Equation,
 	Check,
 	Expression,
@@ -22,8 +26,11 @@ import type {
 	LogicalOperator,
 	MathOperation,
 	PolarRead,
+	QuantityInterface,
 	QuantitativeClearKey,
 	QuantitativeDefinition,
+	RationalUnit,
+	TemporalInterval,
 	ReasonRefusal,
 	ReasonResult,
 	Rule,
@@ -63,20 +70,29 @@ import {
 	resolveField,
 } from '@orkestrel/contract'
 import {
+	COMPACT_HEAD_EXPONENT,
 	DEFAULT_CONFIDENCE,
 	DEFAULT_PRIORITY,
 	PROJECTION_NODE_LIMIT,
 	SUBJECT_FACT_PREFIX,
 	SUBJECT_PREDICATE,
 } from './constants.js'
-import { ReasonError } from './errors.js'
+import { isReasonError, ReasonError } from './errors.js'
 import {
 	isCheckState,
+	isCompactCodebook,
+	isCompactHeadLabels,
+	isCompactHeadPolarity,
+	isCompactPositiveInteger,
 	isComparable,
+	isDimensionVector,
 	isLookupKey,
 	isMembership,
 	isPaddedText,
 	isRange,
+	isRationalUnit,
+	isTemporalInterval,
+	matchesDimensionVector,
 } from './validators.js'
 
 // The module's pure leaves: field display, the numeric helpers, equality and
@@ -3745,4 +3761,594 @@ export function matchesFrozenTree(value: unknown): boolean {
 		}
 		return true
 	})
+}
+
+// === Score calibration
+
+/**
+ * Fits tie-grouped Pool-Adjacent-Violators (PAVA) isotonic levels over `points` sorted by
+ * ascending `score`. Returns one calibrated level per sorted element.
+ */
+export function computeIsotonicLevels(points: readonly CalibrationPoint[]): readonly number[] {
+	if (points.length === 0) return []
+	const sorted = [...points].sort((left, right) => left.score - right.score)
+	const blocks: Array<{ sum: number; weight: number; span: number }> = []
+	const cursor = { index: 0 }
+	while (cursor.index < sorted.length) {
+		const start = cursor.index
+		const first = sorted[start]
+		if (first === undefined) break
+		const group = { sum: 0, weight: 0, span: 0 }
+		while (cursor.index < sorted.length) {
+			const item = sorted[cursor.index]
+			if (item === undefined || item.score !== first.score) break
+			group.sum += item.outcome
+			group.weight += 1
+			group.span += 1
+			cursor.index += 1
+		}
+		blocks.push(group)
+		while (blocks.length >= 2) {
+			const top = blocks[blocks.length - 1]
+			const prev = blocks[blocks.length - 2]
+			if (top === undefined || prev === undefined) break
+			if (prev.sum / prev.weight <= top.sum / top.weight) break
+			prev.sum += top.sum
+			prev.weight += top.weight
+			prev.span += top.span
+			blocks.pop()
+		}
+	}
+	const out: number[] = []
+	const bState = { index: 0 }
+	while (bState.index < blocks.length) {
+		const block = blocks[bState.index]
+		if (block !== undefined) {
+			const level = block.sum / block.weight
+			const fill = { count: 0 }
+			while (fill.count < block.span) {
+				out.push(level)
+				fill.count += 1
+			}
+		}
+		bState.index += 1
+	}
+	return out
+}
+
+/**
+ * Computes the Venn-Abers probability value at `score` by fitting tie-grouped PAVA on `points`
+ * augmented with `(score, outcome)`.
+ */
+export function computeAugmentedLevel(
+	points: readonly CalibrationPoint[],
+	score: number,
+	outcome: 0 | 1,
+): number {
+	const augmented = [...points, { score, outcome }].sort((left, right) => left.score - right.score)
+	const levels = computeIsotonicLevels(augmented)
+	const cursor = { index: 0 }
+	while (cursor.index < augmented.length) {
+		const item = augmented[cursor.index]
+		if (item !== undefined && item.score === score) {
+			return levels[cursor.index] ?? outcome
+		}
+		cursor.index += 1
+	}
+	return outcome
+}
+
+/**
+ * Computes the finite-sample split-conformal admission score threshold for target miscoverage
+ * `alpha` over positive (`outcome === 1`) calibration examples.
+ */
+export function computeConformalThreshold(
+	points: readonly CalibrationPoint[],
+	alpha: number,
+): number {
+	const positives: number[] = []
+	const cursor = { index: 0 }
+	while (cursor.index < points.length) {
+		const item = points[cursor.index]
+		if (item !== undefined && item.outcome === 1) {
+			positives.push(item.score)
+		}
+		cursor.index += 1
+	}
+	const total = positives.length
+	if (total === 0) return Number.POSITIVE_INFINITY
+	positives.sort((left, right) => left - right)
+	const rank = Math.ceil((total + 1) * (1 - alpha))
+	if (rank > total) return Number.NEGATIVE_INFINITY
+	return positives[total - rank] ?? Number.POSITIVE_INFINITY
+}
+
+// === Exact rational dimensional quantities
+
+/**
+ * Computes the non-negative greatest common divisor of two `bigint` integers.
+ */
+export function computeBigIntGcd(left: bigint, right: bigint): bigint {
+	const state = {
+		a: left < 0n ? -left : left,
+		b: right < 0n ? -right : right,
+	}
+	while (state.b !== 0n) {
+		const remainder = state.a % state.b
+		state.a = state.b
+		state.b = remainder
+	}
+	return state.a
+}
+
+/**
+ * Converts a `bigint` or safe integer `number` into a `bigint`, throwing `ReasonError('INVALID')`
+ * on non-integers or non-finite inputs.
+ */
+export function resolveExactInteger(value: bigint | number, label: string): bigint {
+	if (typeof value === 'bigint') return value
+	if (!isNumber(value) || !Number.isFinite(value) || !Number.isSafeInteger(value)) {
+		throw new ReasonError('INVALID', `Quantity ${label} must be a bigint or safe integer.`)
+	}
+	return BigInt(value === 0 ? 0 : value)
+}
+
+/**
+ * Normalizes a rational pair and 7-exponent SI dimension vector into a frozen canonical
+ * {@link QuantityInterface}.
+ */
+export function buildQuantityValue(
+	numerator: bigint,
+	denominator: bigint,
+	dimensions: DimensionVector,
+	tag?: string,
+): QuantityInterface {
+	if (denominator === 0n) {
+		throw new ReasonError('INVALID', 'Quantity denominator must be non-zero.')
+	}
+	if (!isDimensionVector(dimensions)) {
+		throw new ReasonError('INVALID', 'Quantity dimensions must be 7 finite integers.')
+	}
+	if (tag !== undefined && (!isString(tag) || tag.length === 0)) {
+		throw new ReasonError('INVALID', 'Quantity tag must be a non-empty string when provided.')
+	}
+	const signedNum = denominator < 0n ? -numerator : numerator
+	const signedDen = denominator < 0n ? -denominator : denominator
+	const divisor = signedNum === 0n ? 1n : computeBigIntGcd(signedNum, signedDen)
+	const reducedNum = signedNum === 0n ? 0n : signedNum / divisor
+	const reducedDen = signedNum === 0n ? 1n : signedDen / divisor
+	const frozenDims: DimensionVector = Object.freeze([
+		dimensions[0] === 0 ? 0 : dimensions[0],
+		dimensions[1] === 0 ? 0 : dimensions[1],
+		dimensions[2] === 0 ? 0 : dimensions[2],
+		dimensions[3] === 0 ? 0 : dimensions[3],
+		dimensions[4] === 0 ? 0 : dimensions[4],
+		dimensions[5] === 0 ? 0 : dimensions[5],
+		dimensions[6] === 0 ? 0 : dimensions[6],
+	])
+	const value = Number(reducedNum) / Number(reducedDen)
+	return tag === undefined
+		? Object.freeze({
+				numerator: reducedNum,
+				denominator: reducedDen,
+				dimensions: frozenDims,
+				value,
+			})
+		: Object.freeze({
+				numerator: reducedNum,
+				denominator: reducedDen,
+				dimensions: frozenDims,
+				tag,
+				value,
+			})
+}
+
+/**
+ * Adds two dimensionally and tag-compatible {@link QuantityInterface} values exactly.
+ */
+export function addQuantities(
+	left: QuantityInterface,
+	right: QuantityInterface,
+): QuantityInterface {
+	if (!matchesDimensionVector(left.dimensions, right.dimensions) || left.tag !== right.tag) {
+		throw new ReasonError('MISMATCH', 'Cannot add quantities with incompatible dimensions or tags.')
+	}
+	return buildQuantityValue(
+		left.numerator * right.denominator + right.numerator * left.denominator,
+		left.denominator * right.denominator,
+		left.dimensions,
+		left.tag,
+	)
+}
+
+/**
+ * Subtracts `right` from `left` when both carry identical dimensions and tags.
+ */
+export function subtractQuantities(
+	left: QuantityInterface,
+	right: QuantityInterface,
+): QuantityInterface {
+	if (!matchesDimensionVector(left.dimensions, right.dimensions) || left.tag !== right.tag) {
+		throw new ReasonError(
+			'MISMATCH',
+			'Cannot subtract quantities with incompatible dimensions or tags.',
+		)
+	}
+	return buildQuantityValue(
+		left.numerator * right.denominator - right.numerator * left.denominator,
+		left.denominator * right.denominator,
+		left.dimensions,
+		left.tag,
+	)
+}
+
+/**
+ * Multiplies two {@link QuantityInterface} values, summing their SI dimension exponents.
+ */
+export function multiplyQuantities(
+	left: QuantityInterface,
+	right: QuantityInterface,
+): QuantityInterface {
+	if (left.tag !== undefined && right.tag !== undefined && left.tag !== right.tag) {
+		throw new ReasonError('MISMATCH', 'Cannot multiply quantities with conflicting opaque tags.')
+	}
+	const dimensions: DimensionVector = [
+		left.dimensions[0] + right.dimensions[0],
+		left.dimensions[1] + right.dimensions[1],
+		left.dimensions[2] + right.dimensions[2],
+		left.dimensions[3] + right.dimensions[3],
+		left.dimensions[4] + right.dimensions[4],
+		left.dimensions[5] + right.dimensions[5],
+		left.dimensions[6] + right.dimensions[6],
+	]
+	const tag = left.tag ?? right.tag
+	return buildQuantityValue(
+		left.numerator * right.numerator,
+		left.denominator * right.denominator,
+		dimensions,
+		tag,
+	)
+}
+
+/**
+ * Divides `left` by `right`, subtracting SI dimension exponents and refusing zero divisors or
+ * incompatible opaque tags.
+ */
+export function divideQuantities(
+	left: QuantityInterface,
+	right: QuantityInterface,
+): QuantityInterface {
+	if (right.numerator === 0n) {
+		throw new ReasonError('INVALID', 'Cannot divide quantity by zero.')
+	}
+	if (left.tag !== undefined && right.tag !== undefined && left.tag !== right.tag) {
+		throw new ReasonError('MISMATCH', 'Cannot divide quantities with conflicting opaque tags.')
+	}
+	if (left.tag === undefined && right.tag !== undefined) {
+		throw new ReasonError('MISMATCH', 'Cannot invert an opaque quantity tag.')
+	}
+	const dimensions: DimensionVector = [
+		left.dimensions[0] - right.dimensions[0],
+		left.dimensions[1] - right.dimensions[1],
+		left.dimensions[2] - right.dimensions[2],
+		left.dimensions[3] - right.dimensions[3],
+		left.dimensions[4] - right.dimensions[4],
+		left.dimensions[5] - right.dimensions[5],
+		left.dimensions[6] - right.dimensions[6],
+	]
+	const tag = left.tag !== undefined && right.tag === undefined ? left.tag : undefined
+	return buildQuantityValue(
+		left.numerator * right.denominator,
+		left.denominator * right.numerator,
+		dimensions,
+		tag,
+	)
+}
+
+/**
+ * Compares two dimensionally and tag-compatible {@link QuantityInterface} values exactly using
+ * cross-multiplication.
+ */
+export function compareQuantities(left: QuantityInterface, right: QuantityInterface): -1 | 0 | 1 {
+	if (!matchesDimensionVector(left.dimensions, right.dimensions) || left.tag !== right.tag) {
+		throw new ReasonError(
+			'MISMATCH',
+			'Cannot compare quantities with incompatible dimensions or tags.',
+		)
+	}
+	const lhs = left.numerator * right.denominator
+	const rhs = right.numerator * left.denominator
+	return lhs < rhs ? -1 : lhs > rhs ? 1 : 0
+}
+
+/**
+ * Converts `quantity` expressed in `source` units into `target` units using exact rational scale
+ * ratios.
+ */
+export function convertQuantity(
+	quantity: QuantityInterface,
+	source: RationalUnit,
+	target: RationalUnit,
+): QuantityInterface {
+	if (!isRationalUnit(source) || !isRationalUnit(target)) {
+		throw new ReasonError('INVALID', 'Source and target must be valid RationalUnit values.')
+	}
+	if (target.numerator === 0n) {
+		throw new ReasonError('INVALID', 'Target RationalUnit factor must be non-zero.')
+	}
+	if (
+		!matchesDimensionVector(quantity.dimensions, source.dimensions) ||
+		!matchesDimensionVector(source.dimensions, target.dimensions) ||
+		quantity.tag !== source.tag ||
+		source.tag !== target.tag
+	) {
+		throw new ReasonError(
+			'MISMATCH',
+			'Cannot convert quantity across incompatible dimensions or tags.',
+		)
+	}
+	return buildQuantityValue(
+		quantity.numerator * source.numerator * target.denominator,
+		quantity.denominator * source.denominator * target.numerator,
+		target.dimensions,
+		target.tag,
+	)
+}
+
+// === Compact linear heads
+
+/**
+ * Expands a printable ASCII codebook string into a row-major `[classes, codebook.length]`
+ * signed 64-bit modular-power weight table.
+ */
+export function expandCompactCodebook(
+	codebook: string,
+	classes: number,
+	exponent: number = COMPACT_HEAD_EXPONENT,
+): Float64Array {
+	if (!isCompactCodebook(codebook)) {
+		throw new ReasonError(
+			'INVALID',
+			'Codebook must be a non-empty string of printable ASCII characters (32..126).',
+		)
+	}
+	if (!isCompactPositiveInteger(classes)) {
+		throw new ReasonError('INVALID', 'Class count must be a positive safe integer.', { classes })
+	}
+	if (!isCompactPositiveInteger(exponent)) {
+		throw new ReasonError('INVALID', 'Exponent must be a positive safe integer.', { exponent })
+	}
+	const half = 1n << 63n
+	const modulus = 1n << 64n
+	const count = codebook.length
+	const table = new Float64Array(classes * count)
+	const rowState = { row: 0 }
+	while (rowState.row < classes) {
+		const exp = BigInt(exponent + rowState.row)
+		const rowOffset = rowState.row * count
+		const colState = { col: 0 }
+		while (colState.col < count) {
+			const byteValue = BigInt(codebook.charCodeAt(colState.col) & 0xff)
+			const wrapped = ((byteValue ** exp + half) % modulus) - half
+			table[rowOffset + colState.col] = Number(wrapped)
+			colState.col += 1
+		}
+		rowState.row += 1
+	}
+	return table
+}
+
+/**
+ * Folds a row-major `[classes, rawWidth]` weight matrix through a row-major `[rawWidth, width]`
+ * linear basis into a row-major `[classes, width]` matrix satisfying `folded @ x === raw @ (basis @ x)`.
+ */
+export function foldLinearWeights(
+	raw: Float64Array,
+	classes: number,
+	rawWidth: number,
+	basis: Float64Array,
+	width: number,
+): Float64Array {
+	if (
+		!isCompactPositiveInteger(classes) ||
+		!isCompactPositiveInteger(rawWidth) ||
+		!isCompactPositiveInteger(width)
+	) {
+		throw new ReasonError('INVALID', 'Matrix dimensions must be positive safe integers.', {
+			classes,
+			rawWidth,
+			width,
+		})
+	}
+	const rawSize = classes * rawWidth
+	if (!(raw instanceof Float64Array) || raw.length !== rawSize || !raw.every(Number.isFinite)) {
+		throw new ReasonError(
+			'INVALID',
+			`Raw weight matrix must be a finite Float64Array of length ${rawSize}.`,
+			{ expected: rawSize },
+		)
+	}
+	const basisSize = rawWidth * width
+	if (
+		!(basis instanceof Float64Array) ||
+		basis.length !== basisSize ||
+		!basis.every(Number.isFinite)
+	) {
+		throw new ReasonError(
+			'INVALID',
+			`Linear basis must be a finite Float64Array of length ${basisSize}.`,
+			{ expected: basisSize },
+		)
+	}
+	const folded = new Float64Array(classes * width)
+	const rowState = { row: 0 }
+	while (rowState.row < classes) {
+		const rawOffset = rowState.row * rawWidth
+		const outOffset = rowState.row * width
+		const modeState = { mode: 0 }
+		while (modeState.mode < rawWidth) {
+			const weight = raw[rawOffset + modeState.mode] ?? 0
+			if (weight !== 0) {
+				const basisOffset = modeState.mode * width
+				const colState = { col: 0 }
+				while (colState.col < width) {
+					folded[outOffset + colState.col] =
+						(folded[outOffset + colState.col] ?? 0) +
+						weight * (basis[basisOffset + colState.col] ?? 0)
+					colState.col += 1
+				}
+			}
+			modeState.mode += 1
+		}
+		rowState.row += 1
+	}
+	if (!folded.every(Number.isFinite)) {
+		throw new ReasonError('INVALID', 'Folded linear matrix produced a non-finite entry.')
+	}
+	return folded
+}
+
+/**
+ * Scores a fixed-width feature vector against a row-major `[classes, width]` linear matrix and
+ * optional bias, skipping zero entries in `features`.
+ */
+export function scoreCompactMatrix(
+	features: ArrayLike<number>,
+	matrix: Float64Array,
+	bias: Float64Array | undefined,
+	classes: number,
+	width: number,
+): Float64Array {
+	if (!isCompactPositiveInteger(classes) || !isCompactPositiveInteger(width)) {
+		throw new ReasonError('INVALID', 'Matrix dimensions must be positive safe integers.', {
+			classes,
+			width,
+		})
+	}
+	const matrixSize = classes * width
+	if (!(matrix instanceof Float64Array) || matrix.length !== matrixSize) {
+		throw new ReasonError(
+			'INVALID',
+			`Compact weight matrix must be a Float64Array of length ${matrixSize}.`,
+			{ expected: matrixSize },
+		)
+	}
+	if (bias !== undefined && (!(bias instanceof Float64Array) || bias.length !== classes)) {
+		throw new ReasonError('INVALID', `Compact bias must be a Float64Array of length ${classes}.`, {
+			expected: classes,
+		})
+	}
+	const result = attempt(() => {
+		if (!isObject(features)) {
+			throw new ReasonError('INVALID', `Feature vector must be an object of length ${width}.`, {
+				width,
+			})
+		}
+		const length: unknown = Reflect.get(features, 'length')
+		if (length !== width) {
+			throw new ReasonError(
+				'INVALID',
+				`A compact head over ${width} features reads a vector of ${width} values; it received ${String(length)}.`,
+				{ width },
+			)
+		}
+		const scores = new Float64Array(classes)
+		if (bias !== undefined) scores.set(bias)
+		const colState = { col: 0 }
+		while (colState.col < width) {
+			const value: unknown = features[colState.col]
+			if (!isNumber(value) || !Number.isFinite(value)) {
+				throw new ReasonError(
+					'INVALID',
+					`Feature entry at index ${colState.col} must be a finite number.`,
+					{ index: colState.col },
+				)
+			}
+			if (value !== 0) {
+				const rowState = { row: 0 }
+				while (rowState.row < classes) {
+					scores[rowState.row] =
+						(scores[rowState.row] ?? 0) + (matrix[rowState.row * width + colState.col] ?? 0) * value
+					rowState.row += 1
+				}
+			}
+			colState.col += 1
+		}
+		return scores
+	})
+	if (!isSuccess(result)) {
+		if (isReasonError(result.error)) throw result.error
+		throw new ReasonError('INVALID', `Feature vector could not be read for width ${width}.`, {
+			width,
+		})
+	}
+	return result.value
+}
+
+/**
+ * Selects the winning label from `scores` under `'min'` or `'max'` polarity, breaking ties by the
+ * lowest index.
+ */
+export function selectCompactLabel(
+	scores: Float64Array,
+	labels: readonly string[],
+	polarity: CompactHeadPolarity,
+): string {
+	if (!isCompactHeadLabels(labels)) {
+		throw new ReasonError(
+			'INVALID',
+			'Labels must be a non-empty array of unique non-empty strings.',
+		)
+	}
+	if (!isCompactHeadPolarity(polarity)) {
+		throw new ReasonError('INVALID', 'Polarity must be "min" or "max".')
+	}
+	if (
+		!(scores instanceof Float64Array) ||
+		scores.length !== labels.length ||
+		!scores.every(Number.isFinite)
+	) {
+		throw new ReasonError(
+			'INVALID',
+			`Scores must be a finite Float64Array of length ${labels.length}.`,
+			{
+				expected: labels.length,
+			},
+		)
+	}
+	const best = { index: 0, score: scores[0] ?? 0 }
+	const cursor = { index: 1 }
+	while (cursor.index < scores.length) {
+		const score = scores[cursor.index] ?? 0
+		if (polarity === 'min' ? score < best.score : score > best.score) {
+			best.score = score
+			best.index = cursor.index
+		}
+		cursor.index += 1
+	}
+	return labels[best.index] ?? ''
+}
+
+// === Temporal intervals and Allen relations
+
+/**
+ * Compares two half-open UTC epoch-day intervals `[start, end)` and returns their closed
+ * {@link AllenRelation} (`'inside'`, never `'during'`).
+ */
+export function compareTemporalIntervals(
+	left: TemporalInterval,
+	right: TemporalInterval,
+): AllenRelation {
+	if (!isTemporalInterval(left) || !isTemporalInterval(right)) {
+		throw new ReasonError('INVALID', 'Expected valid TemporalInterval arguments.')
+	}
+	if (left.end < right.start) return 'before'
+	if (left.end === right.start) return 'meets'
+	if (left.start >= right.end) return 'after'
+	if (left.start === right.start && left.end === right.end) return 'equals'
+	if (left.start === right.start && left.end < right.end) return 'starts'
+	if (left.start > right.start && left.end === right.end) return 'finishes'
+	if (left.start > right.start && left.end < right.end) return 'inside'
+	if (left.start <= right.start && left.end >= right.end) return 'contains'
+	return 'overlaps'
 }

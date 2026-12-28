@@ -3,16 +3,27 @@ import type {
 	AggregatorInterface,
 	AggregatorOptions,
 	Bounds,
+	CalibrationOptions,
+	CalibrationPoint,
 	Check,
+	CompactHeadInterface,
+	CompactHeadOptions,
 	Comparison,
+	ConstraintOptions,
+	ConstraintSolverInterface,
 	Definition,
 	DefinitionBuilderInterface,
 	DefinitionBuilderOptions,
+	DimensionVector,
+	DriftMonitorInterface,
+	DriftMonitorOptions,
 	Equation,
 	EquationManagerInterface,
 	EquationManagerOptions,
 	EvaluatorInterface,
 	EvaluatorOptions,
+	EvidenceMonitorInterface,
+	EvidenceMonitorOptions,
 	Expression,
 	Fact,
 	FactManagerInterface,
@@ -36,12 +47,14 @@ import type {
 	MathOperation,
 	QuantitativeDefinition,
 	QuantitativeReasonerOptions,
+	QuantityInterface,
 	ReasonInterface,
 	ReasonOptions,
 	ReasonerInterface,
 	Rule,
 	RuleManagerInterface,
 	RuleManagerOptions,
+	ScoreCalibratorInterface,
 	Subject,
 	SubjectBuilderInterface,
 	SubjectBuilderOptions,
@@ -57,8 +70,14 @@ import type {
 } from './types.js'
 import type { ContractInterface, FieldPath } from '@orkestrel/contract'
 import { createContract } from '@orkestrel/contract'
-import { DEFAULT_CONFIDENCE } from './constants.js'
+import { CompactHead } from './CompactHead.js'
+import { ConstraintSolver } from './ConstraintSolver.js'
+import { DEFAULT_CONFIDENCE, DIMENSIONLESS_VECTOR } from './constants.js'
+import { DriftMonitor } from './DriftMonitor.js'
+import { EvidenceMonitor } from './EvidenceMonitor.js'
+import { Quantity } from './Quantity.js'
 import { Reason } from './Reason.js'
+import { ScoreCalibrator } from './ScoreCalibrator.js'
 import { SubjectDoor } from './SubjectDoor.js'
 import {
 	createDefinitionShape,
@@ -1271,4 +1290,57 @@ export function createDeductiveDefinition(
 		strategy: 'forward',
 		...overrides,
 	}
+}
+
+/**
+ * Creates a {@link ScoreCalibratorInterface} backed by tie-grouped PAVA isotonic regression,
+ * Venn-Abers minimax probability bounds, and finite-sample split-conformal thresholds.
+ */
+export function createScoreCalibrator(
+	points?: readonly CalibrationPoint[],
+	options?: CalibrationOptions,
+): ScoreCalibratorInterface {
+	return new ScoreCalibrator(points, options)
+}
+
+/**
+ * Creates an `O(1)`-memory {@link DriftMonitorInterface} backed by Welford online variance and
+ * two-sided CUSUM change-point detection.
+ */
+export function createDriftMonitor(options?: DriftMonitorOptions): DriftMonitorInterface {
+	return new DriftMonitor(options)
+}
+
+/**
+ * Creates an exact canonical {@link QuantityInterface} rational with a 7-exponent SI dimension
+ * vector and optional opaque domain tag.
+ */
+export function createQuantity(
+	numerator: bigint | number,
+	denominator: bigint | number = 1n,
+	dimensions: DimensionVector = DIMENSIONLESS_VECTOR,
+	tag?: string,
+): QuantityInterface {
+	return new Quantity(numerator, denominator, dimensions, tag)
+}
+
+/**
+ * Creates a {@link CompactHeadInterface} from a direct weight matrix or compact ASCII codebook.
+ */
+export function createCompactHead(options: CompactHeadOptions): CompactHeadInterface {
+	return new CompactHead(options)
+}
+
+/**
+ * Creates an anytime-valid sequential `e`-process {@link EvidenceMonitorInterface}.
+ */
+export function createEvidenceMonitor(options?: EvidenceMonitorOptions): EvidenceMonitorInterface {
+	return new EvidenceMonitor(options)
+}
+
+/**
+ * Creates a bounded finite-domain {@link ConstraintSolverInterface}.
+ */
+export function createConstraintSolver(options?: ConstraintOptions): ConstraintSolverInterface {
+	return new ConstraintSolver(options)
 }
