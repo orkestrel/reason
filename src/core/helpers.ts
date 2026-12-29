@@ -26,6 +26,7 @@ import type {
 	LogicalOperator,
 	MathOperation,
 	PolarRead,
+	PrintedDecimal,
 	QuantityInterface,
 	QuantitativeClearKey,
 	QuantitativeDefinition,
@@ -42,6 +43,8 @@ import type {
 	SymbolicClearKey,
 	SymbolicDefinition,
 	SymbolicExpression,
+	TotalResult,
+	TotalStatus,
 } from './types.js'
 import type {
 	AuditFault,
@@ -89,6 +92,7 @@ import {
 	isLookupKey,
 	isMembership,
 	isPaddedText,
+	isPrintedDecimal,
 	isRange,
 	isRationalUnit,
 	isTemporalInterval,
@@ -4351,4 +4355,60 @@ export function compareTemporalIntervals(
 	if (left.start > right.start && left.end < right.end) return 'inside'
 	if (left.start <= right.start && left.end >= right.end) return 'contains'
 	return 'overlaps'
+}
+
+// === Printed-decimal total verification
+
+/**
+ * Verifies printed line items against a printed total using exact `bigint` half-unit interval
+ * arithmetic at `scale = max(total.scale, ...lines.map((line) => line.scale)) + 1`.
+ */
+export function verifyTotal(lines: readonly PrintedDecimal[], total: PrintedDecimal): TotalResult {
+	if (!isArray(lines)) {
+		throw new ReasonError('INVALID', 'Expected lines to be an array of PrintedDecimal values.')
+	}
+	if (!isPrintedDecimal(total)) {
+		throw new ReasonError('INVALID', 'Expected total to be a valid PrintedDecimal value.')
+	}
+	const scan = { maxScale: total.scale, index: 0 }
+	while (scan.index < lines.length) {
+		const line: unknown = lines[scan.index]
+		if (!isPrintedDecimal(line)) {
+			throw new ReasonError(
+				'INVALID',
+				`Expected line ${String(scan.index)} to be a valid PrintedDecimal value.`,
+			)
+		}
+		if (line.scale > scan.maxScale) scan.maxScale = line.scale
+		scan.index += 1
+	}
+	const workScale = scan.maxScale + 1
+	const totalFactor = 10n ** BigInt(workScale - total.scale)
+	const totalSigned = total.negative === true ? -total.mantissa : total.mantissa
+	const scaledTotal = totalSigned * totalFactor
+	const totals = {
+		sum: 0n,
+		bound: 5n * 10n ** BigInt(workScale - total.scale - 1),
+		index: 0,
+	}
+	while (totals.index < lines.length) {
+		const line = lines[totals.index]
+		if (line !== undefined) {
+			const signed = line.negative === true ? -line.mantissa : line.mantissa
+			totals.sum += signed * 10n ** BigInt(workScale - line.scale)
+			totals.bound += 5n * 10n ** BigInt(workScale - line.scale - 1)
+		}
+		totals.index += 1
+	}
+	const difference = totals.sum >= scaledTotal ? totals.sum - scaledTotal : scaledTotal - totals.sum
+	const status: TotalStatus =
+		difference === 0n ? 'exact' : difference <= totals.bound ? 'rounded' : 'mismatch'
+	return {
+		status,
+		sum: totals.sum,
+		total: scaledTotal,
+		difference,
+		bound: totals.bound,
+		scale: workScale,
+	}
 }

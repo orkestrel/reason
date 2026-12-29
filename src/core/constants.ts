@@ -258,3 +258,6 @@ export const EVIDENCE_MAX_FRACTION = 0.95
 
 /** Holds the default search node budget for {@link ConstraintSolver}. */
 export const CONSTRAINT_NODE_LIMIT = 10000
+
+/** Holds the maximum permitted fractional digit count for {@link PrintedDecimal}. */
+export const PRINTED_DECIMAL_MAX_SCALE = 18

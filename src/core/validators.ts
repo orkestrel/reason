@@ -36,6 +36,7 @@ import type {
 	LogicalOperator,
 	LogicalResult,
 	MathOperation,
+	PrintedDecimal,
 	QuantitativeClearKey,
 	QuantitativeDefinition,
 	QuantitativeResult,
@@ -52,6 +53,8 @@ import type {
 	SymbolicDefinition,
 	SymbolicExpression,
 	SymbolicResult,
+	TotalResult,
+	TotalStatus,
 	Transform,
 } from './types.js'
 import {
@@ -93,6 +96,7 @@ import {
 	DEFINITION_BUILDER_BRAND,
 	LOGICAL_OPERATORS,
 	MATH_OPERATIONS,
+	PRINTED_DECIMAL_MAX_SCALE,
 	REASON_REFUSAL_CAUSES,
 	REASONINGS,
 	SUBJECT_BUILDER_BRAND,
@@ -2209,5 +2213,88 @@ export function isTemporalInterval(value: unknown): value is TemporalInterval {
 			isString(label) &&
 			label.length > 0
 		)
+	})
+}
+
+/**
+ * Determines whether a value is a {@link TotalStatus} literal (`'exact'`, `'rounded'`, or
+ * `'mismatch'`).
+ */
+export function isTotalStatus(value: unknown): value is TotalStatus {
+	return holds(() => value === 'exact' || value === 'rounded' || value === 'mismatch')
+}
+
+/**
+ * Determines whether a value is a valid {@link PrintedDecimal}.
+ *
+ * @remarks
+ * Accepts `negative: true` with `mantissa: 0n` (`-0.00`). Refuses `negative: true` paired with a
+ * negative `mantissa`, non-boolean `negative`, non-`bigint` `mantissa`, and `scale` values outside
+ * safe integers `0..PRINTED_DECIMAL_MAX_SCALE` (including `-0`).
+ */
+export function isPrintedDecimal(value: unknown): value is PrintedDecimal {
+	return holds(() => {
+		if (!isObject(value) || isArray(value)) return false
+		const mantissa: unknown = Reflect.get(value, 'mantissa')
+		const scale: unknown = Reflect.get(value, 'scale')
+		const negative: unknown = Reflect.get(value, 'negative')
+		if (typeof mantissa !== 'bigint') return false
+		if (
+			!isNumber(scale) ||
+			!Number.isSafeInteger(scale) ||
+			Object.is(scale, -0) ||
+			scale < 0 ||
+			scale > PRINTED_DECIMAL_MAX_SCALE
+		) {
+			return false
+		}
+		if (negative !== undefined && !isBoolean(negative)) return false
+		if (negative === true && mantissa < 0n) return false
+		return true
+	})
+}
+
+/**
+ * Determines whether a value is a consistent {@link TotalResult}.
+ *
+ * @remarks
+ * Checks `scale` as a safe integer in `[1, PRINTED_DECIMAL_MAX_SCALE + 1]`, non-negative
+ * `difference` and `bound`, exact `difference === |sum - total|`, and `status` consistency
+ * (`'exact'` iff `difference === 0n`, `'rounded'` iff `0n < difference <= bound`, `'mismatch'`
+ * iff `difference > bound`).
+ */
+export function isTotalResult(value: unknown): value is TotalResult {
+	return holds(() => {
+		if (!isObject(value) || isArray(value)) return false
+		const status: unknown = Reflect.get(value, 'status')
+		const sum: unknown = Reflect.get(value, 'sum')
+		const total: unknown = Reflect.get(value, 'total')
+		const difference: unknown = Reflect.get(value, 'difference')
+		const bound: unknown = Reflect.get(value, 'bound')
+		const scale: unknown = Reflect.get(value, 'scale')
+		if (!isTotalStatus(status)) return false
+		if (
+			typeof sum !== 'bigint' ||
+			typeof total !== 'bigint' ||
+			typeof difference !== 'bigint' ||
+			typeof bound !== 'bigint'
+		) {
+			return false
+		}
+		if (
+			!isNumber(scale) ||
+			!Number.isSafeInteger(scale) ||
+			Object.is(scale, -0) ||
+			scale < 1 ||
+			scale > PRINTED_DECIMAL_MAX_SCALE + 1
+		) {
+			return false
+		}
+		if (difference < 0n || bound < 0n) return false
+		const computed = sum >= total ? sum - total : total - sum
+		if (difference !== computed) return false
+		if (status === 'exact') return difference === 0n
+		if (status === 'rounded') return difference > 0n && difference <= bound
+		return difference > bound
 	})
 }

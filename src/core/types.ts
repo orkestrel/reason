@@ -2608,3 +2608,74 @@ export interface ConstraintSolverInterface {
 	/** Solves `problem` deterministically within `limit` search nodes. */
 	solve(problem: ConstraintProblem): ConstraintResult
 }
+
+/**
+ * Classifies exact printed-decimal total verification into `'exact'`, `'rounded'` (within half-unit
+ * bounds across lines and printed total), or `'mismatch'` (outside the half-unit bound).
+ *
+ * @example
+ * ```ts
+ * const status: TotalStatus = 'rounded'
+ * ```
+ */
+export type TotalStatus = 'exact' | 'rounded' | 'mismatch'
+
+/**
+ * Represents one printed base-10 decimal value as an exact `bigint` mantissa paired with its
+ * fractional digit count (`scale` in `[0, PRINTED_DECIMAL_MAX_SCALE]`).
+ *
+ * @remarks
+ * A negative value is encoded either with a negative `mantissa` or with a non-negative `mantissa`
+ * and `negative: true` (preserving `-0.00`). Passing `negative: true` with a negative `mantissa`
+ * is refused as ambiguous (`ReasonError` `'INVALID'`).
+ *
+ * @example
+ * ```ts
+ * const share: PrintedDecimal = { mantissa: 3333n, scale: 2 } // 33.33
+ * const credit: PrintedDecimal = { mantissa: 4500n, scale: 2, negative: true } // -45.00
+ * ```
+ */
+export interface PrintedDecimal {
+	/** Holds the base-10 integer mantissa at `scale` decimal places. */
+	readonly mantissa: bigint
+	/** Holds the count of printed fractional digits (`0..PRINTED_DECIMAL_MAX_SCALE`). */
+	readonly scale: number
+	/** Flags a negative sign on a non-negative `mantissa`, including `-0.00`. */
+	readonly negative?: boolean
+}
+
+/**
+ * Reports exact `bigint` half-unit interval verification of printed line items against a printed
+ * total at `scale = max(total.scale, ...lines.map((line) => line.scale)) + 1`.
+ *
+ * @remarks
+ * Storing values at `maxScale + 1` represents every half-unit tolerance `0.5 * 10^(-d)` as the
+ * exact integer `5n * 10n ** BigInt(scale - d - 1)`. `difference` is `|sum - total|`, and `bound`
+ * is the sum of each line's half-unit tolerance plus the printed total's half-unit tolerance.
+ *
+ * @example
+ * ```ts
+ * const result: TotalResult = {
+ * 	status: 'rounded',
+ * 	sum: 99990n,
+ * 	total: 100000n,
+ * 	difference: 10n,
+ * 	bound: 20n,
+ * 	scale: 3,
+ * }
+ * ```
+ */
+export interface TotalResult {
+	/** Classifies the comparison as `'exact'`, `'rounded'`, or `'mismatch'`. */
+	readonly status: TotalStatus
+	/** Holds the exact sum of `lines` scaled to `scale`. */
+	readonly sum: bigint
+	/** Holds the printed `total` scaled to `scale`. */
+	readonly total: bigint
+	/** Holds the non-negative absolute residual `|sum - total|` at `scale`. */
+	readonly difference: bigint
+	/** Holds the exact summed half-unit rounding bound across `lines` and `total` at `scale`. */
+	readonly bound: bigint
+	/** Holds the working base-10 scale (`maxScale + 1`). */
+	readonly scale: number
+}

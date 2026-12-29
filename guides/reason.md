@@ -305,6 +305,7 @@ The definitions & subjects capability layer (§ Classes) adds a pure, copy-on-wr
 | `parseTemporalInterval`       | function | `(text: string, options?: TemporalIntervalOptions) => TemporalInterval \| undefined`                                                      | Parses an ISO-8601 date, ISO date range (`YYYY-MM-DD/YYYY-MM-DD`), calendar year (`YYYY`), fiscal year (`FY2025`), fiscal quarter (`Q1 2026`, `Q4 FY2025`), or month-day-year string (`Jan 15, 2026`) into a half-open UTC epoch-day `TemporalInterval`, returning `undefined` on vague, unanchored, or invalid calendar dates. |
 | `parseFormula`                | function | `(text: string) => SymbolicExpression \| undefined`                                                                                       | Parses an infix arithmetic formula into a validated `SymbolicExpression` tree using an iterative Pratt precedence-climbing parser. Returns `undefined` on ambiguous `-x^y`, postfix `%`, implicit multiplication, unknown functions, wrong arity, or malformed syntax.                                                          |
 | `parseEquation`               | function | `(text: string, id: string, target: string, name?: string) => Equation \| undefined`                                                      | Parses a single-`=` equation string (`left = right`) into a validated `Equation`, returning `undefined` when either side fails `parseFormula` or the separator is ambiguous.                                                                                                                                                    |
+| `verifyTotal`                 | function | `(lines: readonly PrintedDecimal[], total: PrintedDecimal) => TotalResult`                                                                | Verifies printed line items against a printed total using exact `bigint` half-unit interval arithmetic at `scale = max(total.scale, ...lines.map((line) => line.scale)) + 1`.                                                                                                                                                   |
 
 ### Validators
 
@@ -389,6 +390,9 @@ Total guards return `false`, never throw, for adversarial input such as junk, cy
 | `isCompactCodebook`            | function | `(value: unknown) => value is string`                                                  | Checks whether a value is a non-empty string of printable ASCII characters (`32..126`).                                                                                            |
 | `isCompactHeadLabels`          | function | `(value: unknown) => value is readonly string[]`                                       | Checks whether a value is a non-empty array of unique non-empty class labels.                                                                                                      |
 | `isTemporalInterval`           | function | `(value: unknown) => value is TemporalInterval`                                        | Determines whether a value is a valid half-open UTC epoch-day `TemporalInterval`.                                                                                                  |
+| `isTotalStatus`                | function | `(value: unknown) => value is TotalStatus`                                             | Determines whether a value is a `TotalStatus` literal (`'exact'`, `'rounded'`, or `'mismatch'`).                                                                                   |
+| `isPrintedDecimal`             | function | `(value: unknown) => value is PrintedDecimal`                                          | Determines whether a value is a valid `PrintedDecimal`.                                                                                                                            |
+| `isTotalResult`                | function | `(value: unknown) => value is TotalResult`                                             | Determines whether a value is a consistent `TotalResult`.                                                                                                                          |
 
 ### Shapes
 
@@ -500,6 +504,7 @@ The compiled contracts of what is flat enough to compile at import, each carryin
 | `EVIDENCE_DEFAULT_ALPHA`    | const | `0.05`                                                                                                                                                                              | Holds the default Type-I error bound `alpha` for `EvidenceMonitor`.                                                                                                                                                                     |
 | `EVIDENCE_MAX_FRACTION`     | const | `0.95`                                                                                                                                                                              | Holds the default predictable-bet fraction ceiling relative to `1 / baseline`.                                                                                                                                                          |
 | `CONSTRAINT_NODE_LIMIT`     | const | `10000`                                                                                                                                                                             | Holds the default search node budget for `ConstraintSolver`.                                                                                                                                                                            |
+| `PRINTED_DECIMAL_MAX_SCALE` | const | `18`                                                                                                                                                                                | Holds the maximum permitted fractional digit count for `PrintedDecimal`.                                                                                                                                                                |
 
 ### Types
 
@@ -648,6 +653,9 @@ The compiled contracts of what is flat enough to compile at import, each carryin
 | `ConstraintOptions`           | interface | `{ limit? }`                                                                                                                                                                                                                                                                                      | Configures the search node budget for `ConstraintSolverInterface`.                                                                                                                                                                                    |
 | `ConstraintResult`            | interface | `{ outcome, assignment?, nodes }`                                                                                                                                                                                                                                                                 | Reports the solver outcome, optional satisfying assignment, and explored search node count.                                                                                                                                                           |
 | `ConstraintSolverInterface`   | interface | `{ limit, solve() }`                                                                                                                                                                                                                                                                              | Solves bounded finite-domain CSPs using AC-3 arc consistency, linear-sum bounds propagation, and MRV backtracking search.                                                                                                                             |
+| `TotalStatus`                 | type      | `'exact' \| 'rounded' \| 'mismatch'`                                                                                                                                                                                                                                                              | Classifies exact printed-decimal total verification into `'exact'`, `'rounded'` (within half-unit bounds across lines and printed total), or `'mismatch'` (outside the half-unit bound).                                                              |
+| `PrintedDecimal`              | interface | `{ mantissa, scale, negative? }`                                                                                                                                                                                                                                                                  | Represents one printed base-10 decimal value as an exact `bigint` mantissa paired with its fractional digit count (`scale` in `[0, PRINTED_DECIMAL_MAX_SCALE]`).                                                                                      |
+| `TotalResult`                 | interface | `{ status, sum, total, difference, bound, scale }`                                                                                                                                                                                                                                                | Reports exact `bigint` half-unit interval verification of printed line items against a printed total at `scale = max(total.scale, ...lines.map((line) => line.scale)) + 1`.                                                                           |
 
 ## Methods
 
@@ -1815,12 +1823,16 @@ import {
 	isCompactHeadLabels,
 	isCompactHeadPolarity,
 	isCompactPositiveInteger,
+	isPrintedDecimal,
 	isTemporalInterval,
+	isTotalResult,
+	isTotalStatus,
 	parseEquation,
 	parseFormula,
 	parseTemporalInterval,
 	scoreCompactMatrix,
 	selectCompactLabel,
+	verifyTotal,
 } from '@orkestrel/reason'
 
 isCompactPositiveInteger(2) // true
@@ -1860,6 +1872,18 @@ solver.solve({
 	],
 	constraints: [{ form: 'pair', left: 'a', right: 'b', relation: 'below' }],
 })
+
+const totalCheck = verifyTotal(
+	[
+		{ mantissa: 3333n, scale: 2 },
+		{ mantissa: 3333n, scale: 2 },
+		{ mantissa: 3333n, scale: 2 },
+	],
+	{ mantissa: 10000n, scale: 2 },
+)
+isTotalStatus(totalCheck.status) // true
+isPrintedDecimal({ mantissa: 0n, scale: 2, negative: true }) // true
+isTotalResult(totalCheck) // true
 ```
 
 ## Migration: the deductive names

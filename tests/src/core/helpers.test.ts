@@ -20,8 +20,18 @@ import {
 	sequence,
 	sparse,
 } from '../../setup.js'
-import type { Check, CheckState, Comparison, Expression, MathOperation, Subject } from '@src/core'
+import type {
+	Check,
+	CheckState,
+	Comparison,
+	Expression,
+	MathOperation,
+	PrintedDecimal,
+	Subject,
+	TotalResult,
+} from '@src/core'
 import {
+	PRINTED_DECIMAL_MAX_SCALE,
 	PROJECTION_NODE_LIMIT,
 	addVariable,
 	appendById,
@@ -38,11 +48,15 @@ import {
 	createQuantitativeReasoner,
 	deductiveResultContract,
 	findPremiseFacts,
+	isPrintedDecimal,
 	isReasonResult,
+	isTotalResult,
+	isTotalStatus,
 	nestRefusals,
 	projectCheck,
 	projectFact,
 	projectRefusal,
+	verifyTotal,
 	projectResult,
 	projectStep,
 	quantitativeResultContract,
@@ -3299,5 +3313,204 @@ describe('matchesFrozenTree', () => {
 		}
 		expect(matchesFrozenTree(() => 1)).toBe(false)
 		expect(matchesFrozenTree(Object.freeze({ fn: () => 1 }))).toBe(false)
+	})
+})
+
+describe('verifyTotal and printed-decimal guards (OFF-28)', () => {
+	it('verifies exact sums, rounded financial totals, mixed scales, negative flags, and empty lines', () => {
+		expect(PRINTED_DECIMAL_MAX_SCALE).toBe(18)
+
+		const exact = verifyTotal(
+			[
+				{ mantissa: 1025n, scale: 2 },
+				{ mantissa: 2075n, scale: 2 },
+			],
+			{ mantissa: 3100n, scale: 2 },
+		)
+		expect(exact).toStrictEqual({
+			status: 'exact',
+			sum: 31000n,
+			total: 31000n,
+			difference: 0n,
+			bound: 15n,
+			scale: 3,
+		})
+		expect(isTotalResult(exact)).toBe(true)
+
+		// $33.33 * 3 = $99.99 vs printed $100.00 (diff=10 <= bound=20)
+		const thirds = verifyTotal(
+			[
+				{ mantissa: 3333n, scale: 2 },
+				{ mantissa: 3333n, scale: 2 },
+				{ mantissa: 3333n, scale: 2 },
+			],
+			{ mantissa: 10000n, scale: 2 },
+		)
+		expect(thirds).toStrictEqual({
+			status: 'rounded',
+			sum: 99990n,
+			total: 100000n,
+			difference: 10n,
+			bound: 20n,
+			scale: 3,
+		})
+
+		// $16.67 * 6 = $100.02 vs printed $100.00 (diff=20 <= bound=35)
+		const sixths = verifyTotal(
+			Array.from({ length: 6 }, () => ({ mantissa: 1667n, scale: 2 })),
+			{ mantissa: 10000n, scale: 2 },
+		)
+		expect(sixths.status).toBe('rounded')
+		expect(sixths.difference).toBe(20n)
+		expect(sixths.bound).toBe(35n)
+
+		// 14.29% * 7 = 100.03% vs printed 100.00% (diff=30 <= bound=40)
+		const sevenths = verifyTotal(
+			Array.from({ length: 7 }, () => ({ mantissa: 1429n, scale: 2 })),
+			{ mantissa: 10000n, scale: 2 },
+		)
+		expect(sevenths.status).toBe('rounded')
+		expect(sevenths.difference).toBe(30n)
+		expect(sevenths.bound).toBe(40n)
+
+		// Mixed scale: 1.5 (scale 1, bound 50) + 2.25 (scale 2, bound 5) vs 3.80 (scale 2, bound 5)
+		const mixed = verifyTotal(
+			[
+				{ mantissa: 15n, scale: 1 },
+				{ mantissa: 225n, scale: 2 },
+			],
+			{ mantissa: 380n, scale: 2 },
+		)
+		expect(mixed).toStrictEqual({
+			status: 'rounded',
+			sum: 3750n,
+			total: 3800n,
+			difference: 50n,
+			bound: 60n,
+			scale: 3,
+		})
+
+		// FormattedNumber-shaped negative: true (including -0.00)
+		const negZero: PrintedDecimal = { mantissa: 0n, scale: 2, negative: true }
+		expect(isPrintedDecimal(negZero)).toBe(true)
+		const signed = verifyTotal(
+			[{ mantissa: 4500n, scale: 2, negative: true }, { mantissa: 10000n, scale: 2 }, negZero],
+			{ mantissa: 5500n, scale: 2 },
+		)
+		expect(signed.status).toBe('exact')
+		expect(signed.sum).toBe(55000n)
+
+		// Signed negative mantissa works identically
+		const negMantissa = verifyTotal(
+			[
+				{ mantissa: -4500n, scale: 2 },
+				{ mantissa: 10000n, scale: 2 },
+			],
+			{ mantissa: 5500n, scale: 2 },
+		)
+		expect(negMantissa.status).toBe('exact')
+
+		// Exact bound at scale 2 passes (diff=20 <= bound=20); 100.011 (scale 3) mismatches (diff=210 > bound=155)
+		const exactAtThreeBound = verifyTotal(
+			[
+				{ mantissa: 3333n, scale: 2 },
+				{ mantissa: 3333n, scale: 2 },
+				{ mantissa: 3333n, scale: 2 },
+			],
+			{ mantissa: 10001n, scale: 2 },
+		)
+		expect(exactAtThreeBound.status).toBe('rounded')
+		expect(exactAtThreeBound.difference).toBe(20n)
+		expect(exactAtThreeBound.bound).toBe(20n)
+
+		const overByOneUlp = verifyTotal(
+			[
+				{ mantissa: 3333n, scale: 2 },
+				{ mantissa: 3333n, scale: 2 },
+				{ mantissa: 3333n, scale: 2 },
+			],
+			{ mantissa: 100011n, scale: 3 },
+		)
+		expect(overByOneUlp.status).toBe('mismatch')
+		expect(overByOneUlp.difference).toBe(210n)
+		expect(overByOneUlp.bound).toBe(155n)
+
+		// Empty lines well-defined
+		const empty = verifyTotal([], { mantissa: 0n, scale: 2 })
+		expect(empty).toStrictEqual({
+			status: 'exact',
+			sum: 0n,
+			total: 0n,
+			difference: 0n,
+			bound: 5n,
+			scale: 3,
+		})
+		const emptyZeroScale = verifyTotal([], { mantissa: 1n, scale: 0 })
+		expect(emptyZeroScale).toStrictEqual({
+			status: 'mismatch',
+			sum: 0n,
+			total: 10n,
+			difference: 10n,
+			bound: 5n,
+			scale: 1,
+		})
+	})
+
+	it('rejects hostile, ambiguous, and inconsistent inputs cleanly across guards and verifyTotal', () => {
+		expect(isTotalStatus('exact')).toBe(true)
+		expect(isTotalStatus('rounded')).toBe(true)
+		expect(isTotalStatus('mismatch')).toBe(true)
+		expect(isTotalStatus('other')).toBe(false)
+
+		const badDecimals: readonly unknown[] = [
+			null,
+			undefined,
+			12,
+			'12.00',
+			[],
+			HOSTILE_PROXY,
+			HOSTILE_VALUE,
+			{ mantissa: 10, scale: 2 },
+			{ mantissa: 10n, scale: -1 },
+			{ mantissa: 10n, scale: 1.5 },
+			{ mantissa: 10n, scale: -0 },
+			{ mantissa: 10n, scale: PRINTED_DECIMAL_MAX_SCALE + 1 },
+			{ mantissa: -10n, scale: 2, negative: true },
+			{ mantissa: 10n, scale: 2, negative: 'yes' },
+		]
+		for (const bad of badDecimals) {
+			expect(isPrintedDecimal(bad)).toBe(false)
+		}
+
+		const badResults: readonly TotalResult[] = [
+			{ status: 'exact', sum: 10n, total: 11n, difference: 1n, bound: 5n, scale: 1 },
+			{ status: 'rounded', sum: 10n, total: 10n, difference: 0n, bound: 5n, scale: 1 },
+			{ status: 'rounded', sum: 10n, total: 20n, difference: 10n, bound: 5n, scale: 1 },
+			{ status: 'mismatch', sum: 10n, total: 12n, difference: 2n, bound: 5n, scale: 1 },
+			{ status: 'exact', sum: 10n, total: 10n, difference: -1n, bound: 5n, scale: 1 },
+			{ status: 'exact', sum: 10n, total: 10n, difference: 0n, bound: -1n, scale: 1 },
+			{ status: 'exact', sum: 10n, total: 10n, difference: 0n, bound: 5n, scale: 0 },
+			{
+				status: 'exact',
+				sum: 10n,
+				total: 10n,
+				difference: 0n,
+				bound: 5n,
+				scale: PRINTED_DECIMAL_MAX_SCALE + 2,
+			},
+		]
+		for (const bad of badResults) {
+			expect(isTotalResult(bad)).toBe(false)
+		}
+		expect(isTotalResult(HOSTILE_PROXY)).toBe(false)
+
+		const ambiguous: PrintedDecimal = { mantissa: -10n, scale: 2, negative: true }
+		expect(() => verifyTotal([ambiguous], { mantissa: 0n, scale: 2 })).toThrow(
+			expect.objectContaining({ name: 'ReasonError', code: 'INVALID' }),
+		)
+		expect(() => verifyTotal([], { mantissa: 0n, scale: PRINTED_DECIMAL_MAX_SCALE + 1 })).toThrow(
+			expect.objectContaining({ name: 'ReasonError', code: 'INVALID' }),
+		)
+		expect(isReasonError(new Error('plain'))).toBe(false)
 	})
 })
