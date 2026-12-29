@@ -3513,4 +3513,82 @@ describe('verifyTotal and printed-decimal guards (OFF-28)', () => {
 		)
 		expect(isReasonError(new Error('plain'))).toBe(false)
 	})
+
+	it('enforces exact, rounded, and mismatch boundaries across scales 0..3 and line counts 3..9', () => {
+		for (let scale = 0; scale <= 3; scale += 1) {
+			const unit = 10n ** BigInt(scale)
+			for (let count = 3; count <= 9; count += 1) {
+				const lines: readonly PrintedDecimal[] = Array.from({ length: count }, () => ({
+					mantissa: unit,
+					scale,
+				}))
+				const exactSum = verifyTotal(lines, { mantissa: BigInt(count) * unit, scale })
+				expect(exactSum.status).toBe('exact')
+				expect(exactSum.difference).toBe(0n)
+				expect(exactSum.bound).toBe(BigInt(count + 1) * 5n)
+
+				// Largest representable total offset at the same scale inside bound passes as 'rounded'.
+				const maxStep = BigInt(Math.floor((count + 1) / 2))
+				const atRounded = verifyTotal(lines, {
+					mantissa: BigInt(count) * unit + maxStep,
+					scale,
+				})
+				expect(atRounded.status).toBe('rounded')
+				expect(atRounded.difference).toBe(maxStep * 10n)
+				expect(atRounded.difference <= atRounded.bound).toBe(true)
+				expect(atRounded.difference).toBe(count % 2 === 1 ? atRounded.bound : atRounded.bound - 5n)
+
+				// One ulp beyond the passing total step mismatches.
+				const over = verifyTotal(lines, {
+					mantissa: BigInt(count) * unit + maxStep + 1n,
+					scale,
+				})
+				expect(over.status).toBe('mismatch')
+				expect(over.difference > over.bound).toBe(true)
+
+				// Guard-level exact +1n boundary: difference === bound ('rounded') vs bound + 1n ('mismatch').
+				const bound = BigInt(count + 1) * 5n
+				expect(
+					isTotalResult({
+						status: 'rounded',
+						sum: 0n,
+						total: bound,
+						difference: bound,
+						bound,
+						scale: scale + 1,
+					}),
+				).toBe(true)
+				expect(
+					isTotalResult({
+						status: 'rounded',
+						sum: 0n,
+						total: bound + 1n,
+						difference: bound + 1n,
+						bound,
+						scale: scale + 1,
+					}),
+				).toBe(false)
+				expect(
+					isTotalResult({
+						status: 'mismatch',
+						sum: 0n,
+						total: bound + 1n,
+						difference: bound + 1n,
+						bound,
+						scale: scale + 1,
+					}),
+				).toBe(true)
+				expect(
+					isTotalResult({
+						status: 'exact',
+						sum: 0n,
+						total: bound,
+						difference: bound,
+						bound,
+						scale: scale + 1,
+					}),
+				).toBe(false)
+			}
+		}
+	})
 })
