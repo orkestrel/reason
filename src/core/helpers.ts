@@ -4362,6 +4362,11 @@ export function compareTemporalIntervals(
 /**
  * Verifies printed line items against a printed total using exact `bigint` half-unit interval
  * arithmetic at `scale = max(total.scale, ...lines.map((line) => line.scale)) + 1`.
+ *
+ * @remarks
+ * A `'rounded'` status indicates consistency with independent rounding within `(n + 1)` half-units
+ * (`n = lines.length`, each operand at its own printed scale), not exact equality. Callers
+ * requiring exact totals check `status === 'exact'`.
  */
 export function verifyTotal(lines: readonly PrintedDecimal[], total: PrintedDecimal): TotalResult {
 	if (!isArray(lines)) {
