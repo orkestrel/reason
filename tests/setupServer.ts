@@ -33,6 +33,7 @@ import {
 	createDeduction,
 	createDeductiveDefinition,
 	createDeductiveReasoner,
+	createDriftMonitor,
 	createEquation,
 	createFact,
 	createFactorGroup,
@@ -594,4 +595,156 @@ export function buildReasonScenarios(): ReadonlyArray<
 			},
 		},
 	]
+}
+
+/** Names the observable phase of a `DriftMonitor` in `driftMonitor.md`. */
+export type DriftMonitorMatrixPhase = 'warmup' | 'stable' | 'shifted'
+
+/** Names the `DriftMonitor` operation evaluated in `driftMonitor.md`. */
+export type DriftMonitorMatrixEvent = 'observe' | 'clear'
+
+/** Names the input class supplied to `DriftMonitor.observe` or `clear`. */
+export type DriftMonitorMatrixInput = 'valid' | 'negativeZero' | 'nonFinite' | 'none'
+
+/** Names the warmup/CUSUM excursion class in `driftMonitor.md`. */
+export type DriftMonitorMatrixExcursion = 'none' | 'warmupEnd' | 'within' | 'above' | 'below'
+
+/** Holds one flat subject evaluated against `tests/fixtures/matrices/driftMonitor.md`. */
+export interface DriftMonitorMatrixSubject {
+	readonly phase: DriftMonitorMatrixPhase
+	readonly event: DriftMonitorMatrixEvent
+	readonly input: DriftMonitorMatrixInput
+	readonly excursion: DriftMonitorMatrixExcursion
+}
+
+/** Lists every `DriftMonitor` phase covered by `driftMonitor.md`. */
+export const DRIFT_MONITOR_PHASES: readonly DriftMonitorMatrixPhase[] = Object.freeze([
+	'warmup',
+	'stable',
+	'shifted',
+])
+
+/** Lists every `DriftMonitor` event covered by `driftMonitor.md`. */
+export const DRIFT_MONITOR_EVENTS: readonly DriftMonitorMatrixEvent[] = Object.freeze([
+	'observe',
+	'clear',
+])
+
+/** Lists every `DriftMonitor` input class covered by `driftMonitor.md`. */
+export const DRIFT_MONITOR_INPUTS: readonly DriftMonitorMatrixInput[] = Object.freeze([
+	'valid',
+	'negativeZero',
+	'nonFinite',
+])
+
+/** Lists every `DriftMonitor` excursion class covered by `driftMonitor.md`. */
+export const DRIFT_MONITOR_EXCURSIONS: readonly DriftMonitorMatrixExcursion[] = Object.freeze([
+	'none',
+	'warmupEnd',
+	'within',
+	'above',
+	'below',
+])
+
+/** Lists prose-grounding patterns verified by `scanMatrixSpoken` over `driftMonitor.md`. */
+export const DRIFT_MONITOR_SPOKEN: ReadonlyArray<
+	readonly [pattern: RegExp, fields: readonly string[]]
+> = Object.freeze([
+	[/\bwarmupEnd\b/i, ['excursion']],
+	[/\bnonFinite\b/i, ['input']],
+	[/\bnegativeZero\b/i, ['input']],
+	[/\bthreshold\b|\babove\b|\bbelow\b|\bwithin\b/i, ['excursion']],
+	[/\bclearing\b/i, ['event']],
+	[/\bwarmup\b|\bstable\b|\bshifted\b/i, ['phase']],
+])
+
+/** Lists the live `DriftMonitor` subjects reaching every active row of `driftMonitor.md`. */
+export const DRIFT_MONITOR_SUBJECTS: readonly DriftMonitorMatrixSubject[] = Object.freeze([
+	{ phase: 'warmup', event: 'observe', input: 'valid', excursion: 'none' },
+	{ phase: 'warmup', event: 'observe', input: 'negativeZero', excursion: 'none' },
+	{ phase: 'warmup', event: 'observe', input: 'valid', excursion: 'warmupEnd' },
+	{ phase: 'warmup', event: 'observe', input: 'negativeZero', excursion: 'warmupEnd' },
+	{ phase: 'warmup', event: 'observe', input: 'nonFinite', excursion: 'none' },
+	{ phase: 'stable', event: 'observe', input: 'valid', excursion: 'within' },
+	{ phase: 'stable', event: 'observe', input: 'negativeZero', excursion: 'within' },
+	{ phase: 'stable', event: 'observe', input: 'valid', excursion: 'above' },
+	{ phase: 'stable', event: 'observe', input: 'valid', excursion: 'below' },
+	{ phase: 'stable', event: 'observe', input: 'nonFinite', excursion: 'none' },
+	{ phase: 'shifted', event: 'observe', input: 'valid', excursion: 'above' },
+	{ phase: 'shifted', event: 'observe', input: 'nonFinite', excursion: 'none' },
+	{ phase: 'warmup', event: 'clear', input: 'none', excursion: 'none' },
+	{ phase: 'stable', event: 'clear', input: 'none', excursion: 'none' },
+	{ phase: 'shifted', event: 'clear', input: 'none', excursion: 'none' },
+])
+
+/** Reads `tests/fixtures/matrices/driftMonitor.md` through `parseMatrix`. */
+export function readDriftMonitorMatrix(): Matrix {
+	return parseMatrix(
+		'driftMonitor',
+		readFileSync(new URL('driftMonitor.md', MATRIX_DIRECTORY), 'utf8'),
+	)
+}
+
+/** Projects one typed `DriftMonitorMatrixSubject` into a flat `MatrixSubject`. */
+export function toFlatDriftMonitorSubject(subject: DriftMonitorMatrixSubject): MatrixSubject {
+	return {
+		phase: subject.phase,
+		event: subject.event,
+		input: subject.input,
+		excursion: subject.excursion,
+	}
+}
+
+/** Drives a real `DriftMonitor` instance for one `DriftMonitorMatrixSubject`. */
+export function driveDriftMonitorCase(subject: DriftMonitorMatrixSubject): MatrixCase {
+	const monitor = createDriftMonitor({ warmup: 2, threshold: 3, allowance: 0.5 })
+	if (subject.phase === 'warmup') {
+		if (subject.excursion === 'warmupEnd') monitor.observe(1)
+	} else {
+		monitor.observe(0)
+		monitor.observe(2)
+		if (subject.phase === 'shifted') monitor.observe(100)
+	}
+	const result = attempt(() => {
+		if (subject.event === 'clear') {
+			monitor.clear()
+			return
+		}
+		if (subject.input === 'nonFinite') {
+			monitor.observe(Number.NaN)
+			return
+		}
+		if (subject.input === 'negativeZero') {
+			monitor.observe(-0)
+			return
+		}
+		if (subject.excursion === 'above') {
+			monitor.observe(100)
+			return
+		}
+		if (subject.excursion === 'below') {
+			monitor.observe(-100)
+			return
+		}
+		monitor.observe(1)
+	})
+	const errorCode = isSuccess(result)
+		? 'ok'
+		: isReasonError(result.error)
+			? result.error.code
+			: 'unknown'
+	const count = monitor.count
+	const baseline = count >= 2 ? 'locked' : 'open'
+	const status = monitor.status
+	const to: DriftMonitorMatrixPhase =
+		baseline === 'open' ? 'warmup' : status === 'shifted' ? 'shifted' : 'stable'
+	return {
+		subject: toFlatDriftMonitorSubject(subject),
+		observed: { to, baseline, status, errorCode },
+	}
+}
+
+/** Collects all live `DriftMonitor` matrix cases for `driftMonitor.md`. */
+export function collectDriftMonitorCases(): readonly MatrixCase[] {
+	return filterMatrixDistinct(DRIFT_MONITOR_SUBJECTS.map(driveDriftMonitorCase))
 }

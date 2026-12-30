@@ -22,9 +22,17 @@ import { REASONINGS } from '@src/core'
 import {
 	assertReasonState,
 	buildReasonScenarios,
+	collectDriftMonitorCases,
 	collectReasonCases,
 	createRealMatrixReasonEngine,
 	createReasonScenarioContext,
+	DRIFT_MONITOR_EVENTS,
+	DRIFT_MONITOR_EXCURSIONS,
+	DRIFT_MONITOR_INPUTS,
+	DRIFT_MONITOR_PHASES,
+	DRIFT_MONITOR_SPOKEN,
+	DRIFT_MONITOR_SUBJECTS,
+	readDriftMonitorMatrix,
 	readReasonMatrix,
 	REASON_ADMISSIONS,
 	REASON_BOOLEANS,
@@ -35,6 +43,7 @@ import {
 	REASON_SPOKEN,
 	REASON_STATES,
 	REASON_SUBJECTS,
+	toFlatDriftMonitorSubject,
 	toFlatReasonSubject,
 } from './setupServer.js'
 
@@ -303,5 +312,56 @@ describe('planted negative controls', () => {
 			'Expected Reason state destroyed, observed active',
 		)
 		context.engine.destroy()
+	})
+})
+
+describe('DriftMonitor decision matrix', () => {
+	it('passes structure, catalogs, live cases, silent/idle/spoken checks, and @orkestrel/reason parity', () => {
+		const matrix = readDriftMonitorMatrix()
+		const cases = collectDriftMonitorCases()
+		const subjects = DRIFT_MONITOR_SUBJECTS.map(toFlatDriftMonitorSubject)
+		const engine = createRealMatrixReasonEngine()
+
+		expect(matrix.findings).toEqual([])
+		expect(scanMatrixConflicts(matrix.rows, 'ruled')).toEqual([])
+		expect(scanMatrix(matrix)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'phase', DRIFT_MONITOR_PHASES)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'event', DRIFT_MONITOR_EVENTS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'input', DRIFT_MONITOR_INPUTS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'excursion', DRIFT_MONITOR_EXCURSIONS)).toEqual([])
+		expect(scanMatrixCases(matrix, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'to', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'baseline', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'status', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'errorCode', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(matrix, subjects, 'ruled')).toEqual([])
+		expect(scanMatrixSpoken(matrix, DRIFT_MONITOR_SPOKEN)).toEqual([])
+		expect(scanMatrixReason(matrix, subjects, engine, 'ruled')).toEqual([])
+		engine.destroy()
+	})
+
+	it('catches all 5 planted negative controls on driftMonitor.md', () => {
+		const matrix = readDriftMonitorMatrix()
+		const cases = collectDriftMonitorCases()
+		const subjects = DRIFT_MONITOR_SUBJECTS.map(toFlatDriftMonitorSubject)
+
+		expect(
+			scanMatrix(appendMatrixConflict(matrix, 'driftMonitor-1', 'to', 'shifted')).length,
+		).toBeGreaterThan(0)
+		expect(scanMatrixUnlisted(matrix, 'event', [...DRIFT_MONITOR_EVENTS, 'pause'])).toHaveLength(1)
+		expect(scanMatrixIdle(matrix, subjects.slice(0, 3), 'ruled').length).toBeGreaterThan(0)
+		expect(
+			scanMatrixSpoken(
+				replaceMatrixWhy(
+					matrix,
+					'driftMonitor-10',
+					'Mentions warmupEnd without checking excursion.',
+				),
+				DRIFT_MONITOR_SPOKEN,
+			).length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(dropMatrixRow(matrix, 'driftMonitor-5'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
 	})
 })

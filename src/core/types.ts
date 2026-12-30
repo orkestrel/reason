@@ -2640,7 +2640,7 @@ export interface PrintedDecimal {
 	readonly mantissa: bigint
 	/** Holds the count of printed fractional digits (`0..PRINTED_DECIMAL_MAX_SCALE`). */
 	readonly scale: number
-	/** Flags a negative sign on a non-negative `mantissa`, including `-0.00`. */
+	/** Flags a negative sign when `mantissa` is non-negative (including `-0.00`); refused if paired with a negative `mantissa`. */
 	readonly negative?: boolean
 }
 
