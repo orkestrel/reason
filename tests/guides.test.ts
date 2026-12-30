@@ -355,9 +355,18 @@ await new GuideCommand({
 			const definition = createLogicalDefinition('e', 'Eligibility', [])
 			const contract = createDefinitionContract()
 			expect(contract.is(definition)).toBe(true)
-			expect(contract.schema).toBeDefined()
+			expect(contract.schema).toMatchObject({
+				anyOf: [
+					{ type: 'object', properties: { reasoning: { enum: ['quantitative'] } } },
+					{ type: 'object', properties: { reasoning: { enum: ['logical'] } } },
+					{ type: 'object', properties: { reasoning: { enum: ['symbolic'] } } },
+					{ type: 'object', properties: { reasoning: { enum: ['deductive'] } } },
+				],
+			})
+			expect(contract.is({})).toBe(false)
 			const result = createLogicalReasoner().reason({}, definition)
 			expect(resultContract.is(projectResult(result))).toBe(true)
+			expect(resultContract.is({})).toBe(false)
 		})
 
 		it('`§ Symbolic solving` isolates and feeds forward with rounding', () => {
