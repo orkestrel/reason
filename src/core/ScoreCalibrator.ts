@@ -22,6 +22,12 @@ import { isCalibrationPoint } from './validators.js'
  * Calibrates binary decision scores using tie-grouped Pool-Adjacent-Violators isotonic regression,
  * Venn-Abers minimax probability bounds, and finite-sample split-conformal admission thresholds.
  *
+ * @remarks
+ * `threshold` and `decide()` control positive coverage (`outcome === 1`, admitting when
+ * `score >= threshold`) and do not bound negative false-admit rates. Use
+ * `computeConformalCeiling` with strict `score > ceiling` admission to control negative
+ * false-admit rate `P(admit | outcome === 0) <= alpha`.
+ *
  * @example
  * ```ts
  * import { createScoreCalibrator } from '@orkestrel/reason'

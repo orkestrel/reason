@@ -288,6 +288,7 @@ The definitions & subjects capability layer (§ Classes) adds a pure, copy-on-wr
 | `computeIsotonicLevels`       | function | `(points: readonly CalibrationPoint[]) => readonly number[]`                                                                              | Fits tie-grouped Pool-Adjacent-Violators (PAVA) isotonic levels over `points` sorted by ascending `score`. Returns one calibrated level per sorted element.                                                                                                                                                                     |
 | `computeAugmentedLevel`       | function | `(points: readonly CalibrationPoint[], score: number, outcome: 0 \| 1) => number`                                                         | Computes the Venn-Abers probability value at `score` by fitting tie-grouped PAVA on `points` augmented with `(score, outcome)`.                                                                                                                                                                                                 |
 | `computeConformalThreshold`   | function | `(points: readonly CalibrationPoint[], alpha: number) => number`                                                                          | Computes the finite-sample split-conformal admission score threshold for target miscoverage `alpha` over positive (`outcome === 1`) calibration examples.                                                                                                                                                                       |
+| `computeConformalCeiling`     | function | `(points: readonly CalibrationPoint[], alpha: number) => number`                                                                          | Computes the finite-sample split-conformal admission ceiling controlling negative false-admit rate `P(score > ceiling \| outcome === 0) <= alpha` under exchangeability (including ties).                                                                                                                                       |
 | `computeBigIntGcd`            | function | `(left: bigint, right: bigint) => bigint`                                                                                                 | Computes the non-negative greatest common divisor of two `bigint` integers.                                                                                                                                                                                                                                                     |
 | `resolveExactInteger`         | function | `(value: bigint \| number, label: string) => bigint`                                                                                      | Converts a `bigint` or safe integer `number` into a `bigint`, throwing `ReasonError('INVALID')` on non-integers or non-finite inputs.                                                                                                                                                                                           |
 | `buildQuantityValue`          | function | `(numerator: bigint, denominator: bigint, dimensions: DimensionVector, tag?: string) => QuantityInterface`                                | Normalizes a rational pair and 7-exponent SI dimension vector into a frozen canonical `QuantityInterface`.                                                                                                                                                                                                                      |
@@ -958,6 +959,8 @@ Held by composition, never inherited: each list manager keeps one and exposes on
 | `fit`      | `void`                | Fits calibration points and recomputes the split-conformal admission threshold.                |
 | `estimate` | `CalibrationEstimate` | Computes Venn-Abers probability bounds and the split-conformal admission decision for `score`. |
 | `decide`   | `CalibrationDecision` | Returns `'admit'` when `score` meets the split-conformal threshold, else `'escalate'`.         |
+
+`ScoreCalibrator` bounds positive coverage (`outcome === 1`) alone and leaves negative false-admit rates unguarded (for example, `14/15` and `30/30` negative false admits appeared in probe logs under `alpha = 0.1`). Call `computeConformalCeiling(points, alpha)` and admit strictly when `score > ceiling` to bound the class-conditional rate `P(admit | negative) <= alpha` under exchangeability (ties included). Note that `computeConformalCeiling` bounds `P(admit | negative)`, not selective accuracy `P(error | admit)`; empirical holdout probes reported `0/473` errors across admitted turn-routing rows (`11%–50%` coverage) and `0/110` false admits across prose sets (only `60` rows were generator-independent, bounding rate near `5%`), while `rawStatic` vector OOV holdouts showed `2/15` against `0.0625` and `6/15` against `0.1875`, warning that tune and holdout splits can break exchangeability. For routing tasks, combine a centroid-cosine gate and a `CompactHead` margin gate in application code, each calibrated with `computeConformalCeiling`.
 
 #### `DriftMonitorInterface`
 
@@ -1764,6 +1767,7 @@ import {
 	compareQuantities,
 	computeAugmentedLevel,
 	computeBigIntGcd,
+	computeConformalCeiling,
 	computeConformalThreshold,
 	computeIsotonicLevels,
 	convertQuantity,
@@ -1790,6 +1794,7 @@ isCalibrationPoint(points[0]) // true
 computeIsotonicLevels(points) // [0, 1]
 computeAugmentedLevel(points, 0.7, 1) // 1
 computeConformalThreshold(points, 0.1) // -Infinity (small positive count)
+computeConformalCeiling(points, 0.1) // +Infinity (small negative count; admit strictly with score > ceiling)
 const calibrator = createScoreCalibrator()
 calibrator.fit(points)
 calibrator.estimate(0.7).probability // strictly between 0 and 1

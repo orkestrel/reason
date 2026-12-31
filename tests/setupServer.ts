@@ -27,6 +27,7 @@ import {
 } from '@orkestrel/test'
 import { attempt, isSuccess, numberShape, objectShape, optionalShape } from '@orkestrel/contract'
 import {
+	computeConformalCeiling,
 	createAtom,
 	createCheck,
 	createConstant,
@@ -998,4 +999,162 @@ export function driveRobustStatsCase(subject: RobustStatsMatrixSubject): MatrixC
 /** Collects all live `scanOutliers` matrix cases for `robustStats.md`. */
 export function collectRobustStatsCases(): readonly MatrixCase[] {
 	return filterMatrixDistinct(ROBUST_STATS_SUBJECTS.map(driveRobustStatsCase))
+}
+
+/** Names the points array validity class in `conformalCeiling.md`. */
+export type ConformalCeilingPoints = 'valid' | 'invalid'
+
+/** Names the alpha validity class in `conformalCeiling.md`. */
+export type ConformalCeilingAlpha = 'valid' | 'invalid'
+
+/** Names the negative count class in `conformalCeiling.md`. */
+export type ConformalCeilingNegatives = 'empty' | 'insufficient' | 'sufficient'
+
+/** Names the tie class in `conformalCeiling.md`. */
+export type ConformalCeilingTies = 'none' | 'atCeiling'
+
+/** Names the score-to-ceiling relation in `conformalCeiling.md`. */
+export type ConformalCeilingRelation = 'none' | 'belowOrEqual' | 'above'
+
+/** Holds one flat subject evaluated against `tests/fixtures/matrices/conformalCeiling.md`. */
+export interface ConformalCeilingMatrixSubject {
+	readonly points: ConformalCeilingPoints
+	readonly alpha: ConformalCeilingAlpha
+	readonly negatives: ConformalCeilingNegatives
+	readonly ties: ConformalCeilingTies
+	readonly relation: ConformalCeilingRelation
+}
+
+/** Lists every `points` class covered by `conformalCeiling.md`. */
+export const CONFORMAL_CEILING_POINTS: readonly ConformalCeilingPoints[] = Object.freeze([
+	'valid',
+	'invalid',
+])
+
+/** Lists every `alpha` class covered by `conformalCeiling.md`. */
+export const CONFORMAL_CEILING_ALPHAS: readonly ConformalCeilingAlpha[] = Object.freeze([
+	'valid',
+	'invalid',
+])
+
+/** Lists every `negatives` class covered by `conformalCeiling.md`. */
+export const CONFORMAL_CEILING_NEGATIVES: readonly ConformalCeilingNegatives[] = Object.freeze([
+	'empty',
+	'insufficient',
+	'sufficient',
+])
+
+/** Lists every `ties` class covered by `conformalCeiling.md`. */
+export const CONFORMAL_CEILING_TIES: readonly ConformalCeilingTies[] = Object.freeze([
+	'none',
+	'atCeiling',
+])
+
+/** Lists every `relation` class covered by `conformalCeiling.md`. */
+export const CONFORMAL_CEILING_RELATIONS: readonly ConformalCeilingRelation[] = Object.freeze([
+	'none',
+	'belowOrEqual',
+	'above',
+])
+
+/** Lists prose-grounding patterns verified by `scanMatrixSpoken` over `conformalCeiling.md`. */
+export const CONFORMAL_CEILING_SPOKEN: ReadonlyArray<
+	readonly [pattern: RegExp, fields: readonly string[]]
+> = Object.freeze([
+	[/\binvalid\b/i, ['points', 'alpha']],
+	[/\bempty\b|\binsufficient\b|\bsufficient\b/i, ['negatives']],
+	[/\bnone\b|\batCeiling\b/i, ['ties']],
+	[/\bbelowOrEqual\b|\babove\b/i, ['relation']],
+])
+
+/** Lists live `computeConformalCeiling` subjects reaching every active row of `conformalCeiling.md`. */
+export const CONFORMAL_CEILING_SUBJECTS: readonly ConformalCeilingMatrixSubject[] = Object.freeze([
+	{ points: 'invalid', alpha: 'valid', negatives: 'sufficient', ties: 'none', relation: 'none' },
+	{ points: 'valid', alpha: 'invalid', negatives: 'sufficient', ties: 'none', relation: 'none' },
+	{ points: 'valid', alpha: 'valid', negatives: 'empty', ties: 'none', relation: 'none' },
+	{ points: 'valid', alpha: 'valid', negatives: 'insufficient', ties: 'none', relation: 'none' },
+	{
+		points: 'valid',
+		alpha: 'valid',
+		negatives: 'sufficient',
+		ties: 'none',
+		relation: 'belowOrEqual',
+	},
+	{
+		points: 'valid',
+		alpha: 'valid',
+		negatives: 'sufficient',
+		ties: 'atCeiling',
+		relation: 'belowOrEqual',
+	},
+	{ points: 'valid', alpha: 'valid', negatives: 'sufficient', ties: 'none', relation: 'above' },
+	{
+		points: 'valid',
+		alpha: 'valid',
+		negatives: 'sufficient',
+		ties: 'atCeiling',
+		relation: 'above',
+	},
+])
+
+/** Reads `tests/fixtures/matrices/conformalCeiling.md` through `parseMatrix`. */
+export function readConformalCeilingMatrix(): Matrix {
+	return parseMatrix(
+		'conformalCeiling',
+		readFileSync(new URL('conformalCeiling.md', MATRIX_DIRECTORY), 'utf8'),
+	)
+}
+
+/** Projects one typed `ConformalCeilingMatrixSubject` into a flat `MatrixSubject`. */
+export function toFlatConformalCeilingSubject(
+	subject: ConformalCeilingMatrixSubject,
+): MatrixSubject {
+	return {
+		points: subject.points,
+		alpha: subject.alpha,
+		negatives: subject.negatives,
+		ties: subject.ties,
+		relation: subject.relation,
+	}
+}
+
+/** Builds concrete points and alpha driving real `computeConformalCeiling`. */
+export function driveConformalCeilingCase(subject: ConformalCeilingMatrixSubject): MatrixCase {
+	const points =
+		subject.points === 'invalid'
+			? [{ score: Number.NaN, outcome: 0 }]
+			: subject.negatives === 'empty'
+				? [{ score: 0.9, outcome: 1 }]
+				: subject.negatives === 'insufficient'
+					? [0.1, 0.2, 0.3, 0.4, 0.5].map((score) => ({ score, outcome: 0 }))
+					: subject.ties === 'atCeiling'
+						? [0.1, 0.2, 0.3, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5].map((score) => ({ score, outcome: 0 }))
+						: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((score) => ({ score, outcome: 0 }))
+	const alpha = subject.alpha === 'invalid' ? 0 : 0.1
+	const call = attempt(() => invokeUnchecked(undefined, computeConformalCeiling, [points, alpha]))
+	if (!isSuccess(call)) {
+		const errorCode = isReasonError(call.error) ? call.error.code : 'unknown'
+		return {
+			subject: toFlatConformalCeilingSubject(subject),
+			observed: { ceiling: 'none', decision: 'none', errorCode },
+		}
+	}
+	const ceilingValue = typeof call.value === 'number' ? call.value : Number.POSITIVE_INFINITY
+	const ceiling = Number.isFinite(ceilingValue) ? 'finite' : 'infinity'
+	const probeScore =
+		subject.relation === 'above'
+			? ceilingValue + 0.05
+			: subject.relation === 'belowOrEqual'
+				? ceilingValue
+				: 0.99
+	const decision = probeScore > ceilingValue ? 'admit' : 'escalate'
+	return {
+		subject: toFlatConformalCeilingSubject(subject),
+		observed: { ceiling, decision, errorCode: 'ok' },
+	}
+}
+
+/** Collects all live `computeConformalCeiling` matrix cases for `conformalCeiling.md`. */
+export function collectConformalCeilingCases(): readonly MatrixCase[] {
+	return filterMatrixDistinct(CONFORMAL_CEILING_SUBJECTS.map(driveConformalCeilingCase))
 }

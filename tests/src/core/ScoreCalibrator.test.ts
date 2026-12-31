@@ -1,5 +1,7 @@
 import {
+	computeConformalCeiling,
 	computeIsotonicLevels,
+	createCompactHead,
 	createScoreCalibrator,
 	ReasonError,
 	type CalibrationPoint,
@@ -128,6 +130,124 @@ describe('ScoreCalibrator', () => {
 		for (const hostile of createHostileValues()) {
 			expect(() => Reflect.apply(empty.fit, empty, [hostile])).toThrow(ReasonError)
 			expect(() => Reflect.apply(empty.decide, empty, [hostile])).toThrow(ReasonError)
+		}
+	})
+})
+
+describe('computeConformalCeiling', () => {
+	it('returns +Infinity when negatives are empty or below alpha rank, and selects the tie-safe order statistic', () => {
+		expect(computeConformalCeiling([], 0.1)).toBe(Number.POSITIVE_INFINITY)
+		expect(computeConformalCeiling([{ score: 0.9, outcome: 1 }], 0.1)).toBe(
+			Number.POSITIVE_INFINITY,
+		)
+		const fiveNegs: readonly CalibrationPoint[] = [0.1, 0.2, 0.3, 0.4, 0.5].map((score) => ({
+			score,
+			outcome: 0,
+		}))
+		expect(computeConformalCeiling(fiveNegs, 0.1)).toBe(Number.POSITIVE_INFINITY)
+
+		const fifteenRaw = [15, 3, 12, 7, 1, 9, 14, 4, 8, 2, 11, 6, 13, 5, 10]
+		const fifteenPoints: CalibrationPoint[] = [
+			...fifteenRaw.map((score): CalibrationPoint => ({ score, outcome: 0 })),
+			{ score: 99, outcome: 1 },
+		]
+		const snapshot = [...fifteenPoints]
+		expect(computeConformalCeiling(fifteenPoints, 0.1)).toBe(15)
+		expect(computeConformalCeiling(fifteenPoints, 0.2)).toBe(13)
+		expect(fifteenPoints).toEqual(snapshot)
+
+		const allTies: readonly CalibrationPoint[] = [0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4].map(
+			(score) => ({ score, outcome: 0 }),
+		)
+		const tiedCeiling = computeConformalCeiling(allTies, 0.1)
+		expect(tiedCeiling).toBe(0.4)
+		expect(0.4 > tiedCeiling).toBe(false)
+
+		const negZeroPoints: readonly CalibrationPoint[] = Array.from({ length: 9 }, () => ({
+			score: -0,
+			outcome: 0,
+		}))
+		expect(Object.is(computeConformalCeiling(negZeroPoints, 0.1), 0)).toBe(true)
+	})
+
+	it('holds false-admit rate <= alpha across 400 seeds and exposes the clamped-formula violation', () => {
+		const alpha = 0.1
+		const stats = { admitted: 0, clampedAdmitted: 0, total: 0 }
+		const seedState = { index: 0 }
+		while (seedState.index < 400) {
+			const prng = { seed: 5000 + seedState.index * 71 }
+			const scores: number[] = []
+			const cal = { index: 0 }
+			while (cal.index < 5) {
+				scores.push(nextUnitRandom(prng))
+				cal.index += 1
+			}
+			const points: CalibrationPoint[] = scores.map((score) => ({ score, outcome: 0 }))
+			const ceiling = computeConformalCeiling(points, alpha)
+			const sorted = [...scores].sort((left, right) => left - right)
+			const clampedRank = Math.min(sorted.length, Math.ceil((sorted.length + 1) * (1 - alpha)))
+			const clampedCeiling = sorted[clampedRank - 1] ?? Number.POSITIVE_INFINITY
+			const draw = nextUnitRandom(prng)
+			stats.admitted += draw > ceiling ? 1 : 0
+			stats.clampedAdmitted += draw > clampedCeiling ? 1 : 0
+			stats.total += 1
+			seedState.index += 1
+		}
+		expect(stats.admitted / stats.total).toBe(0)
+		expect(stats.clampedAdmitted / stats.total).toBeGreaterThan(alpha)
+	})
+
+	it('refuses invalid alpha values, non-array points, and malformed calibration entries', () => {
+		const valid: readonly CalibrationPoint[] = [{ score: 0.2, outcome: 0 }]
+		expect(() => computeConformalCeiling(valid, 0)).toThrow(ReasonError)
+		expect(() => computeConformalCeiling(valid, 1)).toThrow(ReasonError)
+		expect(() => computeConformalCeiling(valid, -0)).toThrow(ReasonError)
+		expect(() => computeConformalCeiling(valid, Number.NaN)).toThrow(ReasonError)
+		expect(() => computeConformalCeiling(valid, Number.POSITIVE_INFINITY)).toThrow(ReasonError)
+		for (const hostile of createHostileValues()) {
+			expect(() => Reflect.apply(computeConformalCeiling, undefined, [hostile, 0.1])).toThrow(
+				ReasonError,
+			)
+		}
+		expect(() =>
+			Reflect.apply(computeConformalCeiling, undefined, [[{ score: Number.NaN, outcome: 0 }], 0.1]),
+		).toThrow(ReasonError)
+	})
+
+	it('gates a 2-stage centroid-cosine and CompactHead recipe using strict greater-than ceilings', () => {
+		const centroidA = [1, 0]
+		const centroidB = [0, 1]
+		const head = createCompactHead({
+			labels: ['a', 'b'],
+			width: 2,
+			matrix: Float64Array.from([1, -1, -1, 1]),
+			bias: Float64Array.from([0, 0]),
+		})
+		const oodNegs: CalibrationPoint[] = Array.from({ length: 10 }, (_, idx) => ({
+			score: 0.1 + idx * 0.02,
+			outcome: 0,
+		}))
+		const marginNegs: CalibrationPoint[] = Array.from({ length: 10 }, (_, idx) => ({
+			score: 0.1 + idx * 0.02,
+			outcome: 0,
+		}))
+		const oodCeiling = computeConformalCeiling(oodNegs, 0.1)
+		const marginCeiling = computeConformalCeiling(marginNegs, 0.1)
+		const probes: ReadonlyArray<readonly [readonly number[], string]> = [
+			[[0.95, 0.05], 'a'],
+			[[0.05, 0.95], 'b'],
+			[[-0.9, -0.9], 'escalate'],
+			[[0.707, 0.707], 'escalate'],
+		]
+		for (const [vec, expected] of probes) {
+			const simA = (vec[0] ?? 0) * (centroidA[0] ?? 0) + (vec[1] ?? 0) * (centroidA[1] ?? 0)
+			const simB = (vec[0] ?? 0) * (centroidB[0] ?? 0) + (vec[1] ?? 0) * (centroidB[1] ?? 0)
+			const maxCos = simA >= simB ? simA : simB
+			const scores = head.score(vec)
+			const margin = Math.abs((scores[0] ?? 0) - (scores[1] ?? 0))
+			const decision =
+				maxCos > oodCeiling && margin > marginCeiling ? head.classify(vec) : 'escalate'
+			expect(decision).toBe(expected)
 		}
 	})
 })

@@ -22,9 +22,17 @@ import { REASONINGS } from '@src/core'
 import {
 	assertReasonState,
 	buildReasonScenarios,
+	collectConformalCeilingCases,
 	collectDriftMonitorCases,
 	collectReasonCases,
 	collectRobustStatsCases,
+	CONFORMAL_CEILING_ALPHAS,
+	CONFORMAL_CEILING_NEGATIVES,
+	CONFORMAL_CEILING_POINTS,
+	CONFORMAL_CEILING_RELATIONS,
+	CONFORMAL_CEILING_SPOKEN,
+	CONFORMAL_CEILING_SUBJECTS,
+	CONFORMAL_CEILING_TIES,
 	createRealMatrixReasonEngine,
 	createReasonScenarioContext,
 	DRIFT_MONITOR_EVENTS,
@@ -33,6 +41,7 @@ import {
 	DRIFT_MONITOR_PHASES,
 	DRIFT_MONITOR_SPOKEN,
 	DRIFT_MONITOR_SUBJECTS,
+	readConformalCeilingMatrix,
 	readDriftMonitorMatrix,
 	readReasonMatrix,
 	readRobustStatsMatrix,
@@ -53,6 +62,7 @@ import {
 	ROBUST_STATS_OPTIONS,
 	ROBUST_STATS_SPOKEN,
 	ROBUST_STATS_SUBJECTS,
+	toFlatConformalCeilingSubject,
 	toFlatDriftMonitorSubject,
 	toFlatReasonSubject,
 	toFlatRobustStatsSubject,
@@ -422,6 +432,55 @@ describe('robustStats decision matrix', () => {
 		).toBeGreaterThan(0)
 		expect(
 			scanMatrixCases(dropMatrixRow(matrix, 'robustStats-8'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('conformalCeiling decision matrix', () => {
+	it('passes structure, catalogs, live cases, silent/idle/spoken checks, and @orkestrel/reason parity', () => {
+		const matrix = readConformalCeilingMatrix()
+		const cases = collectConformalCeilingCases()
+		const subjects = CONFORMAL_CEILING_SUBJECTS.map(toFlatConformalCeilingSubject)
+		const engine = createRealMatrixReasonEngine()
+
+		expect(matrix.findings).toEqual([])
+		expect(scanMatrixConflicts(matrix.rows, 'ruled')).toEqual([])
+		expect(scanMatrix(matrix)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'points', CONFORMAL_CEILING_POINTS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'alpha', CONFORMAL_CEILING_ALPHAS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'negatives', CONFORMAL_CEILING_NEGATIVES)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'ties', CONFORMAL_CEILING_TIES)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'relation', CONFORMAL_CEILING_RELATIONS)).toEqual([])
+		expect(scanMatrixCases(matrix, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'ceiling', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'decision', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'errorCode', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(matrix, subjects, 'ruled')).toEqual([])
+		expect(scanMatrixSpoken(matrix, CONFORMAL_CEILING_SPOKEN)).toEqual([])
+		expect(scanMatrixReason(matrix, subjects, engine, 'ruled')).toEqual([])
+		engine.destroy()
+	})
+
+	it('catches all 5 planted negative controls on conformalCeiling.md', () => {
+		const matrix = readConformalCeilingMatrix()
+		const cases = collectConformalCeilingCases()
+		const subjects = CONFORMAL_CEILING_SUBJECTS.map(toFlatConformalCeilingSubject)
+
+		expect(
+			scanMatrix(appendMatrixConflict(matrix, 'conformalCeiling-6', 'decision', 'admit')).length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixUnlisted(matrix, 'negatives', [...CONFORMAL_CEILING_NEGATIVES, 'clamped']),
+		).toHaveLength(1)
+		expect(scanMatrixIdle(matrix, subjects.slice(0, 3), 'ruled').length).toBeGreaterThan(0)
+		expect(
+			scanMatrixSpoken(
+				replaceMatrixWhy(matrix, 'conformalCeiling-1', 'Mentions above without checking relation.'),
+				CONFORMAL_CEILING_SPOKEN,
+			).length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(dropMatrixRow(matrix, 'conformalCeiling-7'), cases, 'ruled').length,
 		).toBeGreaterThan(0)
 	})
 })

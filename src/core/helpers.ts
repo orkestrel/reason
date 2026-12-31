@@ -92,6 +92,7 @@ import {
 } from './constants.js'
 import { isReasonError, ReasonError } from './errors.js'
 import {
+	isCalibrationPoint,
 	isCheckState,
 	isCompactCodebook,
 	isCompactHeadLabels,
@@ -3876,6 +3877,60 @@ export function computeConformalThreshold(
 	const rank = Math.ceil((total + 1) * (1 - alpha))
 	if (rank > total) return Number.NEGATIVE_INFINITY
 	return positives[total - rank] ?? Number.POSITIVE_INFINITY
+}
+
+/**
+ * Computes the finite-sample split-conformal admission ceiling controlling negative false-admit
+ * rate `P(score > ceiling | outcome === 0) <= alpha` under exchangeability (including ties).
+ *
+ * @remarks
+ * Callers admit strictly when `score > ceiling` (never `>=`). When `negatives.length === 0` or
+ * `Math.floor((n + 1) * alpha) === 0` (that is `alpha < 1 / (n + 1)`), returns
+ * `Number.POSITIVE_INFINITY` so every candidate escalates rather than clamping to the maximum
+ * negative and breaking the false-admit guarantee.
+ */
+export function computeConformalCeiling(
+	points: readonly CalibrationPoint[],
+	alpha: number,
+): number {
+	if (!isArray(points)) {
+		throw new ReasonError('INVALID', 'Expected points to be an array.')
+	}
+	if (
+		!isNumber(alpha) ||
+		!Number.isFinite(alpha) ||
+		Object.is(alpha, -0) ||
+		alpha <= 0 ||
+		alpha >= 1
+	) {
+		throw new ReasonError('INVALID', 'Expected alpha to be finite and strictly between 0 and 1.')
+	}
+	const copied = attempt(() => {
+		const negatives: number[] = []
+		const cursor = { index: 0 }
+		while (cursor.index < points.length) {
+			const item: unknown = points[cursor.index]
+			if (!isCalibrationPoint(item)) {
+				throw new ReasonError('INVALID', `Calibration point at index ${cursor.index} is invalid.`)
+			}
+			if (item.outcome === 0) {
+				negatives.push(item.score === 0 ? 0 : item.score)
+			}
+			cursor.index += 1
+		}
+		return negatives
+	})
+	if (!isSuccess(copied)) {
+		if (copied.error instanceof ReasonError) throw copied.error
+		throw new ReasonError('INVALID', 'Calibration points could not be read.')
+	}
+	const negatives = copied.value
+	const total = negatives.length
+	if (total === 0) return Number.POSITIVE_INFINITY
+	const allowed = Math.floor((total + 1) * alpha)
+	if (allowed <= 0) return Number.POSITIVE_INFINITY
+	negatives.sort((left, right) => left - right)
+	return negatives[total - allowed] ?? Number.POSITIVE_INFINITY
 }
 
 // === Exact rational dimensional quantities
