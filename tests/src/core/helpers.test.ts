@@ -31,8 +31,11 @@ import type {
 	TotalResult,
 } from '@src/core'
 import {
+	OUTLIER_DEFAULT_CUTOFF,
+	OUTLIER_MAD_SCALE,
 	PRINTED_DECIMAL_MAX_SCALE,
 	PROJECTION_NODE_LIMIT,
+	TREND_POINT_LIMIT,
 	addVariable,
 	appendById,
 	appendEquation,
@@ -44,6 +47,7 @@ import {
 	applyOperation,
 	assignField,
 	collectProofSteps,
+	computeRobustTrend,
 	createDeductiveReasoner,
 	createQuantitativeReasoner,
 	deductiveResultContract,
@@ -56,6 +60,7 @@ import {
 	projectCheck,
 	projectFact,
 	projectRefusal,
+	scanOutliers,
 	verifyTotal,
 	projectResult,
 	projectStep,
@@ -3590,5 +3595,135 @@ describe('verifyTotal and printed-decimal guards (OFF-28)', () => {
 				).toBe(false)
 			}
 		}
+	})
+})
+
+describe('computeRobustTrend', () => {
+	it('recovers exact line parameters and skips vertical pairs', () => {
+		const clean = computeRobustTrend([
+			{ x: 0, y: 3 },
+			{ x: 2, y: 7 },
+			{ x: 4, y: 11 },
+			{ x: 2, y: 7 },
+		])
+		expect(clean).toEqual({ slope: 2, intercept: 3, count: 4, pairs: 5 })
+		expect(Object.isFrozen(clean)).toBe(true)
+
+		const negZero = computeRobustTrend([
+			{ x: -0, y: -0 },
+			{ x: 2, y: -0 },
+		])
+		expect(negZero).toEqual({ slope: 0, intercept: 0, count: 2, pairs: 1 })
+		expect(Object.is(negZero?.slope, 0)).toBe(true)
+		expect(Object.is(negZero?.intercept, 0)).toBe(true)
+	})
+
+	it('resists 30 percent heavy corruption where OLS collapses', () => {
+		const points = Array.from({ length: 20 }, (_, i) => ({
+			x: i,
+			y: 2 * i + 5 + (i === 3 || i === 8 || i === 12 || i === 16 || i === 18 || i === 19 ? 200 : 0),
+		}))
+		const estimate = computeRobustTrend(points)
+		expect(estimate).toBeDefined()
+		expect(Math.abs((estimate?.slope ?? 0) - 2)).toBeLessThan(0.05)
+		expect(Math.abs((estimate?.intercept ?? 0) - 5)).toBeLessThan(0.5)
+	})
+
+	it('returns undefined when fewer than two distinct x coordinates exist', () => {
+		expect(computeRobustTrend([])).toBeUndefined()
+		expect(computeRobustTrend([{ x: 1, y: 2 }])).toBeUndefined()
+		expect(
+			computeRobustTrend([
+				{ x: 5, y: 1 },
+				{ x: 5, y: 2 },
+				{ x: 5, y: 3 },
+			]),
+		).toBeUndefined()
+	})
+
+	it('refuses invalid arrays, options, limits, non-finite values, and overflows', () => {
+		expect(() => invokeUnchecked(undefined, computeRobustTrend, ['bad'])).toThrow(
+			'Expected points to be an array',
+		)
+		expect(() =>
+			computeRobustTrend(
+				[
+					{ x: 0, y: 0 },
+					{ x: 1, y: 1 },
+					{ x: 2, y: 2 },
+				],
+				{ limit: 2 },
+			),
+		).toThrow('exceeds limit 2')
+		expect(() =>
+			computeRobustTrend(
+				[
+					{ x: 0, y: 0 },
+					{ x: 1, y: 1 },
+				],
+				{ limit: 1 },
+			),
+		).toThrow('Invalid computeRobustTrend option.')
+		expect(() =>
+			computeRobustTrend([
+				{ x: 0, y: 0 },
+				{ x: 1, y: Number.NaN },
+			]),
+		).toThrow('finite numeric x and y')
+		expect(() =>
+			computeRobustTrend([
+				{ x: 0, y: -1e308 },
+				{ x: 1e-308, y: 1e308 },
+			]),
+		).toThrow('overflowed')
+		expect(TREND_POINT_LIMIT).toBe(2048)
+	})
+})
+
+describe('scanOutliers', () => {
+	it('returns undefined for fewer than three values', () => {
+		expect(scanOutliers([])).toBeUndefined()
+		expect(scanOutliers([1])).toBeUndefined()
+		expect(scanOutliers([1, 2])).toBeUndefined()
+	})
+
+	it('returns empty scores and indices on MAD collapse without falling back to meanAD', () => {
+		const collapsed = scanOutliers([5, 5, 5, 5, 100])
+		expect(collapsed).toEqual({ center: 5, spread: 0, scores: [], indices: [] })
+		expect(Object.isFrozen(collapsed)).toBe(true)
+
+		const floored = scanOutliers([5, 5, 5, 5, 100], { floor: 1 })
+		expect(floored?.spread).toBe(1)
+		expect(floored?.indices).toEqual([4])
+		expect(floored?.scores[4]).toBe(95)
+	})
+
+	it('detects multi-outlier corruption without masking and stays quiet on clean controls', () => {
+		const corrupted = [10, 10.1, 9.9, 10.05, 9.95, 10.02, 9.98, 200, 210, 220]
+		const scan = scanOutliers(corrupted)
+		expect(scan?.indices).toEqual([7, 8, 9])
+
+		const cleanSymmetric = scanOutliers([-2, -1, -0.5, 0, 0.5, 1, 2])
+		expect(cleanSymmetric?.indices).toEqual([])
+		expect(cleanSymmetric?.spread).toBeCloseTo(OUTLIER_MAD_SCALE * 1, 10)
+
+		const heavyTailClean = scanOutliers([-3, -1, -0.4, 0, 0.4, 1, 3])
+		expect(heavyTailClean?.indices).toEqual([])
+
+		const negZero = scanOutliers([-0, 1, 2])
+		expect(Object.is(negZero?.center, 1)).toBe(true)
+		expect(Object.is(scanOutliers([-0, -0, -0])?.center, 0)).toBe(true)
+	})
+
+	it('refuses invalid arrays, non-finite values, and invalid options', () => {
+		expect(() => invokeUnchecked(undefined, scanOutliers, ['bad'])).toThrow(
+			'Expected values to be an array',
+		)
+		expect(() => scanOutliers([1, Number.POSITIVE_INFINITY, 2])).toThrow('finite number')
+		expect(() => scanOutliers([1, 2, 3], { cutoff: 0 })).toThrow('Invalid scanOutliers option.')
+		expect(() => scanOutliers([1, 2, 3], { cutoff: -1 })).toThrow('Invalid scanOutliers option.')
+		expect(() => scanOutliers([1, 2, 3], { floor: -0.1 })).toThrow('Invalid scanOutliers option.')
+		expect(() => scanOutliers([1, 2, 3], { floor: -0 })).toThrow('Invalid scanOutliers option.')
+		expect(OUTLIER_DEFAULT_CUTOFF).toBe(3.5)
 	})
 })

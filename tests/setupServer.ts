@@ -51,6 +51,7 @@ import {
 	Evaluator,
 	isReasonError,
 	REASONINGS,
+	scanOutliers,
 	SubjectDoor,
 } from '@src/core'
 import { SymbolicState } from '../src/core/SymbolicState.js'
@@ -747,4 +748,254 @@ export function driveDriftMonitorCase(subject: DriftMonitorMatrixSubject): Matri
 /** Collects all live `DriftMonitor` matrix cases for `driftMonitor.md`. */
 export function collectDriftMonitorCases(): readonly MatrixCase[] {
 	return filterMatrixDistinct(DRIFT_MONITOR_SUBJECTS.map(driveDriftMonitorCase))
+}
+
+/** Names the input element class in `robustStats.md`. */
+export type RobustStatsInput = 'valid' | 'negativeZero' | 'nonFinite'
+
+/** Names the option validity class in `robustStats.md`. */
+export type RobustStatsOptionState = 'valid' | 'invalid'
+
+/** Names the sample length class in `robustStats.md`. */
+export type RobustStatsLength = 'underThree' | 'atLeastThree'
+
+/** Names the MAD dispersion class in `robustStats.md`. */
+export type RobustStatsMad = 'zero' | 'positive'
+
+/** Names the explicit floor option class in `robustStats.md`. */
+export type RobustStatsFloor = 'zero' | 'positive'
+
+/** Names the largest modified-z excursion class in `robustStats.md`. */
+export type RobustStatsExcursion = 'none' | 'within' | 'above'
+
+/** Holds one flat subject evaluated against `tests/fixtures/matrices/robustStats.md`. */
+export interface RobustStatsMatrixSubject {
+	readonly input: RobustStatsInput
+	readonly options: RobustStatsOptionState
+	readonly length: RobustStatsLength
+	readonly mad: RobustStatsMad
+	readonly floor: RobustStatsFloor
+	readonly excursion: RobustStatsExcursion
+}
+
+/** Lists every `input` class covered by `robustStats.md`. */
+export const ROBUST_STATS_INPUTS: readonly RobustStatsInput[] = Object.freeze([
+	'valid',
+	'negativeZero',
+	'nonFinite',
+])
+
+/** Lists every `options` class covered by `robustStats.md`. */
+export const ROBUST_STATS_OPTIONS: readonly RobustStatsOptionState[] = Object.freeze([
+	'valid',
+	'invalid',
+])
+
+/** Lists every `length` class covered by `robustStats.md`. */
+export const ROBUST_STATS_LENGTHS: readonly RobustStatsLength[] = Object.freeze([
+	'underThree',
+	'atLeastThree',
+])
+
+/** Lists every `mad` class covered by `robustStats.md`. */
+export const ROBUST_STATS_MADS: readonly RobustStatsMad[] = Object.freeze(['zero', 'positive'])
+
+/** Lists every `floor` class covered by `robustStats.md`. */
+export const ROBUST_STATS_FLOORS: readonly RobustStatsFloor[] = Object.freeze(['zero', 'positive'])
+
+/** Lists every `excursion` class covered by `robustStats.md`. */
+export const ROBUST_STATS_EXCURSIONS: readonly RobustStatsExcursion[] = Object.freeze([
+	'none',
+	'within',
+	'above',
+])
+
+/** Lists prose-grounding patterns verified by `scanMatrixSpoken` over `robustStats.md`. */
+export const ROBUST_STATS_SPOKEN: ReadonlyArray<
+	readonly [pattern: RegExp, fields: readonly string[]]
+> = Object.freeze([
+	[/\bnonFinite\b/i, ['input']],
+	[/\bnegativeZero\b/i, ['input']],
+	[/\bcutoff\b|\binvalid\b/i, ['options']],
+	[/\bunderThree\b|\batLeastThree\b/i, ['length']],
+	[/\bmad\b/i, ['mad']],
+	[/\bfloor\b/i, ['floor']],
+	[/\bexcursion\b|\bwithin\b|\babove\b/i, ['excursion']],
+])
+
+/** Lists live `scanOutliers` subjects reaching every active row of `robustStats.md`. */
+export const ROBUST_STATS_SUBJECTS: readonly RobustStatsMatrixSubject[] = Object.freeze([
+	{
+		input: 'valid',
+		options: 'invalid',
+		length: 'atLeastThree',
+		mad: 'positive',
+		floor: 'zero',
+		excursion: 'none',
+	},
+	{
+		input: 'nonFinite',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'positive',
+		floor: 'zero',
+		excursion: 'none',
+	},
+	{
+		input: 'valid',
+		options: 'valid',
+		length: 'underThree',
+		mad: 'zero',
+		floor: 'zero',
+		excursion: 'none',
+	},
+	{
+		input: 'negativeZero',
+		options: 'valid',
+		length: 'underThree',
+		mad: 'zero',
+		floor: 'zero',
+		excursion: 'none',
+	},
+	{
+		input: 'valid',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'zero',
+		floor: 'zero',
+		excursion: 'none',
+	},
+	{
+		input: 'negativeZero',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'zero',
+		floor: 'zero',
+		excursion: 'none',
+	},
+	{
+		input: 'valid',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'zero',
+		floor: 'positive',
+		excursion: 'within',
+	},
+	{
+		input: 'negativeZero',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'zero',
+		floor: 'positive',
+		excursion: 'within',
+	},
+	{
+		input: 'valid',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'zero',
+		floor: 'positive',
+		excursion: 'above',
+	},
+	{
+		input: 'valid',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'positive',
+		floor: 'zero',
+		excursion: 'within',
+	},
+	{
+		input: 'negativeZero',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'positive',
+		floor: 'zero',
+		excursion: 'within',
+	},
+	{
+		input: 'valid',
+		options: 'valid',
+		length: 'atLeastThree',
+		mad: 'positive',
+		floor: 'zero',
+		excursion: 'above',
+	},
+])
+
+/** Reads `tests/fixtures/matrices/robustStats.md` through `parseMatrix`. */
+export function readRobustStatsMatrix(): Matrix {
+	return parseMatrix(
+		'robustStats',
+		readFileSync(new URL('robustStats.md', MATRIX_DIRECTORY), 'utf8'),
+	)
+}
+
+/** Projects one typed `RobustStatsMatrixSubject` into a flat `MatrixSubject`. */
+export function toFlatRobustStatsSubject(subject: RobustStatsMatrixSubject): MatrixSubject {
+	return {
+		input: subject.input,
+		options: subject.options,
+		length: subject.length,
+		mad: subject.mad,
+		floor: subject.floor,
+		excursion: subject.excursion,
+	}
+}
+
+/** Builds concrete sample values and options driving real `scanOutliers`. */
+export function driveRobustStatsCase(subject: RobustStatsMatrixSubject): MatrixCase {
+	const values: number[] =
+		subject.length === 'underThree'
+			? subject.input === 'nonFinite'
+				? [Number.NaN, 1]
+				: subject.input === 'negativeZero'
+					? [-0, 1]
+					: [1, 2]
+			: subject.input === 'nonFinite'
+				? [1, Number.POSITIVE_INFINITY, 3]
+				: subject.mad === 'zero'
+					? subject.excursion === 'above'
+						? [5, 5, 5, 5, 20]
+						: subject.input === 'negativeZero'
+							? [-0, -0, -0, -0, -0]
+							: [5, 5, 5, 5, 5]
+					: subject.excursion === 'above'
+						? [1, 2, 3, 4, 100]
+						: subject.input === 'negativeZero'
+							? [-1, -0, 1, 2, -2]
+							: [1, 2, 3, 4, 5]
+	const options =
+		subject.options === 'invalid'
+			? { cutoff: 0 }
+			: subject.floor === 'positive'
+				? { cutoff: 3.5, floor: 1 }
+				: { cutoff: 3.5, floor: 0 }
+	const call = attempt(() => scanOutliers(values, options))
+	if (!isSuccess(call)) {
+		const errorCode = isReasonError(call.error) ? call.error.code : 'unknown'
+		return {
+			subject: toFlatRobustStatsSubject(subject),
+			observed: { outcome: 'threw', spread: 'none', flagged: 'none', errorCode },
+		}
+	}
+	const scan = call.value
+	if (scan === undefined) {
+		return {
+			subject: toFlatRobustStatsSubject(subject),
+			observed: { outcome: 'undefined', spread: 'none', flagged: 'none', errorCode: 'ok' },
+		}
+	}
+	const outcome = scan.spread === 0 ? 'degenerate' : 'scored'
+	const spread = scan.spread === 0 ? 'zero' : 'positive'
+	const flagged = scan.indices.length === 0 ? 'empty' : 'present'
+	return {
+		subject: toFlatRobustStatsSubject(subject),
+		observed: { outcome, spread, flagged, errorCode: 'ok' },
+	}
+}
+
+/** Collects all live `scanOutliers` matrix cases for `robustStats.md`. */
+export function collectRobustStatsCases(): readonly MatrixCase[] {
+	return filterMatrixDistinct(ROBUST_STATS_SUBJECTS.map(driveRobustStatsCase))
 }

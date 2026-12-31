@@ -56,6 +56,7 @@ import type {
 	TotalResult,
 	TotalStatus,
 	Transform,
+	TrendPoint,
 } from './types.js'
 import {
 	andOf,
@@ -2296,5 +2297,17 @@ export function isTotalResult(value: unknown): value is TotalResult {
 		if (status === 'exact') return difference === 0n
 		if (status === 'rounded') return difference > 0n && difference <= bound
 		return difference > bound
+	})
+}
+
+/**
+ * Determines whether a value is a valid {@link TrendPoint} with finite numeric `x` and `y`.
+ */
+export function isTrendPoint(value: unknown): value is TrendPoint {
+	return holds(() => {
+		if (!isObject(value) || isArray(value)) return false
+		const x: unknown = Reflect.get(value, 'x')
+		const y: unknown = Reflect.get(value, 'y')
+		return isFiniteNumber(x) && isFiniteNumber(y)
 	})
 }

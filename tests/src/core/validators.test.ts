@@ -121,6 +121,7 @@ import {
 	isSymbolicExpression,
 	isSymbolicResult,
 	isTransform,
+	isTrendPoint,
 	SUBJECT_BUILDER_BRAND,
 } from '@src/core'
 import type { FactorSource } from '@src/core'
@@ -2503,5 +2504,33 @@ describe('interface contract guards — isEvaluator / isCalculator / isAggregato
 				expect(captureError(() => guard(hostile))).toBeUndefined()
 			}
 		}
+	})
+})
+
+describe('isTrendPoint', () => {
+	it('accepts finite numeric coordinate pairs including negative zero', () => {
+		expect(isTrendPoint({ x: 0, y: 1 })).toBe(true)
+		expect(isTrendPoint({ x: -0, y: 3.5 })).toBe(true)
+		expect(isTrendPoint({ x: -10, y: 0 })).toBe(true)
+	})
+
+	it('rejects non-objects, arrays, missing fields, non-finite numbers, and hostile values', () => {
+		expect(isTrendPoint({ x: 1, y: Number.NaN })).toBe(false)
+		expect(isTrendPoint({ x: Number.POSITIVE_INFINITY, y: 1 })).toBe(false)
+		expect(isTrendPoint({ x: '1', y: 2 })).toBe(false)
+		expect(isTrendPoint({ x: 1 })).toBe(false)
+		expect(isTrendPoint([1, 2])).toBe(false)
+		expect(isTrendPoint(null)).toBe(false)
+		expect(isTrendPoint(undefined)).toBe(false)
+		const trapProxy = new Proxy(
+			{},
+			{
+				get() {
+					throw new Error('hostile')
+				},
+			},
+		)
+		expect(isTrendPoint(trapProxy)).toBe(false)
+		expect(captureError(() => isTrendPoint(trapProxy))).toBeUndefined()
 	})
 })

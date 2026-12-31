@@ -25,6 +25,8 @@ import type {
 	LogicalDefinition,
 	LogicalOperator,
 	MathOperation,
+	OutlierOptions,
+	OutlierScan,
 	PolarRead,
 	PrintedDecimal,
 	QuantityInterface,
@@ -45,6 +47,9 @@ import type {
 	SymbolicExpression,
 	TotalResult,
 	TotalStatus,
+	TrendEstimate,
+	TrendOptions,
+	TrendPoint,
 } from './types.js'
 import type {
 	AuditFault,
@@ -56,6 +61,7 @@ import type {
 import {
 	attempt,
 	createContract,
+	defaultOption,
 	GUARD_DEPTH_LIMIT,
 	holds,
 	isArray,
@@ -71,14 +77,18 @@ import {
 	iterateIndices,
 	preview,
 	resolveField,
+	resolveOptionFields,
 } from '@orkestrel/contract'
 import {
 	COMPACT_HEAD_EXPONENT,
 	DEFAULT_CONFIDENCE,
 	DEFAULT_PRIORITY,
+	OUTLIER_DEFAULT_CUTOFF,
+	OUTLIER_MAD_SCALE,
 	PROJECTION_NODE_LIMIT,
 	SUBJECT_FACT_PREFIX,
 	SUBJECT_PREDICATE,
+	TREND_POINT_LIMIT,
 } from './constants.js'
 import { isReasonError, ReasonError } from './errors.js'
 import {
@@ -96,6 +106,7 @@ import {
 	isRange,
 	isRationalUnit,
 	isTemporalInterval,
+	isTrendPoint,
 	matchesDimensionVector,
 } from './validators.js'
 
@@ -4416,4 +4427,237 @@ export function verifyTotal(lines: readonly PrintedDecimal[], total: PrintedDeci
 		bound: totals.bound,
 		scale: workScale,
 	}
+}
+
+// === Median-slope trend estimation & outlier scanning
+
+/**
+ * Estimates a median-slope linear trend using the Theil-Sen median pairwise slope and standard
+ * Theil-Sen intercept `median(y_i - slope * x_i)`.
+ *
+ * @remarks
+ * Returns `undefined` when fewer than two distinct `x` coordinates are present (including
+ * fewer than two points). Rejects non-array input, point counts beyond `limit`, invalid
+ * options, non-finite coordinates, or overflowing intermediate arithmetic with
+ * `ReasonError('INVALID')`.
+ *
+ * @param points - Finite `(x, y)` observations.
+ * @param options - Optional point-count cap (`limit`, defaulting to `TREND_POINT_LIMIT`).
+ * @returns Frozen {@link TrendEstimate}, or `undefined` when no distinct-`x` pair exists.
+ */
+export function computeRobustTrend(
+	points: readonly TrendPoint[],
+	options?: TrendOptions,
+): TrendEstimate | undefined {
+	const resolved = resolveOptionFields(
+		options,
+		{
+			limit: defaultOption(
+				(value: unknown): value is number =>
+					isNumber(value) &&
+					Number.isFinite(value) &&
+					Number.isSafeInteger(value) &&
+					!Object.is(value, -0) &&
+					value >= 2,
+				TREND_POINT_LIMIT,
+				{ limit: 'a safe integer of at least 2' },
+			),
+		},
+		{
+			door: 'computeRobustTrend',
+			refuse: (fault) => {
+				throw new ReasonError('INVALID', 'Invalid computeRobustTrend option.', { faults: [fault] })
+			},
+		},
+	)
+	if (!isArray(points)) {
+		throw new ReasonError('INVALID', 'Expected points to be an array of TrendPoint values.')
+	}
+	if (points.length > resolved.limit) {
+		throw new ReasonError(
+			'INVALID',
+			`Point count ${String(points.length)} exceeds limit ${String(resolved.limit)}.`,
+		)
+	}
+	const copied: TrendPoint[] = []
+	const readCursor = { index: 0 }
+	while (readCursor.index < points.length) {
+		const entry: unknown = points[readCursor.index]
+		if (!isTrendPoint(entry)) {
+			throw new ReasonError(
+				'INVALID',
+				`Expected point ${String(readCursor.index)} to hold finite numeric x and y.`,
+			)
+		}
+		copied.push({
+			x: entry.x === 0 ? 0 : entry.x,
+			y: entry.y === 0 ? 0 : entry.y,
+		})
+		readCursor.index += 1
+	}
+	if (copied.length < 2) return undefined
+	const slopes: number[] = []
+	const outer = { index: 0 }
+	while (outer.index < copied.length) {
+		const left = copied[outer.index]
+		if (left !== undefined) {
+			const inner = { index: outer.index + 1 }
+			while (inner.index < copied.length) {
+				const right = copied[inner.index]
+				if (right !== undefined && right.x !== left.x) {
+					const candidate = (right.y - left.y) / (right.x - left.x)
+					if (!Number.isFinite(candidate)) {
+						throw new ReasonError(
+							'INVALID',
+							'Pairwise trend slope overflowed to a non-finite value.',
+						)
+					}
+					slopes.push(candidate === 0 ? 0 : candidate)
+				}
+				inner.index += 1
+			}
+		}
+		outer.index += 1
+	}
+	if (slopes.length === 0) return undefined
+	slopes.sort((left, right) => left - right)
+	const slopeMid = Math.floor(slopes.length / 2)
+	const rawSlope =
+		slopes.length % 2 === 0
+			? ((slopes[slopeMid - 1] ?? 0) + (slopes[slopeMid] ?? 0)) / 2
+			: (slopes[slopeMid] ?? 0)
+	const slope = rawSlope === 0 ? 0 : rawSlope
+	const intercepts: number[] = []
+	const icCursor = { index: 0 }
+	while (icCursor.index < copied.length) {
+		const point = copied[icCursor.index]
+		if (point !== undefined) {
+			const candidate = point.y - slope * point.x
+			if (!Number.isFinite(candidate)) {
+				throw new ReasonError('INVALID', 'Trend intercept overflowed to a non-finite value.')
+			}
+			intercepts.push(candidate === 0 ? 0 : candidate)
+		}
+		icCursor.index += 1
+	}
+	intercepts.sort((left, right) => left - right)
+	const icMid = Math.floor(intercepts.length / 2)
+	const rawIntercept =
+		intercepts.length % 2 === 0
+			? ((intercepts[icMid - 1] ?? 0) + (intercepts[icMid] ?? 0)) / 2
+			: (intercepts[icMid] ?? 0)
+	const intercept = rawIntercept === 0 ? 0 : rawIntercept
+	return Object.freeze({
+		slope,
+		intercept,
+		count: copied.length,
+		pairs: slopes.length,
+	})
+}
+
+/**
+ * Scans finite numeric values for outliers using modified-z MAD scoring without any silent
+ * fallback to mean absolute deviation.
+ *
+ * @remarks
+ * Returns `undefined` when fewer than three values are supplied. Computes
+ * `spread = max(OUTLIER_MAD_SCALE * MAD, floor)`. When `spread === 0`, returns empty `scores`
+ * and `indices` instead of dividing by zero or switching estimators; callers detecting spikes
+ * against a constant baseline pass a positive `floor`. Rejects non-array input, non-finite
+ * entries, or invalid options with `ReasonError('INVALID')`.
+ *
+ * @param values - Finite scalar sample values.
+ * @param options - Optional positive `cutoff` (default `3.5`) and non-negative `floor` (default `0`).
+ * @returns Frozen {@link OutlierScan}, or `undefined` when fewer than three values are given.
+ */
+export function scanOutliers(
+	values: readonly number[],
+	options?: OutlierOptions,
+): OutlierScan | undefined {
+	const resolved = resolveOptionFields(
+		options,
+		{
+			cutoff: defaultOption(
+				(value: unknown): value is number =>
+					isNumber(value) && Number.isFinite(value) && !Object.is(value, -0) && value > 0,
+				OUTLIER_DEFAULT_CUTOFF,
+				{ limit: 'a finite positive number' },
+			),
+			floor: defaultOption(
+				(value: unknown): value is number =>
+					isNumber(value) && Number.isFinite(value) && !Object.is(value, -0) && value >= 0,
+				0,
+				{ limit: 'a finite non-negative number' },
+			),
+		},
+		{
+			door: 'scanOutliers',
+			refuse: (fault) => {
+				throw new ReasonError('INVALID', 'Invalid scanOutliers option.', { faults: [fault] })
+			},
+		},
+	)
+	if (!isArray(values)) {
+		throw new ReasonError('INVALID', 'Expected values to be an array of finite numbers.')
+	}
+	const copied: number[] = []
+	const readCursor = { index: 0 }
+	while (readCursor.index < values.length) {
+		const entry: unknown = values[readCursor.index]
+		if (!isNumber(entry) || !Number.isFinite(entry)) {
+			throw new ReasonError(
+				'INVALID',
+				`Expected value ${String(readCursor.index)} to be a finite number.`,
+			)
+		}
+		copied.push(entry === 0 ? 0 : entry)
+		readCursor.index += 1
+	}
+	if (copied.length < 3) return undefined
+	const sorted = copied.slice().sort((left, right) => left - right)
+	const centerMid = Math.floor(sorted.length / 2)
+	const rawCenter =
+		sorted.length % 2 === 0
+			? ((sorted[centerMid - 1] ?? 0) + (sorted[centerMid] ?? 0)) / 2
+			: (sorted[centerMid] ?? 0)
+	const center = rawCenter === 0 ? 0 : rawCenter
+	const deviations = copied.map((value) => {
+		const abs = Math.abs(value - center)
+		return abs === 0 ? 0 : abs
+	})
+	deviations.sort((left, right) => left - right)
+	const madMid = Math.floor(deviations.length / 2)
+	const rawMad =
+		deviations.length % 2 === 0
+			? ((deviations[madMid - 1] ?? 0) + (deviations[madMid] ?? 0)) / 2
+			: (deviations[madMid] ?? 0)
+	const mad = rawMad === 0 ? 0 : rawMad
+	const scaled = OUTLIER_MAD_SCALE * mad
+	const rawSpread = scaled >= resolved.floor ? scaled : resolved.floor
+	const spread = rawSpread === 0 ? 0 : rawSpread
+	if (spread === 0) {
+		return Object.freeze({
+			center,
+			spread: 0,
+			scores: Object.freeze([]),
+			indices: Object.freeze([]),
+		})
+	}
+	const scores: number[] = []
+	const indices: number[] = []
+	const scoreCursor = { index: 0 }
+	while (scoreCursor.index < copied.length) {
+		const value = copied[scoreCursor.index] ?? 0
+		const rawScore = Math.abs(value - center) / spread
+		const score = rawScore === 0 ? 0 : rawScore
+		scores.push(score)
+		if (score > resolved.cutoff) indices.push(scoreCursor.index)
+		scoreCursor.index += 1
+	}
+	return Object.freeze({
+		center,
+		spread,
+		scores: Object.freeze(scores),
+		indices: Object.freeze(indices),
+	})
 }

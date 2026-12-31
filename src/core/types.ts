@@ -2679,3 +2679,67 @@ export interface TotalResult {
 	/** Holds the working base-10 scale (`maxScale + 1`). */
 	readonly scale: number
 }
+
+// === Median-slope trend estimation & outlier scanning
+
+/**
+ * Pairs one finite independent coordinate `x` with its finite observed value `y` for
+ * {@link computeRobustTrend}.
+ */
+export interface TrendPoint {
+	/** Holds the finite independent coordinate. */
+	readonly x: number
+	/** Holds the finite observed value. */
+	readonly y: number
+}
+
+/**
+ * Configures {@link computeRobustTrend} input limits.
+ */
+export interface TrendOptions {
+	/** Holds the maximum accepted point count guarding pairwise memory; defaults to `TREND_POINT_LIMIT`. */
+	readonly limit?: number
+}
+
+/**
+ * Summarizes a Theil-Sen median-slope line fit across non-vertical point pairs.
+ */
+export interface TrendEstimate {
+	/** Holds the median pairwise slope `(y_j - y_i) / (x_j - x_i)`. */
+	readonly slope: number
+	/** Holds the standard Theil-Sen intercept `median(y_i - slope * x_i)`. */
+	readonly intercept: number
+	/** Holds the total input point count. */
+	readonly count: number
+	/** Holds the count of distinct-`x` point pairs that contributed slopes. */
+	readonly pairs: number
+}
+
+/**
+ * Configures modified-z MAD outlier scanning in {@link scanOutliers}.
+ */
+export interface OutlierOptions {
+	/** Holds the positive modified-z alarm multiplier; defaults to `OUTLIER_DEFAULT_CUTOFF`. */
+	readonly cutoff?: number
+	/** Holds the non-negative minimum dispersion floor guarding against MAD collapse; defaults to `0`. */
+	readonly floor?: number
+}
+
+/**
+ * Summarizes the median center, scaled MAD spread, per-index scores, and flagged indices from
+ * {@link scanOutliers}.
+ *
+ * @remarks
+ * A zero `spread` indicates a degenerate sample with no positive floor; `scores` and `indices`
+ * are both empty in that case.
+ */
+export interface OutlierScan {
+	/** Holds the sample median. */
+	readonly center: number
+	/** Holds `max(OUTLIER_MAD_SCALE * MAD, floor)`. */
+	readonly spread: number
+	/** Holds per-element `|value - center| / spread`, or an empty list when `spread === 0`. */
+	readonly scores: readonly number[]
+	/** Holds ascending indices whose score strictly exceeds `cutoff`. */
+	readonly indices: readonly number[]
+}

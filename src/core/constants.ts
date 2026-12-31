@@ -261,3 +261,12 @@ export const CONSTRAINT_NODE_LIMIT = 10000
 
 /** Holds the maximum permitted fractional digit count for {@link PrintedDecimal}. */
 export const PRINTED_DECIMAL_MAX_SCALE = 18
+
+/** Holds the default modified-z alarm cutoff for {@link scanOutliers}. */
+export const OUTLIER_DEFAULT_CUTOFF = 3.5
+
+/** Holds the Gaussian consistency constant scaling MAD to an asymptotic standard deviation. */
+export const OUTLIER_MAD_SCALE = 1.482602218505602
+
+/** Holds the default maximum point count accepted by {@link computeRobustTrend}. */
+export const TREND_POINT_LIMIT = 2_048

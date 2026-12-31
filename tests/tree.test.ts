@@ -24,6 +24,7 @@ import {
 	buildReasonScenarios,
 	collectDriftMonitorCases,
 	collectReasonCases,
+	collectRobustStatsCases,
 	createRealMatrixReasonEngine,
 	createReasonScenarioContext,
 	DRIFT_MONITOR_EVENTS,
@@ -34,6 +35,7 @@ import {
 	DRIFT_MONITOR_SUBJECTS,
 	readDriftMonitorMatrix,
 	readReasonMatrix,
+	readRobustStatsMatrix,
 	REASON_ADMISSIONS,
 	REASON_BOOLEANS,
 	REASON_DEFINITIONS,
@@ -43,8 +45,17 @@ import {
 	REASON_SPOKEN,
 	REASON_STATES,
 	REASON_SUBJECTS,
+	ROBUST_STATS_EXCURSIONS,
+	ROBUST_STATS_FLOORS,
+	ROBUST_STATS_INPUTS,
+	ROBUST_STATS_LENGTHS,
+	ROBUST_STATS_MADS,
+	ROBUST_STATS_OPTIONS,
+	ROBUST_STATS_SPOKEN,
+	ROBUST_STATS_SUBJECTS,
 	toFlatDriftMonitorSubject,
 	toFlatReasonSubject,
+	toFlatRobustStatsSubject,
 } from './setupServer.js'
 
 describe('reason decision and transition matrix', () => {
@@ -362,6 +373,55 @@ describe('DriftMonitor decision matrix', () => {
 		).toBeGreaterThan(0)
 		expect(
 			scanMatrixCases(dropMatrixRow(matrix, 'driftMonitor-5'), cases, 'ruled').length,
+		).toBeGreaterThan(0)
+	})
+})
+
+describe('robustStats decision matrix', () => {
+	it('passes structure, catalogs, live cases, silent/idle/spoken checks, and @orkestrel/reason parity', () => {
+		const matrix = readRobustStatsMatrix()
+		const cases = collectRobustStatsCases()
+		const subjects = ROBUST_STATS_SUBJECTS.map(toFlatRobustStatsSubject)
+		const engine = createRealMatrixReasonEngine()
+
+		expect(matrix.findings).toEqual([])
+		expect(scanMatrixConflicts(matrix.rows, 'ruled')).toEqual([])
+		expect(scanMatrix(matrix)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'input', ROBUST_STATS_INPUTS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'options', ROBUST_STATS_OPTIONS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'length', ROBUST_STATS_LENGTHS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'mad', ROBUST_STATS_MADS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'floor', ROBUST_STATS_FLOORS)).toEqual([])
+		expect(scanMatrixUnlisted(matrix, 'excursion', ROBUST_STATS_EXCURSIONS)).toEqual([])
+		expect(scanMatrixCases(matrix, cases, 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'outcome', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'spread', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'flagged', 'ruled')).toEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'errorCode', 'ruled')).toEqual([])
+		expect(scanMatrixIdle(matrix, subjects, 'ruled')).toEqual([])
+		expect(scanMatrixSpoken(matrix, ROBUST_STATS_SPOKEN)).toEqual([])
+		expect(scanMatrixReason(matrix, subjects, engine, 'ruled')).toEqual([])
+		engine.destroy()
+	})
+
+	it('catches all 5 planted negative controls on robustStats.md', () => {
+		const matrix = readRobustStatsMatrix()
+		const cases = collectRobustStatsCases()
+		const subjects = ROBUST_STATS_SUBJECTS.map(toFlatRobustStatsSubject)
+
+		expect(
+			scanMatrix(appendMatrixConflict(matrix, 'robustStats-4', 'outcome', 'scored')).length,
+		).toBeGreaterThan(0)
+		expect(scanMatrixUnlisted(matrix, 'floor', [...ROBUST_STATS_FLOORS, 'auto'])).toHaveLength(1)
+		expect(scanMatrixIdle(matrix, subjects.slice(0, 3), 'ruled').length).toBeGreaterThan(0)
+		expect(
+			scanMatrixSpoken(
+				replaceMatrixWhy(matrix, 'robustStats-1', 'Mentions above without checking excursion.'),
+				ROBUST_STATS_SPOKEN,
+			).length,
+		).toBeGreaterThan(0)
+		expect(
+			scanMatrixCases(dropMatrixRow(matrix, 'robustStats-8'), cases, 'ruled').length,
 		).toBeGreaterThan(0)
 	})
 })
