@@ -86,7 +86,7 @@ so network-controlled descriptions never enter agent instruction context.
 | `@orkestrel/reason`     | `0.0.36`  | L2    |
 | `@orkestrel/relation`   | `0.0.40`  | L3    |
 | `@orkestrel/router`     | `0.0.34`  | L2    |
-| `@orkestrel/scaffold`   | `0.0.183` | L5    |
+| `@orkestrel/scaffold`   | `0.0.184` | L5    |
 | `@orkestrel/sea`        | `0.0.34`  | L3    |
 | `@orkestrel/server`     | `0.0.40`  | L3    |
 | `@orkestrel/sqlite`     | `0.0.28`  | L1    |
